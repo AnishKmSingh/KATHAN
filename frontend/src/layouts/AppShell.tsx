@@ -15,6 +15,7 @@ import {
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { useAuth } from '@/features/auth/AuthContext'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menu'
+import { Wordmark } from '@/components/brand/KathanMark'
 import { cn } from '@/lib/utils'
 
 const NAV = [
@@ -29,19 +30,7 @@ const NAV = [
 ]
 
 export function Logo({ className }: { className?: string }) {
-  return (
-    <div className={cn('flex items-center gap-2.5', className)}>
-      <svg viewBox="0 0 32 32" className="size-7" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="#0f766e" />
-        <path d="M11 8v16M11 16l9-8M11 16l9 8" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-        <circle cx="22.5" cy="16" r="2" fill="#99d3cb" />
-      </svg>
-      <div className="leading-none">
-        <div className="text-[15px] font-bold tracking-[0.14em] text-ink">KATHAN</div>
-        <div className="mt-1 text-[10px] font-medium text-muted">Statement → Verifiable Evidence</div>
-      </div>
-    </div>
-  )
+  return <Wordmark className={className} />
 }
 
 function NavItem({ to, label, icon: Icon, end }: (typeof NAV)[number]) {
