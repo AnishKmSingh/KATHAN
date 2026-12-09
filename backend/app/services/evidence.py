@@ -105,6 +105,8 @@ def upload_evidence(
 ) -> EvidenceItem:
     if category not in CATEGORIES:
         raise ValidationFailed(f"Unknown evidence category '{category}'.")
+    if title and len(title.strip()) > 255:
+        raise ValidationFailed(f"The evidence title is too long ({len(title.strip())} characters; maximum 255).")
     stored = storage.save_upload(file, filename, case.id, "evidence", EVIDENCE_EXT)
     duplicate = db.scalar(
         select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.sha256 == stored.sha256)

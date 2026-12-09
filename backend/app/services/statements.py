@@ -26,6 +26,9 @@ VIDEO_EXT = {"mp4", "webm", "mov", "mkv"}
 STATEMENT_EXT = TEXT_EXT | PDF_EXT | AUDIO_EXT | VIDEO_EXT
 
 
+TITLE_MAX = 255
+
+
 def get_statement(db: Session, statement_id: str) -> Statement:
     statement = db.get(Statement, statement_id)
     if not statement:
@@ -89,6 +92,13 @@ def create_statement(
     _check_person(db, case, person_id)
     if not title.strip():
         raise ValidationFailed("A statement title is required.")
+    if len(title.strip()) > TITLE_MAX:
+        raise ValidationFailed(
+            f"The statement title is too long ({len(title.strip())} characters; maximum {TITLE_MAX}). "
+            "Use a short title, and put the statement itself in the text box or uploaded file."
+        )
+    if language and len(language) > 20:
+        raise ValidationFailed("Language must be a short code such as 'en' or 'hi'.")
     statement = Statement(
         case_id=case.id,
         person_id=person_id,

@@ -121,6 +121,13 @@ def test_validation_errors(client: TestClient) -> None:
     assert r.status_code == 422
     r = client.post(f"/api/cases/{cid}/statements", data={"title": "Empty"})
     assert r.status_code == 422
+    # A whole statement pasted into the title must give a clear 422, not a database 500.
+    r = client.post(f"/api/cases/{cid}/statements", data={"title": "x" * 3000, "text": "I reached home at 11 PM."})
+    assert r.status_code == 422
+    assert "too long" in r.json()["detail"]
+    r = client.post(f"/api/cases/{cid}/evidence", data={"category": "gps", "title": "x" * 300},
+                    files={"file": ("g.csv", b"timestamp,lat,lon\n", "text/csv")})
+    assert r.status_code == 422
     r = client.post(f"/api/cases/{cid}/analysis/run", json={})
     assert r.status_code == 422  # no claims yet
 

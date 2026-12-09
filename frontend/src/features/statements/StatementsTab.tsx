@@ -90,8 +90,11 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
             ))}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Title">
-              <Input required value={form.title} onChange={set('title')} placeholder="e.g. Statement of Arjun" />
+            <Field
+              label="Title"
+              hint={form.title.length > 255 ? `Too long: ${form.title.length}/255 characters. Use a short title; the statement itself goes in the text box or file.` : undefined}
+            >
+              <Input required aria-invalid={form.title.length > 255} value={form.title} onChange={set('title')} placeholder="e.g. Statement of Arjun" />
             </Field>
             <Field label="Statement given by">
               <NativeSelect value={form.person_id} onChange={set('person_id')}>

@@ -82,7 +82,7 @@ export function UploadEvidenceDialog({ caseId, onUploaded }: { caseId?: string; 
               ))}
             </NativeSelect>
           </Field>
-          <Field label="Title (optional)">
+          <Field label="Title (optional)" hint={form.title.length > 255 ? `Too long: ${form.title.length}/255 characters.` : undefined}>
             <Input value={form.title} onChange={set('title')} placeholder="Defaults to the file name" />
           </Field>
           <Field label="Source description" className="sm:col-span-2" hint="Where did this file come from? (e.g. operator CDR extract received on …)">
