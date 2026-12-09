@@ -1,0 +1,289 @@
+"""Statement ingestion: direct text, TXT, PDF, audio and video.
+
+The original file is preserved as uploaded; extracted text is stored separately
+and can be reviewed/corrected by the investigator without touching the original.
+"""
+
+from datetime import date, datetime
+from typing import BinaryIO
+
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.ai import transcription
+from app.core.config import get_settings
+from app.core.errors import NotFoundError, ValidationFailed
+from app.models import Case, Claim, Person, Statement, User
+from app.schemas.statements import ClaimReview, ClaimUpdate, StatementUpdate
+from app.services import audit, storage
+
+TEXT_EXT = {"txt"}
+PDF_EXT = {"pdf"}
+AUDIO_EXT = {"mp3", "wav", "m4a", "ogg", "flac", "aac", "mpga", "mpeg"}
+VIDEO_EXT = {"mp4", "webm", "mov", "mkv"}
+STATEMENT_EXT = TEXT_EXT | PDF_EXT | AUDIO_EXT | VIDEO_EXT
+
+
+def get_statement(db: Session, statement_id: str) -> Statement:
+    statement = db.get(Statement, statement_id)
+    if not statement:
+        raise NotFoundError("Statement not found.")
+    return statement
+
+
+def list_statements(db: Session, case_id: str) -> list[Statement]:
+    return list(db.scalars(select(Statement).where(Statement.case_id == case_id).order_by(Statement.created_at)))
+
+
+def claim_counts(db: Session, case_id: str) -> dict[str, int]:
+    rows = db.execute(
+        select(Claim.statement_id, func.count(Claim.id))
+        .where(Claim.case_id == case_id, Claim.review_status != "rejected")
+        .group_by(Claim.statement_id)
+    )
+    return {sid: n for sid, n in rows}
+
+
+def _check_person(db: Session, case: Case, person_id: str | None) -> None:
+    if person_id:
+        person = db.get(Person, person_id)
+        if not person or person.case_id != case.id:
+            raise ValidationFailed("The selected person does not belong to this case.")
+
+
+def _decode_text(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "utf-16"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")
+
+
+def _pdf_text(path) -> str:  # noqa: ANN001
+    try:
+        reader = PdfReader(str(path))
+        return "\n\n".join((page.extract_text() or "").strip() for page in reader.pages).strip()
+    except (PdfReadError, ValueError, OSError) as exc:
+        raise ValidationFailed(f"Could not read the PDF: {exc}") from exc
+
+
+def create_statement(
+    db: Session,
+    case: Case,
+    user: User | None,
+    *,
+    title: str,
+    person_id: str | None,
+    text: str | None,
+    file: BinaryIO | None,
+    filename: str | None,
+    mime_type: str | None,
+    statement_date: datetime | None,
+    reference_date: date | None,
+    language: str | None,
+    is_synthetic: bool = False,
+) -> Statement:
+    _check_person(db, case, person_id)
+    if not title.strip():
+        raise ValidationFailed("A statement title is required.")
+    statement = Statement(
+        case_id=case.id,
+        person_id=person_id,
+        title=title.strip(),
+        statement_date=statement_date,
+        reference_date=reference_date or case.incident_date,
+        language=language,
+        is_synthetic=is_synthetic,
+        created_by_id=user.id if user else None,
+    )
+
+    if file is None or not filename:
+        if not text or not text.strip():
+            raise ValidationFailed("Provide statement text or upload a file.")
+        statement.source_type = "text"
+        statement.text = text.strip()
+        statement.text_status = "manual"
+    else:
+        stored = storage.save_upload(file, filename, case.id, "statements", STATEMENT_EXT)
+        statement.original_filename = stored.original_filename
+        statement.stored_path = stored.relative_path
+        statement.file_size = stored.size
+        statement.sha256 = stored.sha256
+        statement.mime_type = mime_type
+        path = storage.absolute_path(stored.relative_path)
+        if stored.extension in TEXT_EXT:
+            statement.source_type = "txt"
+            statement.text = _decode_text(path.read_bytes()).strip()
+            statement.text_status = "extracted"
+        elif stored.extension in PDF_EXT:
+            statement.source_type = "pdf"
+            statement.text = _pdf_text(path)
+            statement.text_status = "extracted" if statement.text else "failed"
+            if not statement.text:
+                statement.extraction_error = "No text layer found in the PDF (scanned image?). Enter the text manually."
+        else:
+            statement.source_type = "audio" if stored.extension in AUDIO_EXT else "video"
+            _run_transcription(statement, language)
+
+    db.add(statement)
+    db.flush()
+    audit.record(
+        db,
+        action="statement.added",
+        summary=f"Added statement '{statement.title}' ({statement.source_type})",
+        user=user,
+        case_id=case.id,
+        entity_type="statement",
+        entity_id=statement.id,
+        details={
+            "source_type": statement.source_type,
+            "original_filename": statement.original_filename,
+            "sha256": statement.sha256,
+            "transcription_status": statement.transcription_status,
+        },
+    )
+    db.commit()
+    db.refresh(statement)
+    return statement
+
+
+def _run_transcription(statement: Statement, language: str | None) -> None:
+    settings = get_settings()
+    if not settings.stt_configured:
+        statement.transcription_status = "unavailable"
+        statement.text_status = "pending"
+        statement.transcription_error = (
+            "No speech-to-text provider is configured. The original recording is preserved; "
+            "enter the transcript manually or configure STT_PROVIDER=openai."
+        )
+        return
+    try:
+        result = transcription.transcribe(storage.absolute_path(statement.stored_path or ""), language)
+    except Exception as exc:  # noqa: BLE001
+        statement.transcription_status = "failed"
+        statement.text_status = "pending"
+        statement.transcription_error = str(exc)[:1000]
+        return
+    statement.text = result.text
+    statement.transcript_segments = result.segments
+    statement.language = result.language or language
+    statement.transcription_status = "completed"
+    statement.transcription_provider = result.provider
+    statement.transcription_error = None
+    statement.text_status = "transcribed"
+
+
+def retry_transcription(db: Session, statement: Statement, user: User) -> Statement:
+    if statement.source_type not in {"audio", "video"}:
+        raise ValidationFailed("Only audio or video statements can be transcribed.")
+    _run_transcription(statement, statement.language)
+    audit.record(
+        db,
+        action="statement.transcription",
+        summary=f"Transcription attempt for '{statement.title}': {statement.transcription_status}",
+        user=user,
+        case_id=statement.case_id,
+        entity_type="statement",
+        entity_id=statement.id,
+    )
+    db.commit()
+    return statement
+
+
+def update_statement(db: Session, statement: Statement, data: StatementUpdate, user: User) -> Statement:
+    changes = data.model_dump(exclude_unset=True)
+    case = db.get(Case, statement.case_id)
+    if "person_id" in changes and case:
+        _check_person(db, case, changes["person_id"])
+    if "text" in changes and changes["text"] is not None and changes["text"].strip() != statement.text:
+        statement.text = changes.pop("text").strip()
+        if statement.text_status in {"pending", "failed"}:
+            statement.text_status = "manual"
+        statement.text_reviewed = True
+        changes["text"] = "(edited)"
+    else:
+        changes.pop("text", None)
+    for key, value in changes.items():
+        if key != "text":
+            setattr(statement, key, value)
+    audit.record(
+        db,
+        action="statement.updated",
+        summary=f"Updated statement '{statement.title}' ({', '.join(changes) or 'no changes'})",
+        user=user,
+        case_id=statement.case_id,
+        entity_type="statement",
+        entity_id=statement.id,
+    )
+    db.commit()
+    db.refresh(statement)
+    return statement
+
+
+# ---- claims ----------------------------------------------------------------
+
+
+def get_claim(db: Session, claim_id: str) -> Claim:
+    claim = db.get(Claim, claim_id)
+    if not claim:
+        raise NotFoundError("Claim not found.")
+    return claim
+
+
+def list_claims(db: Session, case_id: str) -> list[Claim]:
+    return list(
+        db.scalars(
+            select(Claim)
+            .join(Statement, Statement.id == Claim.statement_id)
+            .where(Claim.case_id == case_id)
+            .order_by(Statement.created_at, Claim.sequence)
+        )
+    )
+
+
+def update_claim(db: Session, claim: Claim, data: ClaimUpdate, user: User) -> Claim:
+    changes = data.model_dump(exclude_unset=True)
+    before = {k: str(getattr(claim, k)) for k in changes}
+    for key, value in changes.items():
+        setattr(claim, key, value)
+    if {"time_start", "time_end"} & changes.keys():
+        claim.inferred_fields = [f for f in claim.inferred_fields if f not in {"time_start", "time_end"}]
+        if claim.time_start is not None:
+            claim.claim_date = claim.time_start.date()
+    claim.review_status = "edited"
+    claim.reviewed_by_id = user.id
+    claim.reviewed_at = datetime.now().astimezone()
+    audit.record(
+        db,
+        action="claim.edited",
+        summary=f"Edited claim {claim.claim_code} ({', '.join(changes)})",
+        user=user,
+        case_id=claim.case_id,
+        entity_type="claim",
+        entity_id=claim.id,
+        details={"before": before, "after": {k: str(v) for k, v in changes.items()}},
+    )
+    db.commit()
+    db.refresh(claim)
+    return claim
+
+
+def review_claim(db: Session, claim: Claim, data: ClaimReview, user: User) -> Claim:
+    claim.review_status = {"accept": "accepted", "reject": "rejected", "reset": "pending"}[data.decision]
+    claim.reviewed_by_id = user.id if data.decision != "reset" else None
+    claim.reviewed_at = datetime.now().astimezone() if data.decision != "reset" else None
+    audit.record(
+        db,
+        action=f"claim.{claim.review_status}",
+        summary=f"Claim {claim.claim_code} marked {claim.review_status}",
+        user=user,
+        case_id=claim.case_id,
+        entity_type="claim",
+        entity_id=claim.id,
+    )
+    db.commit()
+    db.refresh(claim)
+    return claim

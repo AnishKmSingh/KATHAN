@@ -1,0 +1,73 @@
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base, CreatedAtMixin, IdMixin
+
+
+class EvidenceItem(IdMixin, CreatedAtMixin, Base):
+    """An uploaded evidence file. The original bytes are stored once and never modified."""
+
+    __tablename__ = "evidence_items"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    evidence_code: Mapped[str] = mapped_column(String(20))  # e.g. EV-001 (unique within case)
+    category: Mapped[str] = mapped_column(String(30), index=True)  # gps | call | wifi | device | cctv | other
+    title: Mapped[str] = mapped_column(String(255))
+    source_description: Mapped[str] = mapped_column(Text, default="")
+
+    original_filename: Mapped[str] = mapped_column(String(255))
+    stored_path: Mapped[str] = mapped_column(String(500))
+    file_type: Mapped[str] = mapped_column(String(20))  # csv | json | txt | pdf
+    mime_type: Mapped[str | None] = mapped_column(String(120))
+    file_size: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+
+    # pending | processed | partially_processed | stored_only | failed
+    processing_status: Mapped[str] = mapped_column(String(30), default="pending")
+    processing_notes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    record_count: Mapped[int] = mapped_column(Integer, default=0)
+    rejected_row_count: Mapped[int] = mapped_column(Integer, default=0)
+    earliest_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    latest_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    text_preview: Mapped[str | None] = mapped_column(Text)
+
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    records: Mapped[list["EvidenceRecord"]] = relationship(
+        back_populates="item", cascade="all, delete-orphan", order_by="EvidenceRecord.row_index"
+    )
+
+
+class EvidenceRecord(IdMixin, Base):
+    """One parsed row of a structured evidence file, with the untouched original row in `raw`."""
+
+    __tablename__ = "evidence_records"
+
+    evidence_item_id: Mapped[str] = mapped_column(ForeignKey("evidence_items.id", ondelete="CASCADE"), index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    row_index: Mapped[int] = mapped_column(Integer)  # 1-based row number in the source file
+    # location | call | sms | wifi | device_event | cctv
+    record_type: Mapped[str] = mapped_column(String(30), index=True)
+    timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    timestamp_text: Mapped[str | None] = mapped_column(String(100))  # exact value as written in the source
+
+    device_id: Mapped[str | None] = mapped_column(String(100), index=True)
+    phone_from: Mapped[str | None] = mapped_column(String(50))
+    phone_to: Mapped[str | None] = mapped_column(String(50))
+    direction: Mapped[str | None] = mapped_column(String(20))
+    duration_seconds: Mapped[int | None] = mapped_column(Integer)
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    accuracy_m: Mapped[float | None] = mapped_column(Float)
+    location_label: Mapped[str | None] = mapped_column(String(255))
+    event: Mapped[str | None] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text)
+
+    raw: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    parse_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+    item: Mapped[EvidenceItem] = relationship(back_populates="records")

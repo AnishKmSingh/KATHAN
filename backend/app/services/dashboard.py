@@ -1,0 +1,66 @@
+"""Dashboard metrics — computed from the database, never generated."""
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models import AuditLog, Case, Claim, EvidenceItem, EvidenceRecord, Statement
+from app.schemas.misc import AuditLogOut, DashboardMetrics, DashboardOut
+from app.services import analysis
+from app.services.cases import case_stats
+
+
+def build_dashboard(db: Session) -> DashboardOut:
+    cases = list(db.scalars(select(Case)))
+    findings_by_status: dict[str, int] = {}
+    contradictions_pending = 0
+    pending_total = 0
+    awaiting_review = 0
+    for case in cases:
+        _, findings = analysis.case_findings(db, case)
+        pending_here = 0
+        for f in findings:
+            findings_by_status[f.status] = findings_by_status.get(f.status, 0) + 1
+            if f.review_status == "pending":
+                pending_here += 1
+                if f.status == "potential_contradiction":
+                    contradictions_pending += 1
+        pending_total += pending_here
+        if pending_here or case.status == "under_review":
+            awaiting_review += 1
+
+    count = lambda stmt: db.scalar(stmt) or 0  # noqa: E731
+    metrics = DashboardMetrics(
+        total_cases=len(cases),
+        active_cases=sum(1 for c in cases if c.status == "active"),
+        cases_awaiting_review=awaiting_review,
+        evidence_items=count(select(func.count(EvidenceItem.id))),
+        evidence_records=count(select(func.count(EvidenceRecord.id))),
+        statements_processed=count(select(func.count(Statement.id)).where(Statement.extraction_status == "completed")),
+        statements_total=count(select(func.count(Statement.id))),
+        claims_extracted=count(select(func.count(Claim.id)).where(Claim.review_status != "rejected")),
+        potential_contradictions_pending=contradictions_pending,
+        findings_pending_review=pending_total,
+    )
+    recent = sorted(cases, key=lambda c: c.last_accessed_at or c.created_at, reverse=True)[:5]
+    recent_cases = [
+        {
+            "id": c.id,
+            "case_number": c.case_number,
+            "title": c.title,
+            "status": c.status,
+            "category": c.category,
+            "is_synthetic": c.is_synthetic,
+            "last_accessed_at": c.last_accessed_at,
+            "stats": case_stats(db, c.id).model_dump(),
+        }
+        for c in recent
+    ]
+    numbers = {c.id: c.case_number for c in cases}
+    activity = []
+    for entry in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(12)):
+        out = AuditLogOut.model_validate(entry)
+        out.case_number = numbers.get(entry.case_id or "")
+        activity.append(out)
+    return DashboardOut(
+        metrics=metrics, findings_by_status=findings_by_status, recent_cases=recent_cases, recent_activity=activity
+    )

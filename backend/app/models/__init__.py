@@ -1,0 +1,25 @@
+"""ORM models. Importing this package registers every table on Base.metadata."""
+
+from app.models.analysis import CorrelationRun, Finding, FindingEvidence, ReviewAction
+from app.models.audit import AuditLog, Report
+from app.models.case import Case, Location, Person
+from app.models.evidence import EvidenceItem, EvidenceRecord
+from app.models.statement import Claim, Statement
+from app.models.user import User
+
+__all__ = [
+    "AuditLog",
+    "Case",
+    "Claim",
+    "CorrelationRun",
+    "EvidenceItem",
+    "EvidenceRecord",
+    "Finding",
+    "FindingEvidence",
+    "Location",
+    "Person",
+    "Report",
+    "ReviewAction",
+    "Statement",
+    "User",
+]

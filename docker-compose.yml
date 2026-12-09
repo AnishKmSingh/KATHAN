@@ -1,0 +1,64 @@
+# KATHAN local development stack: PostgreSQL + FastAPI backend + React frontend.
+# All configuration comes from the root .env file.
+#
+#   Start everything:   docker compose up -d --build
+#   Open the app:       http://localhost:5173
+#   Follow logs:        docker compose logs -f backend frontend
+#   Stop:               docker compose down        (data is kept in the "kathan_pgdata" volume)
+#   Reset database:     docker compose down -v     (DELETES all database data)
+
+services:
+  db:
+    image: postgres:17-alpine # official image, multi-architecture (works on Apple Silicon)
+    container_name: kathan-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kathan_db}
+      POSTGRES_USER: ${POSTGRES_USER:-kathan_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    ports:
+      # Bound to 127.0.0.1 so the database is reachable only from this computer.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    container_name: kathan-backend
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db # inside Docker the database is reached by its service name
+      POSTGRES_PORT: "5432"
+      STORAGE_DIR: /workspace/storage
+      SAMPLE_DATA_DIR: /workspace/sample_data
+    volumes:
+      - ./backend:/workspace/backend
+      - ./storage:/workspace/storage
+      - ./sample_data:/workspace/sample_data:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    container_name: kathan-frontend
+    environment:
+      API_PROXY_TARGET: http://backend:8000 # Vite forwards /api calls to the backend container
+    volumes:
+      - ./frontend:/workspace/frontend
+      - frontend_node_modules:/workspace/frontend/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  frontend_node_modules:

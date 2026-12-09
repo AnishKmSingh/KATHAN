@@ -1,0 +1,107 @@
+"""Schemas for dashboard, timeline, network, reports and audit endpoints."""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel
+
+from app.schemas.common import ORMModel
+
+
+class AuditLogOut(ORMModel):
+    id: str
+    case_id: str | None
+    case_number: str | None = None
+    user_id: str | None
+    actor_name: str
+    action: str
+    entity_type: str | None
+    entity_id: str | None
+    summary: str
+    details: dict[str, Any]
+    created_at: datetime
+
+
+class AuditPage(BaseModel):
+    total: int
+    items: list[AuditLogOut]
+
+
+class ReportOut(ORMModel):
+    id: str
+    case_id: str
+    case_number: str | None = None
+    case_title: str | None = None
+    report_code: str
+    file_size: int
+    sha256: str
+    created_at: datetime
+    generated_by_name: str | None = None
+
+
+class DashboardMetrics(BaseModel):
+    total_cases: int
+    active_cases: int
+    cases_awaiting_review: int
+    evidence_items: int
+    evidence_records: int
+    statements_processed: int
+    statements_total: int
+    claims_extracted: int
+    potential_contradictions_pending: int
+    findings_pending_review: int
+
+
+class DashboardOut(BaseModel):
+    metrics: DashboardMetrics
+    findings_by_status: dict[str, int]
+    recent_cases: list[dict[str, Any]]
+    recent_activity: list[AuditLogOut]
+
+
+class TimelineEvent(BaseModel):
+    id: str
+    kind: str  # claim | record
+    lane: str  # statement | gps | call | wifi | device | cctv | other
+    origin: str  # statement_claim | source_record
+    start: datetime
+    end: datetime | None
+    precision: str
+    time_inferred: bool
+    label: str
+    detail: str
+    source_label: str
+    source_ref: dict[str, Any]
+    finding_statuses: list[str]
+    extraction_method: str | None = None
+    is_synthetic: bool = False
+
+
+class TimelineOut(BaseModel):
+    case_id: str
+    timezone: str
+    events: list[TimelineEvent]
+    excluded_without_time: list[dict[str, Any]]
+
+
+class NetworkNode(BaseModel):
+    id: str
+    type: str
+    label: str
+    sublabel: str | None = None
+    data: dict[str, Any] = {}
+
+
+class NetworkEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    label: str
+    basis: str  # recorded | investigator_confirmed | system_derived | ai_suggested
+    basis_detail: str
+    status: str | None = None
+
+
+class NetworkOut(BaseModel):
+    nodes: list[NetworkNode]
+    edges: list[NetworkEdge]

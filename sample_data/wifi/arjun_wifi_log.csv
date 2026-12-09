@@ -1,0 +1,4 @@
+timestamp,device_id,ssid,bssid,event
+2026-03-14T22:59:20+05:30,DEV-ARJ-01,Arjun-Home-5G,AA:BB:CC:00:00:01,connected
+2026-03-14T23:15:02+05:30,DEV-ARJ-01,Arjun-Home-5G,AA:BB:CC:00:00:01,disconnected
+2026-03-15T00:53:40+05:30,DEV-ARJ-01,Arjun-Home-5G,AA:BB:CC:00:00:01,connected

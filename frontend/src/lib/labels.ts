@@ -1,0 +1,94 @@
+import type { FindingStatus, ReviewStatus } from '@/types/api'
+
+export const FINDING_STATUS: Record<FindingStatus, { label: string; short: string; tone: string; dot: string; description: string }> = {
+  potential_contradiction: {
+    label: 'Potential contradiction',
+    short: 'Potential contradiction',
+    tone: 'bg-warn-soft text-warn ring-warn/20',
+    dot: 'bg-warn',
+    description: 'A record may conflict with the claim. Requires investigator review — not a conclusion.',
+  },
+  consistent: {
+    label: 'Consistent',
+    short: 'Consistent',
+    tone: 'bg-ok-soft text-ok ring-ok/20',
+    dot: 'bg-ok',
+    description: 'Records within the analysis window are potentially consistent with the claim.',
+  },
+  insufficient_evidence: {
+    label: 'Insufficient evidence',
+    short: 'Insufficient',
+    tone: 'bg-subtle text-ink-2 ring-ink/10',
+    dot: 'bg-faint',
+    description: 'Relevant data types exist, but no records fall in the analysis window.',
+  },
+  unverifiable: {
+    label: 'Unverifiable',
+    short: 'Unverifiable',
+    tone: 'bg-info-soft text-info ring-info/20',
+    dot: 'bg-info',
+    description: 'The claim cannot be compared automatically with the available records.',
+  },
+}
+
+export const REVIEW_STATUS: Record<ReviewStatus, { label: string; tone: string }> = {
+  pending: { label: 'Awaiting review', tone: 'bg-subtle text-muted' },
+  reviewed: { label: 'Reviewed', tone: 'bg-info-soft text-info' },
+  accepted: { label: 'Accepted for further investigation', tone: 'bg-brand-soft text-brand-strong' },
+  dismissed: { label: 'Dismissed', tone: 'bg-subtle text-muted line-through decoration-1' },
+  needs_more_evidence: { label: 'Requires additional evidence', tone: 'bg-warn-soft text-warn' },
+}
+
+export const EVENT_TYPE_LABEL: Record<string, string> = {
+  arrival: 'Arrival',
+  departure: 'Departure',
+  presence: 'Presence',
+  absence: 'Absence',
+  device_off: 'Device switched off',
+  device_on: 'Device switched on',
+  communication: 'Communication',
+  no_communication: 'No communication',
+  other: 'Other',
+}
+
+export const PRECISION_LABEL: Record<string, string> = {
+  exact: 'Exact',
+  approximate: 'Approximate',
+  after: 'After',
+  before: 'Before',
+  range: 'Range',
+  unspecified: 'No time',
+}
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  gps: 'GPS / location',
+  call: 'Call records',
+  wifi: 'Wi-Fi logs',
+  device: 'Device activity',
+  cctv: 'CCTV metadata',
+  other: 'Other',
+  statement: 'Statement claims',
+}
+
+export const PROCESSING_LABEL: Record<string, { label: string; tone: string }> = {
+  processed: { label: 'Parsed', tone: 'bg-ok-soft text-ok' },
+  partially_processed: { label: 'Partially parsed', tone: 'bg-warn-soft text-warn' },
+  stored_only: { label: 'Stored (document)', tone: 'bg-subtle text-ink-2' },
+  failed: { label: 'Parsing failed', tone: 'bg-danger-soft text-danger' },
+  pending: { label: 'Pending', tone: 'bg-subtle text-muted' },
+}
+
+export function methodInfo(method: string | null | undefined): { label: string; kind: 'ai' | 'fallback' | 'manual' | 'none' } {
+  if (!method) return { label: 'Not extracted', kind: 'none' }
+  if (method === 'llm:openai') return { label: 'AI · OpenAI', kind: 'ai' }
+  if (method === 'llm:gemini') return { label: 'AI · Gemini', kind: 'ai' }
+  if (method === 'demo_fallback') return { label: 'Rule-based fallback (no AI)', kind: 'fallback' }
+  if (method === 'manual') return { label: 'Manual', kind: 'manual' }
+  return { label: method, kind: 'none' }
+}
+
+export const CASE_STATUS: Record<string, { label: string; tone: string }> = {
+  active: { label: 'Active', tone: 'bg-brand-soft text-brand-strong' },
+  under_review: { label: 'Under review', tone: 'bg-warn-soft text-warn' },
+  closed: { label: 'Closed', tone: 'bg-subtle text-muted' },
+}

@@ -1,0 +1,86 @@
+import { NavLink, Outlet, useOutletContext, useParams } from 'react-router'
+import { ErrorState, LoadingBlock, PageHeader, SyntheticBanner } from '@/components/common'
+import { Badge } from '@/components/ui/primitives'
+import { useApi } from '@/hooks/useApi'
+import { api } from '@/lib/api'
+import { formatDate, tzAbbrev } from '@/lib/format'
+import { CASE_STATUS } from '@/lib/labels'
+import { cn } from '@/lib/utils'
+import type { CaseDetail } from '@/types/api'
+
+export interface CaseContext {
+  caseData: CaseDetail
+  reloadCase: () => Promise<void>
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useCase() {
+  return useOutletContext<CaseContext>()
+}
+
+export function CaseLayout() {
+  const { caseId } = useParams()
+  const { data, error, loading, reload } = useApi(() => api.get<CaseDetail>(`/cases/${caseId}`).then((r) => r.data), [caseId])
+
+  if (error) return <ErrorState message={error} onRetry={reload} />
+  if (loading && !data) return <LoadingBlock rows={8} />
+  if (!data) return null
+  const s = data.stats
+
+  const tabs = [
+    { to: 'overview', label: 'Overview' },
+    { to: 'statements', label: 'Statements', count: s.statements },
+    { to: 'evidence', label: 'Evidence', count: s.evidence_items },
+    { to: 'claims', label: 'Claims', count: s.claims },
+    { to: 'analysis', label: 'Analysis', count: s.potential_contradictions || undefined, warn: s.potential_contradictions > 0 },
+    { to: 'timeline', label: 'Timeline' },
+    { to: 'network', label: 'Evidence Network' },
+    { to: 'reports', label: 'Reports', count: s.reports || undefined },
+    { to: 'activity', label: 'Activity' },
+  ]
+
+  return (
+    <div>
+      {data.is_synthetic && (
+        <div className="mb-4">
+          <SyntheticBanner />
+        </div>
+      )}
+      <PageHeader
+        crumbs={[{ label: 'Cases', to: '/cases' }, { label: data.case_number }]}
+        title={
+          <span className="flex flex-wrap items-center gap-3">
+            {data.title}
+            <Badge className={cn('text-xs', CASE_STATUS[data.status]?.tone)}>{CASE_STATUS[data.status]?.label}</Badge>
+          </span>
+        }
+        description={
+          <span className="tabular">
+            <span className="font-mono">{data.case_number}</span> · {data.category} · Incident {formatDate(data.incident_date)} · Times shown in{' '}
+            {data.timezone} ({tzAbbrev(data.timezone)})
+          </span>
+        }
+      />
+      <nav className="scroll-thin -mt-2 mb-6 flex gap-1 overflow-x-auto border-b border-line" aria-label="Case sections">
+        {tabs.map((t) => (
+          <NavLink
+            key={t.to}
+            to={t.to}
+            className={({ isActive }) =>
+              cn(
+                '-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-[13.5px] font-medium transition-colors',
+                isActive ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink',
+              )
+            }
+          >
+            {t.label}
+            {t.count !== undefined && (
+              <span className={cn('rounded px-1.5 text-[11px] tabular', t.warn ? 'bg-warn-soft text-warn' : 'bg-subtle text-muted')}>{t.count}</span>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+      <Outlet context={{ caseData: data, reloadCase: reload } satisfies CaseContext} />
+    </div>
+  )
+}

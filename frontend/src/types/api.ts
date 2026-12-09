@@ -1,0 +1,388 @@
+// TypeScript shapes of the KATHAN API responses (mirrors backend/app/schemas).
+
+export interface User {
+  id: string
+  email: string
+  full_name: string
+  role: string
+  badge_id: string | null
+  department: string | null
+  is_demo: boolean
+  last_login_at: string | null
+  created_at: string
+}
+
+export interface TokenResponse {
+  access_token: string
+  expires_at: string
+  user: User
+}
+
+export interface CaseStats {
+  statements: number
+  claims: number
+  claims_pending_review: number
+  evidence_items: number
+  evidence_records: number
+  findings: number
+  potential_contradictions: number
+  findings_pending_review: number
+  reports: number
+  last_analysis_at: string | null
+}
+
+export interface CaseSummary {
+  id: string
+  case_number: string
+  title: string
+  category: string
+  status: 'active' | 'under_review' | 'closed'
+  incident_date: string | null
+  location: string | null
+  timezone: string
+  is_synthetic: boolean
+  created_at: string
+  updated_at: string
+  last_accessed_at: string | null
+  stats: CaseStats
+}
+
+export interface Person {
+  id: string
+  case_id: string
+  name: string
+  role: string
+  aliases: string[]
+  phone_numbers: string[]
+  device_ids: string[]
+  notes: string
+}
+
+export interface CaseLocation {
+  id: string
+  case_id: string
+  name: string
+  kind: string
+  latitude: number | null
+  longitude: number | null
+  radius_m: number
+  associated_person_id: string | null
+  wifi_ssids: string[]
+  keywords: string[]
+}
+
+export interface CaseDetail extends CaseSummary {
+  description: string
+  created_by_name: string | null
+  persons: Person[]
+  locations: CaseLocation[]
+}
+
+export interface Claim {
+  id: string
+  case_id: string
+  statement_id: string
+  claim_code: string
+  sequence: number
+  speaker: string
+  original_sentence: string
+  normalized_claim: string
+  subject: string
+  action: string
+  event_type: string
+  polarity: 'affirmed' | 'negated'
+  location_text: string | null
+  location_id: string | null
+  counterpart_person_id: string | null
+  claim_date: string | null
+  time_text: string | null
+  time_start: string | null
+  time_end: string | null
+  time_precision: string
+  entities: { type: string; text: string }[]
+  char_start: number | null
+  char_end: number | null
+  is_explicit: boolean
+  inferred_fields: string[]
+  extraction_method: string
+  extraction_confidence: number | null
+  review_status: 'pending' | 'accepted' | 'rejected' | 'edited'
+  reviewed_at: string | null
+  updated_at: string
+}
+
+export interface StatementSummary {
+  id: string
+  case_id: string
+  person_id: string | null
+  person_name: string | null
+  title: string
+  source_type: 'text' | 'txt' | 'pdf' | 'audio' | 'video'
+  statement_date: string | null
+  reference_date: string | null
+  language: string | null
+  original_filename: string | null
+  file_size: number | null
+  sha256: string | null
+  text_status: string
+  text_reviewed: boolean
+  transcription_status: string
+  transcription_provider: string | null
+  extraction_status: string
+  extraction_method: string | null
+  extracted_at: string | null
+  is_synthetic: boolean
+  created_at: string
+  claim_count: number
+}
+
+export interface StatementDetail extends StatementSummary {
+  text: string
+  mime_type: string | null
+  transcription_error: string | null
+  transcript_segments: { start: number; end: number; text: string }[]
+  extraction_error: string | null
+  claims: Claim[]
+}
+
+export interface ExtractionResult {
+  statement_id: string
+  method: string
+  method_label: string
+  claims_created: number
+  warnings: string[]
+  claims: Claim[]
+}
+
+export interface EvidenceItem {
+  id: string
+  case_id: string
+  case_number: string | null
+  evidence_code: string
+  category: string
+  title: string
+  source_description: string
+  original_filename: string
+  file_type: string
+  mime_type: string | null
+  file_size: number
+  sha256: string
+  processing_status: string
+  processing_notes: string[]
+  record_count: number
+  rejected_row_count: number
+  earliest_timestamp: string | null
+  latest_timestamp: string | null
+  is_synthetic: boolean
+  created_at: string
+  uploaded_by_name: string | null
+  text_preview?: string | null
+}
+
+export interface EvidenceRecord {
+  id: string
+  evidence_item_id: string
+  case_id: string
+  row_index: number
+  record_type: string
+  timestamp: string | null
+  timestamp_text: string | null
+  device_id: string | null
+  phone_from: string | null
+  phone_to: string | null
+  direction: string | null
+  duration_seconds: number | null
+  latitude: number | null
+  longitude: number | null
+  accuracy_m: number | null
+  location_label: string | null
+  event: string | null
+  description: string | null
+  raw: Record<string, unknown>
+  parse_warnings: string[]
+}
+
+export interface RecordWithSource extends EvidenceRecord {
+  evidence_code: string
+  evidence_title: string
+  evidence_category: string
+  original_filename: string
+  is_synthetic: boolean
+}
+
+export interface MatchingAttribute {
+  attribute: string
+  claim_value: string
+  evidence_value: string
+  result: 'match' | 'mismatch' | 'partial' | 'info' | string
+  detail: string
+}
+
+export type FindingStatus = 'consistent' | 'potential_contradiction' | 'insufficient_evidence' | 'unverifiable'
+export type ReviewStatus = 'pending' | 'reviewed' | 'accepted' | 'dismissed' | 'needs_more_evidence'
+
+export interface ReviewAction {
+  id: string
+  action: string
+  note: string | null
+  created_at: string
+  user_name: string | null
+}
+
+export interface Finding {
+  id: string
+  case_id: string
+  run_id: string
+  claim_id: string
+  finding_code: string
+  status: FindingStatus
+  rule_id: string
+  title: string
+  explanation: string
+  matching_attributes: MatchingAttribute[]
+  time_difference_seconds: number | null
+  confidence: 'low' | 'medium' | 'high'
+  uncertainty: string
+  limitations: string[]
+  review_status: ReviewStatus
+  review_note: string | null
+  created_at: string
+  case_number: string
+  case_title: string
+  case_timezone: string
+  claim: Claim
+  statement_id: string
+  statement_title: string
+  statement_text: string
+  statement_person: string | null
+  evidence: { role: 'primary' | 'supporting' | 'context'; note: string; record: RecordWithSource }[]
+  review_actions: ReviewAction[]
+}
+
+export interface CorrelationParams {
+  exact_tolerance_minutes: number
+  approximate_tolerance_minutes: number
+  open_window_hours: number
+  location_radius_m: number
+}
+
+export interface CorrelationRun {
+  id: string
+  case_id: string
+  engine_version: string
+  parameters: CorrelationParams
+  status: string
+  claims_analyzed: number
+  records_considered: number
+  findings_count: number
+  summary: Partial<Record<FindingStatus, number>>
+  created_at: string
+  finished_at: string | null
+  triggered_by_name: string | null
+}
+
+export interface AnalysisOverview {
+  run: CorrelationRun | null
+  findings: Finding[]
+}
+
+export interface TimelineEvent {
+  id: string
+  kind: 'claim' | 'record'
+  lane: string
+  origin: 'statement_claim' | 'source_record'
+  start: string
+  end: string | null
+  precision: string
+  time_inferred: boolean
+  label: string
+  detail: string
+  source_label: string
+  source_ref: Record<string, string | number | null>
+  finding_statuses: string[]
+  extraction_method: string | null
+  is_synthetic: boolean
+}
+
+export interface TimelineData {
+  case_id: string
+  timezone: string
+  events: TimelineEvent[]
+  excluded_without_time: { id: string; claim_code: string; label: string; reason: string }[]
+}
+
+export interface NetworkNode {
+  id: string
+  type: 'person' | 'statement' | 'claim' | 'evidence' | 'device' | 'phone' | 'location'
+  label: string
+  sublabel: string | null
+  data: Record<string, string>
+}
+
+export interface NetworkEdge {
+  id: string
+  source: string
+  target: string
+  label: string
+  basis: 'recorded' | 'investigator_confirmed' | 'system_derived' | 'ai_suggested'
+  basis_detail: string
+  status: string | null
+}
+
+export interface NetworkData {
+  nodes: NetworkNode[]
+  edges: NetworkEdge[]
+}
+
+export interface Report {
+  id: string
+  case_id: string
+  case_number: string | null
+  case_title: string | null
+  report_code: string
+  file_size: number
+  sha256: string
+  created_at: string
+  generated_by_name: string | null
+}
+
+export interface AuditEntry {
+  id: string
+  case_id: string | null
+  case_number: string | null
+  user_id: string | null
+  actor_name: string
+  action: string
+  entity_type: string | null
+  entity_id: string | null
+  summary: string
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export interface Dashboard {
+  metrics: {
+    total_cases: number
+    active_cases: number
+    cases_awaiting_review: number
+    evidence_items: number
+    evidence_records: number
+    statements_processed: number
+    statements_total: number
+    claims_extracted: number
+    potential_contradictions_pending: number
+    findings_pending_review: number
+  }
+  findings_by_status: Partial<Record<FindingStatus, number>>
+  recent_cases: (Pick<CaseSummary, 'id' | 'case_number' | 'title' | 'status' | 'category' | 'is_synthetic' | 'last_accessed_at' | 'stats'>)[]
+  recent_activity: AuditEntry[]
+}
+
+export interface SystemConfig {
+  llm: { provider: string; configured: boolean; model: string | null; fallback: string }
+  speech_to_text: { provider: string; configured: boolean; model: string | null }
+  correlation_engine: string
+  max_upload_mb: number
+  demo_mode: boolean
+  environment: string
+}

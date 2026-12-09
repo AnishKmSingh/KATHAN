@@ -1,0 +1,68 @@
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base, CreatedAtMixin, IdMixin, utcnow
+
+
+class Case(IdMixin, CreatedAtMixin, Base):
+    """An investigation. Every other entity belongs to exactly one case."""
+
+    __tablename__ = "cases"
+
+    case_number: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+    incident_date: Mapped[date | None] = mapped_column(Date)
+    location: Mapped[str | None] = mapped_column(String(255))
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    persons: Mapped[list["Person"]] = relationship(back_populates="case", cascade="all, delete-orphan")
+    locations: Mapped[list["Location"]] = relationship(back_populates="case", cascade="all, delete-orphan")
+
+
+class Person(IdMixin, CreatedAtMixin, Base):
+    """A person involved in a case, with identifiers the investigator associated with them.
+
+    Phone numbers / device IDs here are *investigator-entered associations*, not
+    proof that the person used the device at any given moment.
+    """
+
+    __tablename__ = "persons"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(50), default="other")  # complainant | subject | witness | other
+    aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
+    phone_numbers: Mapped[list[str]] = mapped_column(JSON, default=list)
+    device_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+    case: Mapped[Case] = relationship(back_populates="persons")
+
+
+class Location(IdMixin, CreatedAtMixin, Base):
+    """A named place relevant to the case (e.g. a residence), used for location matching."""
+
+    __tablename__ = "locations"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(50), default="place")  # residence | workplace | place
+    latitude: Mapped[float | None] = mapped_column(Float)
+    longitude: Mapped[float | None] = mapped_column(Float)
+    radius_m: Mapped[float] = mapped_column(Float, default=200)
+    associated_person_id: Mapped[str | None] = mapped_column(ForeignKey("persons.id", ondelete="SET NULL"))
+    wifi_ssids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    keywords: Mapped[list[str]] = mapped_column(JSON, default=list)  # words that refer to this place
+    extra: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    case: Mapped[Case] = relationship(back_populates="locations")

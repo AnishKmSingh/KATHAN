@@ -1,0 +1,32 @@
+{
+  "notice": "SYNTHETIC DEMONSTRATION DATA - NOT A REAL INVESTIGATION",
+  "records": [
+    {
+      "camera_id": "CAM-RES-12",
+      "camera_location": "Gate camera outside Vikram's residence (fictional)",
+      "timestamp": "2026-03-14T23:52:30+05:30",
+      "detection": "vehicle",
+      "description": "Two-wheeler passes the gate without stopping",
+      "latitude": 12.95826,
+      "longitude": 77.64121
+    },
+    {
+      "camera_id": "CAM-RES-12",
+      "camera_location": "Gate camera outside Vikram's residence (fictional)",
+      "timestamp": "2026-03-15T00:30:14+05:30",
+      "detection": "person",
+      "description": "Individual wearing a face mask and dark hooded jacket stands near the gate; face not visible",
+      "latitude": 12.95826,
+      "longitude": 77.64121
+    },
+    {
+      "camera_id": "CAM-RES-12",
+      "camera_location": "Gate camera outside Vikram's residence (fictional)",
+      "timestamp": "2026-03-15T00:34:51+05:30",
+      "detection": "person",
+      "description": "Masked individual leaves the frame heading north",
+      "latitude": 12.95826,
+      "longitude": 77.64121
+    }
+  ]
+}

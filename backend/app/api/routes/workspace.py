@@ -1,0 +1,113 @@
+"""Dashboard, timeline, network, reports, audit log and system configuration."""
+
+from fastapi import APIRouter, Query, status
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
+
+from app.api.deps import DB, CaseDep, CurrentUser
+from app.core.config import get_settings
+from app.correlation import ENGINE_VERSION
+from app.models import AuditLog, Case, Report, User
+from app.schemas.misc import AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
+from app.services import reports as report_service
+from app.services import storage
+from app.services.dashboard import build_dashboard
+from app.services.network import build_network
+from app.services.timeline import build_timeline
+
+router = APIRouter(tags=["workspace"])
+
+
+@router.get("/dashboard", response_model=DashboardOut)
+def dashboard(db: DB, _user: CurrentUser) -> DashboardOut:
+    return build_dashboard(db)
+
+
+@router.get("/cases/{case_id}/timeline", response_model=TimelineOut)
+def timeline(case: CaseDep, db: DB) -> TimelineOut:
+    return build_timeline(db, case)
+
+
+@router.get("/cases/{case_id}/network", response_model=NetworkOut)
+def network(case: CaseDep, db: DB) -> NetworkOut:
+    return build_network(db, case)
+
+
+def _report_out(db, r: Report) -> ReportOut:  # noqa: ANN001
+    out = ReportOut.model_validate(r)
+    case = db.get(Case, r.case_id)
+    user = db.get(User, r.generated_by_id) if r.generated_by_id else None
+    out.case_number = case.case_number if case else None
+    out.case_title = case.title if case else None
+    out.generated_by_name = user.full_name if user else None
+    return out
+
+
+@router.post("/cases/{case_id}/reports", response_model=ReportOut, status_code=status.HTTP_201_CREATED)
+def create_report(case: CaseDep, db: DB, user: CurrentUser) -> ReportOut:
+    return _report_out(db, report_service.generate_report(db, case, user))
+
+
+@router.get("/cases/{case_id}/reports", response_model=list[ReportOut])
+def case_reports(case: CaseDep, db: DB) -> list[ReportOut]:
+    rows = db.scalars(select(Report).where(Report.case_id == case.id).order_by(Report.created_at.desc()))
+    return [_report_out(db, r) for r in rows]
+
+
+@router.get("/reports", response_model=list[ReportOut])
+def all_reports(db: DB, _user: CurrentUser) -> list[ReportOut]:
+    return [_report_out(db, r) for r in db.scalars(select(Report).order_by(Report.created_at.desc()))]
+
+
+@router.get("/reports/{report_id}/download")
+def download_report(report_id: str, db: DB, _user: CurrentUser) -> FileResponse:
+    r = report_service.get_report(db, report_id)
+    case = db.get(Case, r.case_id)
+    name = f"KATHAN_{case.case_number if case else 'case'}_{r.report_code}.pdf"
+    return FileResponse(storage.absolute_path(r.stored_path), filename=name, media_type="application/pdf")
+
+
+@router.get("/audit", response_model=AuditPage)
+def audit_log(
+    db: DB,
+    _user: CurrentUser,
+    case_id: str | None = None,
+    action: str | None = None,
+    q: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> AuditPage:
+    stmt = select(AuditLog)
+    if case_id:
+        stmt = stmt.where(AuditLog.case_id == case_id)
+    if action:
+        stmt = stmt.where(AuditLog.action.startswith(action))
+    if q:
+        stmt = stmt.where(AuditLog.summary.ilike(f"%{q}%") | AuditLog.actor_name.ilike(f"%{q}%"))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    numbers = dict(db.execute(select(Case.id, Case.case_number)).all())
+    items = []
+    for entry in db.scalars(stmt.order_by(AuditLog.created_at.desc()).limit(limit).offset(offset)):
+        out = AuditLogOut.model_validate(entry)
+        out.case_number = numbers.get(entry.case_id)
+        items.append(out)
+    return AuditPage(total=total, items=items)
+
+
+@router.get("/system/config")
+def system_config(_user: CurrentUser) -> dict:
+    """Which optional services are configured (never returns keys)."""
+    s = get_settings()
+    return {
+        "llm": {
+            "provider": s.llm_provider,
+            "configured": s.llm_configured,
+            "model": s.openai_model if s.llm_provider == "openai" else (s.gemini_model if s.llm_provider == "gemini" else None),
+            "fallback": "Deterministic demonstration fallback (rule-based, no AI)",
+        },
+        "speech_to_text": {"provider": s.stt_provider, "configured": s.stt_configured, "model": s.openai_stt_model if s.stt_configured else None},
+        "correlation_engine": ENGINE_VERSION,
+        "max_upload_mb": s.max_upload_mb,
+        "demo_mode": s.demo_mode,
+        "environment": s.app_env,
+    }

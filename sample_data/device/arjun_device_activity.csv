@@ -1,0 +1,7 @@
+timestamp,device_id,event,detail
+2026-03-14T22:31:05+05:30,DEV-ARJ-01,screen_unlock,User unlock
+2026-03-14T23:15:04+05:30,DEV-ARJ-01,shutdown,Power-off sequence initiated
+2026-03-14T23:39:47+05:30,DEV-ARJ-01,boot,Device powered on
+2026-03-14T23:40:30+05:30,DEV-ARJ-01,screen_unlock,User unlock
+2026-03-15T00:06:51+05:30,DEV-ARJ-01,app_foreground,Phone dialer opened
+2026-03-15T00:58:12+05:30,DEV-ARJ-01,screen_lock,Screen locked

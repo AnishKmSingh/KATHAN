@@ -1,0 +1,10 @@
+[project]
+name = "kathan-backend"
+version = "0.1.0"
+description = "KATHAN backend API — claim-centric digital evidence correlation (investigation support)."
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

@@ -1,0 +1,4 @@
+# Development and testing dependencies (includes the runtime ones).
+-r requirements.txt
+pytest==9.2.0    # Test runner
+httpx2==2.18.1   # HTTP client used by FastAPI's TestClient

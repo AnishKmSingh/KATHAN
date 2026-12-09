@@ -1,0 +1,133 @@
+# KATHAN — From Statement to Verifiable Evidence
+
+AI-assisted investigation support through claim-centric digital evidence correlation.
+
+KATHAN breaks witness and suspect statements into individual, time-bound **claims** and checks each claim against digital records: call detail records (CDR), GPS, Wi-Fi logs, device activity and CCTV metadata. For every claim it shows which records are relevant, **why** they are relevant, and what remains uncertain. An investigator then reviews each finding.
+
+### Guiding principles
+
+- KATHAN is an **investigation-support tool, not a judge**. It never declares anyone guilty or innocent, or a statement false.
+- A device's location does not prove who carried it. A call record does not prove who made the call.
+- Potential contradictions are **leads for human review**, never proven facts.
+- Original files are preserved unchanged, with a SHA-256 hash, and every finding links back to its source records.
+- Source records, AI interpretations, the deterministic fallback and synthetic demo data are always labelled.
+- This is not a certified forensic tool. Human review and professional forensic examination remain essential.
+
+## Features
+
+| Area | What it does |
+|---|---|
+| **Login** | JWT sign-in, plus a one-click demo session (`DEMO_MODE=true`) |
+| **Overview** | Live metrics, cases awaiting review, recent activity |
+| **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Network, Reports, Activity |
+| **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. Recordings are transcribed only when a speech-to-text key is configured. Otherwise the transcript is entered manually and labelled that way; transcription is never faked |
+| **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
+| **Evidence Vault** | Upload CSV/JSON records (calls, GPS, Wi-Fi, device activity, CCTV, other). Records are parsed into normalised rows; originals are kept and hashed |
+| **Analysis** | A deterministic rules engine (`rules-1.0`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
+| **Timeline** | Claimed and recorded events on one axis, in the case timezone |
+| **Evidence Network** | An interactive graph. Every edge is labelled with its basis: recorded, investigator-confirmed, system-derived or AI-suggested |
+| **Reports** | A 13-section PDF snapshot, hashed and labelled "investigation-support, not certified forensic" |
+| **Audit Log** | An append-only log of every upload, extraction, edit, analysis run, review and report |
+
+## Tech stack
+
+- **Frontend:** React 19, Vite, TypeScript, Tailwind CSS 4, Radix primitives (shadcn-style components), React Router, Axios, React Flow (`@xyflow/react`), Lucide icons, Sonner, Vitest, oxlint
+- **Backend:** FastAPI, Pydantic 2, SQLAlchemy 2, Alembic, PostgreSQL 17, Pandas, pypdf, ReportLab, httpx, PyJWT, Pytest
+- **Runtime:** Docker Compose. Everything runs in containers, so Node.js and Python are **not** needed on your computer
+
+## Quick start
+
+You only need **Docker Desktop**.
+
+```bash
+cp .env.example .env          # first time only. Then edit .env:
+                              #   SECRET_KEY, POSTGRES_PASSWORD, DEMO_USER_PASSWORD
+docker compose up -d --build  # db + backend + frontend
+```
+
+Open **http://localhost:5173** and click **Continue as demo investigator**.
+
+When the backend starts, it runs the database migrations and seeds the synthetic demo case automatically. API docs are at http://localhost:8000/docs.
+
+```bash
+docker compose ps                 # all three services should be running
+docker compose logs -f backend    # follow backend logs
+docker compose down               # stop (data is kept)
+docker compose down -v            # stop AND delete the database + frontend packages
+```
+
+## Configuring AI services (optional)
+
+KATHAN works fully without any API key: claim extraction uses the labelled demonstration fallback, and audio/video need a manual transcript. To enable the AI features, set these values in `.env` and run `docker compose up -d` again:
+
+| Feature | `.env` entries |
+|---|---|
+| Claim extraction with OpenAI | `LLM_PROVIDER=openai`, `OPENAI_API_KEY=...`, optionally `OPENAI_MODEL` (default `gpt-4.1-mini`) |
+| Claim extraction with Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, optionally `GEMINI_MODEL` (default `gemini-2.5-flash`) |
+| Audio/video transcription | `STT_PROVIDER=openai`, `OPENAI_API_KEY=...`, optionally `OPENAI_STT_MODEL` (default `whisper-1`) |
+
+These are paid APIs, billed to your own account. **Settings** in the app shows which services are active. Keys are never sent to the browser.
+
+## Demo walkthrough: CASE-2026-001 "The Midnight Contradiction"
+
+All demo data is **synthetic** and marked that way everywhere. It lives in [sample_data/](sample_data/).
+
+1. **Cases → CASE-2026-001.** Vikram (complainant) reports a threatening call and a masked person at his gate. Arjun (subject) states that he reached home at about 11:00 PM, switched off his phone, and did not contact Vikram.
+2. **Statements / Claims.** Both statements have already been split into claims by the demonstration fallback (labelled).
+3. **Evidence.** Five synthetic sources: device activity, GPS, CDR, Wi-Fi and CCTV metadata (23 records).
+4. **Analysis → Run analysis.** Expect:
+   - *Potential contradiction*: "did not contact Vikram" vs an outgoing call at 00:07:22, with GPS records near Vikram's residence as context
+   - *Consistent*: arrival home at 22:58:41 (supported by Wi-Fi) and the phone shutdown at 23:15:04, with later device activity shown as context, not as a contradiction
+   - *Unverifiable*: the "masked person" claim. The CCTV metadata cannot identify anyone
+5. Open a finding, compare the claim and records side by side, and record a review decision.
+6. Then view the **Timeline** and **Evidence Network**, and generate a **PDF report**.
+
+To reset the demo case to its original state (this deletes only the synthetic demo case):
+
+```bash
+docker compose exec backend python -m app.seed --reset
+```
+
+## Testing
+
+```bash
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (17 tests)
+docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
+```
+
+The backend tests use a separate `kathan_db_test` database and temporary storage, so they never touch your data.
+
+## Project structure
+
+```
+KATHAN/
+├── backend/app/
+│   ├── api/routes/      HTTP endpoints (auth, cases, statements, evidence, analysis, workspace)
+│   ├── services/        Business logic (cases, evidence, analysis, timeline, network, reports, audit…)
+│   ├── ai/              LLM providers, prompt, JSON schema, demonstration fallback, transcription
+│   ├── correlation/     Deterministic rules engine
+│   ├── evidence/        CSV/JSON parsers and normalisation
+│   ├── reports/         PDF generation (ReportLab)
+│   ├── models/ schemas/ Database models and API schemas
+│   └── seed.py          Synthetic demo case
+├── backend/alembic/     Database migrations
+├── backend/tests/       Pytest tests
+├── frontend/src/
+│   ├── features/        One folder per area (auth, cases, statements, claims, evidence, analysis,
+│   │                    timeline, network, reports, audit, settings, dashboard)
+│   ├── components/      Shared UI components
+│   ├── layouts/         App shell and navigation
+│   └── lib/ hooks/ types/
+├── sample_data/         SYNTHETIC demo files only
+├── storage/             Uploaded originals and reports (never committed)
+└── docker-compose.yml
+```
+
+## Known limitations
+
+- Correlation uses rules and time/distance tolerances. It does not "understand" evidence, and findings are only as good as the imported records.
+- Device-to-person and number-to-person associations are taken from the case setup; KATHAN does not verify them.
+- Wi-Fi records give no coordinates, so they support claims only through the investigator-named network (e.g. "home").
+- Without an LLM key, claim extraction uses simple sentence patterns. Review the claims before running analysis.
+- Scanned (image-only) PDFs are not OCR'd; enter the text manually.
+- The development servers (Vite, uvicorn `--reload`) are not a production deployment. The frontend bundle is not yet code-split.
