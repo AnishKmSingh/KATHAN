@@ -23,3 +23,7 @@ class ConflictError(DomainError):
 
 class ServiceUnavailable(DomainError):
     status_code = 503
+
+
+class TooManyRequests(DomainError):
+    status_code = 429

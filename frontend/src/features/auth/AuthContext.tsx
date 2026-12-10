@@ -1,12 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, setUnauthorizedHandler, tokenStore } from '@/lib/api'
-import type { TokenResponse, User } from '@/types/api'
+import type { OtpChallenge, SignupDetails, TokenResponse, User } from '@/types/api'
 
 interface AuthState {
   user: User | null
   ready: boolean
-  login: (email: string, password: string) => Promise<void>
-  demoLogin: () => Promise<void>
+  /** Email a sign-up code for a new investigator account. */
+  requestSignupCode: (details: SignupDetails) => Promise<OtpChallenge>
+  /** Email a sign-in code to an existing investigator (by Investigator ID or email). */
+  requestLoginCode: (identifier: string) => Promise<OtpChallenge>
+  /** Check the code; on success the investigator is signed in. */
+  verifyCode: (challengeId: string, code: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -43,8 +47,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       ready,
-      login: async (email, password) => accept((await api.post<TokenResponse>('/auth/login', { email, password })).data),
-      demoLogin: async () => accept((await api.post<TokenResponse>('/auth/demo')).data),
+      requestSignupCode: async (details) => (await api.post<OtpChallenge>('/auth/signup/request-otp', details)).data,
+      requestLoginCode: async (identifier) => (await api.post<OtpChallenge>('/auth/login/request-otp', { identifier })).data,
+      verifyCode: async (challengeId, code) =>
+        accept((await api.post<TokenResponse>('/auth/verify-otp', { challenge_id: challengeId, code })).data),
       logout: async () => {
         try {
           await api.post('/auth/logout')

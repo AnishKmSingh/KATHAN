@@ -17,7 +17,7 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 
 | Area | What it does |
 |---|---|
-| **Login** | JWT sign-in, plus a one-click demo session (`DEMO_MODE=true`) |
+| **Sign-up / sign-in** | Investigators register with Investigator ID, name and email, then sign in with a 6-digit code sent by email (no passwords) |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
 | **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Network, Reports, Activity |
 | **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. Recordings are transcribed only when a speech-to-text key is configured. Otherwise the transcript is entered manually and labelled that way; transcription is never faked |
@@ -41,11 +41,14 @@ You only need **Docker Desktop**.
 
 ```bash
 cp .env.example .env          # first time only. Then edit .env:
-                              #   SECRET_KEY, POSTGRES_PASSWORD, DEMO_USER_PASSWORD
+                              #   SECRET_KEY, POSTGRES_PASSWORD (and SMTP_* for email codes)
 docker compose up -d --build  # db + backend + frontend
 ```
 
-Open **http://localhost:5173** and click **Continue as demo investigator**.
+Open **http://localhost:5173**, choose **Create account**, and enter an Investigator ID, your name and your email. Type the 6-digit code you receive to finish. Next time, use **Sign in** with your Investigator ID or email.
+
+> Email not set up yet? In development, KATHAN prints the code to the backend log instead of sending it, and says so on screen:
+> `docker compose logs backend | grep "EMAIL NOT CONFIGURED"`
 
 When the backend starts, it runs the database migrations and seeds the synthetic demo case automatically. API docs are at http://localhost:8000/docs.
 
@@ -55,6 +58,24 @@ docker compose logs -f backend    # follow backend logs
 docker compose down               # stop (data is kept)
 docker compose down -v            # stop AND delete the database + frontend packages
 ```
+
+## Email sign-in codes (Gmail)
+
+Investigators sign in with a one-time code sent by email. To send real emails with a Gmail account:
+
+1. Turn on **2-Step Verification** for the Google account.
+2. Create an **App Password** at https://myaccount.google.com/apppasswords (16 characters).
+3. In `.env`, set:
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_SECURITY=starttls
+   SMTP_USERNAME=your.address@gmail.com
+   SMTP_PASSWORD=the-16-character-app-password
+   ```
+4. Run `docker compose up -d --force-recreate backend`.
+
+Codes expire after 5 minutes and work only once. After 5 wrong tries the code is locked, a new code can be requested after 60 seconds, and only a keyed hash of each code is stored. Every sign-up and sign-in appears in the Audit Log. When `APP_ENV=production`, the server refuses to fall back to the log.
 
 ## Configuring AI services (optional)
 

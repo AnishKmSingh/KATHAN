@@ -108,6 +108,6 @@ def system_config(_user: CurrentUser) -> dict:
         "speech_to_text": {"provider": s.stt_provider, "configured": s.stt_configured, "model": s.openai_stt_model if s.stt_configured else None},
         "correlation_engine": ENGINE_VERSION,
         "max_upload_mb": s.max_upload_mb,
-        "demo_mode": s.demo_mode,
+        "email_otp": {"configured": s.email_configured, "sender": s.email_sender if s.email_configured else None},
         "environment": s.app_env,
     }

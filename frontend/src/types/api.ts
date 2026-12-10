@@ -12,6 +12,22 @@ export interface User {
   created_at: string
 }
 
+export interface OtpChallenge {
+  challenge_id: string
+  purpose: 'signup' | 'login'
+  email_masked: string
+  expires_at: string
+  resend_after_seconds: number
+  /** "console" = email is not configured; the code was written to the backend log (development only). */
+  delivery: 'email' | 'console'
+}
+
+export interface SignupDetails {
+  investigator_id: string
+  full_name: string
+  email: string
+}
+
 export interface TokenResponse {
   access_token: string
   expires_at: string
@@ -383,6 +399,6 @@ export interface SystemConfig {
   speech_to_text: { provider: string; configured: boolean; model: string | null }
   correlation_engine: string
   max_upload_mb: number
-  demo_mode: boolean
+  email_otp: { configured: boolean; sender: string | null }
   environment: string
 }

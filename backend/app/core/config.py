@@ -32,9 +32,19 @@ class Settings(BaseSettings):
     # ---- Security / session ----
     secret_key: SecretStr = SecretStr("")  # REQUIRED outside tests: signs session tokens
     access_token_minutes: int = 12 * 60
-    demo_mode: bool = True  # enables the one-click demo investigator login
-    demo_user_email: str = "investigator@kathan.demo"
-    demo_user_password: SecretStr = SecretStr("")
+
+    # ---- Email one-time codes (sign-up / sign-in) ----
+    # Any SMTP server works; for Gmail use smtp.gmail.com, port 587, and a Google "App Password".
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from_email: str = ""  # defaults to SMTP_USERNAME
+    smtp_from_name: str = "KATHAN"
+    otp_expiry_minutes: int = 5
+    otp_max_attempts: int = 5
+    otp_resend_seconds: int = 60
 
     # ---- PostgreSQL ----
     postgres_host: str = "localhost"
@@ -83,6 +93,14 @@ class Settings(BaseSettings):
         if self.llm_provider == "gemini":
             return bool(self.gemini_api_key.get_secret_value())
         return False
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.smtp_host and self.smtp_username and self.smtp_password.get_secret_value())
+
+    @property
+    def email_sender(self) -> str:
+        return self.smtp_from_email or self.smtp_username
 
     @property
     def stt_configured(self) -> bool:

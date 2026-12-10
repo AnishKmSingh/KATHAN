@@ -49,7 +49,7 @@ def seed(reset: bool = False) -> None:
     settings = get_settings()
     db = get_sessionmaker()()
     try:
-        user = users.ensure_demo_user(db)
+        user = users.ensure_seed_account(db)
         db.commit()
         existing = db.scalar(select(Case).where(Case.case_number == DEMO_CASE))
         if existing is not None and reset:

@@ -15,9 +15,9 @@ _TMP = tempfile.mkdtemp(prefix="kathan-test-")
 os.environ["POSTGRES_DB"] = os.environ.get("POSTGRES_DB", "kathan_db") + "_test"
 os.environ["STORAGE_DIR"] = _TMP
 os.environ["SECRET_KEY"] = secrets.token_hex(32)
-os.environ["DEMO_USER_PASSWORD"] = "test-demo-password"
 os.environ["LLM_PROVIDER"] = "none"
 os.environ["STT_PROVIDER"] = "none"
+os.environ["SMTP_HOST"] = ""  # tests never send real email
 
 from sqlalchemy import create_engine, text  # noqa: E402
 
@@ -64,12 +64,14 @@ def client(db_ready: None):  # noqa: ANN201
 
     from app.db.session import get_sessionmaker
     from app.main import app
-    from app.services.users import ensure_demo_user
+    from app.core.security import create_access_token
+    from app.models import User
 
     with get_sessionmaker()() as db:
-        ensure_demo_user(db)
+        user = User(email="officer@test.local", full_name="Test Investigator", badge_id="TEST-001", role="Investigator")
+        db.add(user)
         db.commit()
+        token, _ = create_access_token(user.id)
     c = TestClient(app)
-    token = c.post("/api/auth/demo").json()["access_token"]
     c.headers["Authorization"] = f"Bearer {token}"
     return c

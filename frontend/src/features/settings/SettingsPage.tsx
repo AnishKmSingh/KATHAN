@@ -1,4 +1,4 @@
-import { Bot, Cpu, KeyRound, Mic, ShieldCheck, UserRound } from 'lucide-react'
+import { Bot, Cpu, KeyRound, Mail, Mic, ShieldCheck, UserRound } from 'lucide-react'
 import { ErrorState, KeyValue, LoadingBlock, PageHeader } from '@/components/common'
 import { Badge, Card, CardHeader } from '@/components/ui/primitives'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -29,9 +29,9 @@ export function SettingsPage() {
                   ['Name', user.full_name],
                   ['Email', user.email],
                   ['Role', user.role],
-                  ['Badge', user.badge_id ?? '—'],
+                  ['Investigator ID', user.badge_id ?? '—'],
                   ['Unit', user.department ?? '—'],
-                  ['Account type', user.is_demo ? 'Demonstration account' : 'Standard account'],
+                  ['Sign-in method', 'One-time code by email'],
                   ['Last sign-in', formatDateTime(user.last_login_at, 'Asia/Kolkata')],
                 ]}
               />
@@ -69,6 +69,20 @@ export function SettingsPage() {
                     </div>
                     <p className="mt-0.5 text-muted">
                       {c.speech_to_text.configured ? 'Hindi and English recordings are transcribed with segment timestamps.' : 'Recordings are preserved; transcripts are entered manually. Set STT_PROVIDER=openai to enable.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Mail className="mt-0.5 size-4 text-muted" />
+                  <div className="flex-1 text-[13px]">
+                    <div className="flex items-center justify-between">
+                      <p className="font-medium text-ink">Email sign-in codes</p>
+                      <ServiceState ok={c.email_otp.configured} label={c.email_otp.configured ? `Sending from ${c.email_otp.sender}` : 'Not configured'} />
+                    </div>
+                    <p className="mt-0.5 text-muted">
+                      {c.email_otp.configured
+                        ? 'Sign-up and sign-in codes are emailed to investigators.'
+                        : 'Development mode: codes are written to the backend log, not emailed. Set SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD in .env.'}
                     </p>
                   </div>
                 </div>

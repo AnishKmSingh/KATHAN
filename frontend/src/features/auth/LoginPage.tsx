@@ -1,13 +1,9 @@
-import { ArrowRight, ChartGantt, MessageSquareQuote, ShieldCheck, Waypoints } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { ChartGantt, MessageSquareQuote, Waypoints } from 'lucide-react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { Wordmark } from '@/components/brand/KathanMark'
-import { Spinner } from '@/components/common'
-import { Button } from '@/components/ui/button'
-import { Field, Input } from '@/components/ui/primitives'
 import { useAuth } from '@/features/auth/AuthContext'
+import { AuthPanel } from '@/features/auth/AuthPanel'
 import { InvestigatorIllustration } from '@/features/auth/InvestigatorIllustration'
-import { errorMessage } from '@/lib/api'
 
 const HIGHLIGHTS = [
   { icon: MessageSquareQuote, title: 'Understand Statements', text: 'Text, PDFs and recordings become clear, separate claims.' },
@@ -16,34 +12,12 @@ const HIGHLIGHTS = [
 ]
 
 export function LoginPage() {
-  const { user, login, demoLogin } = useAuth()
+  const { user } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<'password' | 'demo' | null>(null)
   const next = (location.state as { from?: string } | null)?.from ?? '/'
 
   if (user) return <Navigate to={next} replace />
-
-  const go = async (mode: 'password' | 'demo', fn: () => Promise<void>) => {
-    setBusy(mode)
-    setError(null)
-    try {
-      await fn()
-      navigate(next, { replace: true })
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    void go('password', () => login(email, password))
-  }
 
   return (
     <div className="grid min-h-full content-start lg:grid-cols-[1.2fr_1fr] lg:content-stretch">
@@ -83,33 +57,7 @@ export function LoginPage() {
 
       <section className="flex items-center justify-center bg-surface p-6 py-10">
         <div className="w-full max-w-sm">
-          <h2 className="text-xl font-semibold tracking-tight text-ink">Sign in to your workspace</h2>
-          <p className="mt-1 text-sm text-muted">Use the demonstration investigator account to explore the synthetic case.</p>
-
-          <Button size="lg" className="mt-6 w-full" onClick={() => void go('demo', demoLogin)} disabled={busy !== null}>
-            {busy === 'demo' ? <Spinner /> : <ShieldCheck />} Continue as demo investigator
-            <ArrowRight className="ml-auto" />
-          </Button>
-
-          <div className="my-6 flex items-center gap-3 text-xs text-faint">
-            <div className="h-px flex-1 bg-line" /> or sign in with email <div className="h-px flex-1 bg-line" />
-          </div>
-
-          <form onSubmit={submit} className="space-y-4">
-            <Field label="Email">
-              <Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
-            </Field>
-            <Field label="Password">
-              <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-            </Field>
-            {error && <p className="rounded-md bg-danger-soft px-3 py-2 text-[13px] text-danger">{error}</p>}
-            <Button type="submit" variant="secondary" className="w-full" disabled={busy !== null}>
-              {busy === 'password' && <Spinner />} Sign in
-            </Button>
-          </form>
-          <p className="mt-6 text-xs leading-relaxed text-faint">
-            Demo sessions are for demonstration only. Production use requires an organisational identity provider.
-          </p>
+          <AuthPanel onDone={() => navigate(next, { replace: true })} />
         </div>
       </section>
     </div>
