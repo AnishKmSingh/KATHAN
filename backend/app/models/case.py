@@ -24,6 +24,11 @@ class Case(IdMixin, CreatedAtMixin, Base):
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set = the case is in "Deleted cases": hidden everywhere, restorable, not yet erased.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    deleted_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    deletion_reason: Mapped[str | None] = mapped_column(String(40))
+    deletion_note: Mapped[str | None] = mapped_column(String(500))
 
     persons: Mapped[list["Person"]] = relationship(back_populates="case", cascade="all, delete-orphan")
     locations: Mapped[list["Location"]] = relationship(back_populates="case", cascade="all, delete-orphan")

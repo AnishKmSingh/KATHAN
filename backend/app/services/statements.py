@@ -15,9 +15,11 @@ from sqlalchemy.orm import Session
 from app.ai import transcription
 from app.core.config import get_settings
 from app.core.errors import NotFoundError, ValidationFailed
+from app.core.timeutil import get_zone
 from app.models import Case, Claim, Person, Statement, User
 from app.schemas.statements import ClaimReview, ClaimUpdate, StatementUpdate
 from app.services import audit, storage
+from app.services.cases import get_case
 
 TEXT_EXT = {"txt"}
 PDF_EXT = {"pdf"}
@@ -33,6 +35,7 @@ def get_statement(db: Session, statement_id: str) -> Statement:
     statement = db.get(Statement, statement_id)
     if not statement:
         raise NotFoundError("Statement not found.")
+    get_case(db, statement.case_id)
     return statement
 
 
@@ -240,6 +243,7 @@ def get_claim(db: Session, claim_id: str) -> Claim:
     claim = db.get(Claim, claim_id)
     if not claim:
         raise NotFoundError("Claim not found.")
+    get_case(db, claim.case_id)
     return claim
 
 
@@ -254,15 +258,25 @@ def list_claims(db: Session, case_id: str) -> list[Claim]:
     )
 
 
+def _to_minute(value: datetime | None) -> datetime | None:
+    return value.replace(second=0, microsecond=0) if value else None
+
+
 def update_claim(db: Session, claim: Claim, data: ClaimUpdate, user: User) -> Claim:
-    changes = data.model_dump(exclude_unset=True)
+    # The form always sends the times (to the minute). Unchanged ones are not edits: an inferred time stays inferred.
+    changes = {
+        k: v
+        for k, v in data.model_dump(exclude_unset=True).items()
+        if k not in {"time_start", "time_end"} or _to_minute(v) != _to_minute(getattr(claim, k))
+    }
     before = {k: str(getattr(claim, k)) for k in changes}
     for key, value in changes.items():
         setattr(claim, key, value)
     if {"time_start", "time_end"} & changes.keys():
         claim.inferred_fields = [f for f in claim.inferred_fields if f not in {"time_start", "time_end"}]
         if claim.time_start is not None:
-            claim.claim_date = claim.time_start.date()
+            tz = get_zone(get_case(db, claim.case_id).timezone)
+            claim.claim_date = claim.time_start.astimezone(tz).date()
     claim.review_status = "edited"
     claim.reviewed_by_id = user.id
     claim.reviewed_at = datetime.now().astimezone()

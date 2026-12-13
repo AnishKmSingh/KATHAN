@@ -47,6 +47,7 @@ function EditClaimDialog({ claim, c, onSaved }: { claim: Claim; c: CaseDetail; o
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState({
     normalized_claim: claim.normalized_claim,
+    subject: claim.subject,
     event_type: claim.event_type,
     polarity: claim.polarity,
     counterpart_person_id: claim.counterpart_person_id ?? '',
@@ -63,6 +64,7 @@ function EditClaimDialog({ claim, c, onSaved }: { claim: Claim; c: CaseDetail; o
       try {
         await api.patch(`/claims/${claim.id}`, {
           normalized_claim: form.normalized_claim,
+          subject: form.subject,
           event_type: form.event_type,
           polarity: form.polarity,
           counterpart_person_id: form.counterpart_person_id || null,
@@ -136,7 +138,9 @@ function EditClaimDialog({ claim, c, onSaved }: { claim: Claim; c: CaseDetail; o
               ))}
             </NativeSelect>
           </Field>
-          <div />
+          <Field label="Who or what it is about" hint="Only claims about the speaker are compared with their records.">
+            <Input required maxLength={200} value={form.subject} onChange={set('subject')} />
+          </Field>
           <Field label={`Time start (${c.timezone})`}>
             <Input type="datetime-local" value={form.time_start} onChange={set('time_start')} />
           </Field>

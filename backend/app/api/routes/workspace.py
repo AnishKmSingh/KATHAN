@@ -11,6 +11,7 @@ from app.models import AuditLog, Case, Report, User
 from app.schemas.misc import AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
 from app.services import reports as report_service
 from app.services import storage
+from app.services.cases import active_case_ids
 from app.services.dashboard import build_dashboard
 from app.services.network import build_network
 from app.services.timeline import build_timeline
@@ -56,7 +57,7 @@ def case_reports(case: CaseDep, db: DB) -> list[ReportOut]:
 
 @router.get("/reports", response_model=list[ReportOut])
 def all_reports(db: DB, _user: CurrentUser) -> list[ReportOut]:
-    return [_report_out(db, r) for r in db.scalars(select(Report).order_by(Report.created_at.desc()))]
+    return [_report_out(db, r) for r in db.scalars(select(Report).where(Report.case_id.in_(active_case_ids())).order_by(Report.created_at.desc()))]
 
 
 @router.get("/reports/{report_id}/download")
@@ -89,7 +90,7 @@ def audit_log(
     items = []
     for entry in db.scalars(stmt.order_by(AuditLog.created_at.desc()).limit(limit).offset(offset)):
         out = AuditLogOut.model_validate(entry)
-        out.case_number = numbers.get(entry.case_id)
+        out.case_number = numbers.get(entry.case_id) or entry.case_number
         items.append(out)
     return AuditPage(total=total, items=items)
 
@@ -108,6 +109,6 @@ def system_config(_user: CurrentUser) -> dict:
         "speech_to_text": {"provider": s.stt_provider, "configured": s.stt_configured, "model": s.openai_stt_model if s.stt_configured else None},
         "correlation_engine": ENGINE_VERSION,
         "max_upload_mb": s.max_upload_mb,
-        "email_otp": {"configured": s.email_configured, "sender": s.email_sender if s.email_configured else None},
+        "email_otp": {"configured": s.email_configured, "sender": s.email_sender if s.email_configured else None, "allowed_domains": s.allowed_email_domain_list},
         "environment": s.app_env,
     }

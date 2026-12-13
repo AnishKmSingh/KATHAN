@@ -1,8 +1,9 @@
 import { Archive, ChevronDown, FileText, FolderOpen, GanttChart, History, LayoutDashboard, LogOut, Menu, Network, Plus, ScanSearch, Settings, UserRound, X, type LucideIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Wordmark } from '@/components/brand/KathanMark'
+import { LoadingBlock } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menu'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -164,7 +165,9 @@ export function AppShell() {
         </header>
         <main className="scroll-thin flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-            <Outlet />
+            <Suspense fallback={<LoadingBlock rows={6} />}>
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

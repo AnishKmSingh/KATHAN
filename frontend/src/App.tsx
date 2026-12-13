@@ -1,26 +1,33 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router'
 import { BrandLoader } from '@/components/common'
-import { AnalysisPage, AnalysisTab } from '@/features/analysis/AnalysisPages'
-import { ActivityTab, AuditPage } from '@/features/audit/AuditPage'
 import { useAuth } from '@/features/auth/AuthContext'
 import { CaseLayout, useCase } from '@/features/cases/CaseLayout'
-import { CaseOverviewTab } from '@/features/cases/CaseOverviewTab'
-import { CasePickerPage } from '@/features/cases/CasePickerPage'
-import { CasesPage } from '@/features/cases/CasesPage'
-import { NewCasePage } from '@/features/cases/NewCasePage'
-import { ClaimsTab } from '@/features/claims/ClaimsTab'
-import { DashboardPage } from '@/features/dashboard/DashboardPage'
-import { EvidenceTab, EvidenceVaultPage } from '@/features/evidence/EvidencePages'
-import { NetworkView } from '@/features/network/NetworkView'
-import { AboutPage } from '@/features/public/AboutPage'
-import { HowItWorksPage } from '@/features/public/HowItWorksPage'
 import { LandingPage } from '@/features/public/LandingPage'
-import { ReportsPage, ReportsTab } from '@/features/reports/ReportPages'
-import { SettingsPage } from '@/features/settings/SettingsPage'
-import { StatementsTab } from '@/features/statements/StatementsTab'
-import { TimelineView } from '@/features/timeline/TimelineView'
 import { AppShell } from '@/layouts/AppShell'
+
+// Each page is downloaded the first time it is opened, so the sign-in page loads quickly.
+const AnalysisPage = lazy(() => import('@/features/analysis/AnalysisPages').then((m) => ({ default: m.AnalysisPage })))
+const AnalysisTab = lazy(() => import('@/features/analysis/AnalysisPages').then((m) => ({ default: m.AnalysisTab })))
+const ActivityTab = lazy(() => import('@/features/audit/AuditPage').then((m) => ({ default: m.ActivityTab })))
+const AuditPage = lazy(() => import('@/features/audit/AuditPage').then((m) => ({ default: m.AuditPage })))
+const CaseOverviewTab = lazy(() => import('@/features/cases/CaseOverviewTab').then((m) => ({ default: m.CaseOverviewTab })))
+const CasePickerPage = lazy(() => import('@/features/cases/CasePickerPage').then((m) => ({ default: m.CasePickerPage })))
+const CasesPage = lazy(() => import('@/features/cases/CasesPage').then((m) => ({ default: m.CasesPage })))
+const DeletedCasesPage = lazy(() => import('@/features/cases/DeletedCasesPage').then((m) => ({ default: m.DeletedCasesPage })))
+const NewCasePage = lazy(() => import('@/features/cases/NewCasePage').then((m) => ({ default: m.NewCasePage })))
+const ClaimsTab = lazy(() => import('@/features/claims/ClaimsTab').then((m) => ({ default: m.ClaimsTab })))
+const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })))
+const EvidenceTab = lazy(() => import('@/features/evidence/EvidencePages').then((m) => ({ default: m.EvidenceTab })))
+const EvidenceVaultPage = lazy(() => import('@/features/evidence/EvidencePages').then((m) => ({ default: m.EvidenceVaultPage })))
+const NetworkView = lazy(() => import('@/features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
+const AboutPage = lazy(() => import('@/features/public/AboutPage').then((m) => ({ default: m.AboutPage })))
+const HowItWorksPage = lazy(() => import('@/features/public/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })))
+const ReportsPage = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsPage })))
+const ReportsTab = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsTab })))
+const SettingsPage = lazy(() => import('@/features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+const StatementsTab = lazy(() => import('@/features/statements/StatementsTab').then((m) => ({ default: m.StatementsTab })))
+const TimelineView = lazy(() => import('@/features/timeline/TimelineView').then((m) => ({ default: m.TimelineView })))
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, ready } = useAuth()
@@ -55,6 +62,7 @@ const router = createBrowserRouter([
       { index: true, element: <DashboardPage /> },
       { path: 'cases', element: <CasesPage /> },
       { path: 'cases/new', element: <NewCasePage /> },
+      { path: 'cases/deleted', element: <DeletedCasesPage /> },
       {
         path: 'cases/:caseId',
         element: <CaseLayout />,
@@ -104,5 +112,9 @@ const router = createBrowserRouter([
 ])
 
 export default function App() {
-  return <RouterProvider router={router} />
+  return (
+    <Suspense fallback={<BrandLoader label="Loading…" />}>
+      <RouterProvider router={router} />
+    </Suspense>
+  )
 }

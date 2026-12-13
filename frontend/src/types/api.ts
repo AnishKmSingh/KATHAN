@@ -14,7 +14,7 @@ export interface User {
 
 export interface OtpChallenge {
   challenge_id: string
-  purpose: 'signup' | 'login'
+  purpose: 'signup' | 'login' | 'case_del' | 'case_wipe'
   email_masked: string
   expires_at: string
   resend_after_seconds: number
@@ -61,6 +61,16 @@ export interface CaseSummary {
   updated_at: string
   last_accessed_at: string | null
   stats: CaseStats
+  /** True for the creator, who may delete the case once it is closed. */
+  is_owner: boolean
+}
+
+export interface DeletedCase extends CaseSummary {
+  deleted_at: string
+  deletion_reason: string
+  deletion_note: string | null
+  /** Restorable at least until then; after that it may be permanently deleted. */
+  erasable_from: string
 }
 
 export interface Person {
@@ -399,6 +409,6 @@ export interface SystemConfig {
   speech_to_text: { provider: string; configured: boolean; model: string | null }
   correlation_engine: string
   max_upload_mb: number
-  email_otp: { configured: boolean; sender: string | null }
+  email_otp: { configured: boolean; sender: string | null; allowed_domains: string[] }
   environment: string
 }

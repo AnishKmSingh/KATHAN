@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -42,9 +42,13 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     smtp_from_email: str = ""  # defaults to SMTP_USERNAME
     smtp_from_name: str = "KATHAN"
+    allowed_email_domains: str = ""  # comma-separated; empty = any email may create an account
     otp_expiry_minutes: int = 5
     otp_max_attempts: int = 5
     otp_resend_seconds: int = 60
+
+    # ---- Case deletion: days a deleted case stays restorable before it can be erased ----
+    case_retention_days: int = Field(default=30, ge=0)
 
     # ---- PostgreSQL ----
     postgres_host: str = "localhost"
@@ -97,6 +101,10 @@ class Settings(BaseSettings):
     @property
     def email_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_username and self.smtp_password.get_secret_value())
+
+    @property
+    def allowed_email_domain_list(self) -> list[str]:
+        return [d.strip().lower().lstrip("@") for d in self.allowed_email_domains.split(",") if d.strip()]
 
     @property
     def email_sender(self) -> str:

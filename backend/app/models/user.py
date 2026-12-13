@@ -23,15 +23,16 @@ class User(IdMixin, CreatedAtMixin, Base):
 
 
 class OtpChallenge(IdMixin, CreatedAtMixin, Base):
-    """A one-time code sent by email for sign-up or sign-in. Only a keyed hash of the code is stored."""
+    """A one-time code sent by email for sign-up, sign-in or deleting a case. Only a keyed hash of the code is stored."""
 
     __tablename__ = "otp_challenges"
 
-    purpose: Mapped[str] = mapped_column(String(10))  # signup | login
+    purpose: Mapped[str] = mapped_column(String(10))  # signup | login | case_del | case_wipe
     email: Mapped[str] = mapped_column(String(255), index=True)
     investigator_id: Mapped[str | None] = mapped_column(String(50))  # sign-up only
     full_name: Mapped[str | None] = mapped_column(String(200))  # sign-up only
-    user_id: Mapped[str | None] = mapped_column(String(36))  # sign-in only
+    user_id: Mapped[str | None] = mapped_column(String(36))  # sign-in and case deletion
+    case_id: Mapped[str | None] = mapped_column(String(36))  # case deletion only
     code_hash: Mapped[str] = mapped_column(String(64))
     delivery: Mapped[str] = mapped_column(String(10))  # email | console
     attempts: Mapped[int] = mapped_column(Integer, default=0)

@@ -84,6 +84,11 @@ export function SettingsPage() {
                         ? 'Sign-up and sign-in codes are emailed to investigators.'
                         : 'Development mode: codes are written to the backend log, not emailed. Set SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD in .env.'}
                     </p>
+                    <p className="mt-1 text-muted">
+                      {c.email_otp.allowed_domains.length
+                        ? `New accounts are limited to: ${c.email_otp.allowed_domains.map((d) => `@${d}`).join(', ')}.`
+                        : 'Anyone with an email address can create an account. Set ALLOWED_EMAIL_DOMAINS in .env to limit this.'}
+                    </p>
                   </div>
                 </div>
                 <div className="flex items-start gap-3">

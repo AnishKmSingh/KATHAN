@@ -11,7 +11,9 @@ class AuditLog(IdMixin, CreatedAtMixin, Base):
 
     __tablename__ = "audit_logs"
 
-    case_id: Mapped[str | None] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    # Not a foreign key: entries must survive permanent deletion of their case.
+    case_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    case_number: Mapped[str | None] = mapped_column(String(50))  # filled in when the case is permanently deleted
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     actor_name: Mapped[str] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(60), index=True)

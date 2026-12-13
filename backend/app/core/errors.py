@@ -17,6 +17,10 @@ class ValidationFailed(DomainError):
     status_code = 422
 
 
+class ForbiddenError(DomainError):
+    status_code = 403
+
+
 class ConflictError(DomainError):
     status_code = 409
 

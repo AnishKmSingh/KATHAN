@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.common import ORMModel
 
@@ -79,6 +79,15 @@ class LocationOut(ORMModel):
     keywords: list[str]
 
 
+DeletionReason = Literal["completed", "duplicate", "mistake", "other"]
+DELETION_REASONS: dict[str, str] = {
+    "completed": "Investigation complete",
+    "duplicate": "Duplicate case",
+    "mistake": "Created by mistake",
+    "other": "Other",
+}
+
+
 class CaseCreate(BaseModel):
     case_number: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9_\-/]*$")
     title: str = Field(min_length=3, max_length=255)
@@ -127,6 +136,7 @@ class CaseSummary(ORMModel):
     updated_at: datetime
     last_accessed_at: datetime | None
     stats: CaseStats = CaseStats()
+    is_owner: bool = False  # may the signed-in investigator delete it (once it is closed)?
 
 
 class CaseDetail(CaseSummary):
@@ -134,3 +144,30 @@ class CaseDetail(CaseSummary):
     created_by_name: str | None = None
     persons: list[PersonOut]
     locations: list[LocationOut]
+
+
+class DeletedCase(CaseSummary):
+    deleted_at: datetime
+    deletion_reason: str
+    deletion_note: str | None
+    erasable_from: datetime  # restorable at least until then; after that it may be erased
+
+
+class CaseCodeRequest(BaseModel):
+    case_number: str = Field(min_length=1, max_length=50, description="The Case ID, typed by the investigator")
+
+
+class CaseEraseConfirm(BaseModel):
+    challenge_id: str = Field(min_length=1, max_length=36)
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+
+
+class CaseDeleteConfirm(CaseEraseConfirm):
+    reason: DeletionReason
+    note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _explain_other(self) -> "CaseDeleteConfirm":
+        if self.reason == "other" and not self.note.strip():
+            raise ValueError("Add a note explaining the reason.")
+        return self

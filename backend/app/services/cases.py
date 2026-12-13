@@ -1,6 +1,6 @@
 """Case, person and location management."""
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,15 +24,25 @@ from app.schemas.cases import CaseCreate, CaseStats, CaseUpdate, LocationIn, Per
 from app.services import audit
 
 
+DELETED_MESSAGE = "This case has been deleted. The investigator who created it can restore it from Deleted cases."
+
+
 def get_case(db: Session, case_id: str) -> Case:
     case = db.get(Case, case_id)
     if not case:
         raise NotFoundError("Case not found.")
+    if case.deleted_at:
+        raise NotFoundError(DELETED_MESSAGE)
     return case
 
 
+def active_case_ids() -> Select[tuple[str]]:
+    """For lists and totals across cases: excludes everything that belongs to a deleted case."""
+    return select(Case.id).where(Case.deleted_at.is_(None))
+
+
 def list_cases(db: Session, q: str | None = None, status: str | None = None) -> list[Case]:
-    stmt = select(Case).order_by(Case.updated_at.desc())
+    stmt = select(Case).where(Case.deleted_at.is_(None)).order_by(Case.updated_at.desc())
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(Case.title.ilike(like) | Case.case_number.ilike(like) | Case.category.ilike(like))
@@ -79,8 +89,10 @@ def _validate_timezone(name: str) -> None:
 def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = False) -> Case:
     _validate_timezone(data.timezone)
     number = data.case_number.strip().upper()
-    if db.scalar(select(Case.id).where(func.upper(Case.case_number) == number)):
-        raise ConflictError(f"A case with ID {number} already exists.")
+    clash = db.scalar(select(Case).where(func.upper(Case.case_number) == number))
+    if clash:
+        where = " in Deleted cases" if clash.deleted_at else ""
+        raise ConflictError(f"A case with ID {number} already exists{where}.")
     case = Case(
         case_number=number,
         title=data.title.strip(),
@@ -174,6 +186,7 @@ def get_person(db: Session, person_id: str) -> Person:
     person = db.get(Person, person_id)
     if not person:
         raise NotFoundError("Person not found.")
+    get_case(db, person.case_id)
     return person
 
 
@@ -238,6 +251,7 @@ def delete_location(db: Session, location_id: str, user: User) -> None:
     location = db.get(Location, location_id)
     if not location:
         raise NotFoundError("Location not found.")
+    get_case(db, location.case_id)
     audit.record(
         db,
         action="location.removed",

@@ -10,6 +10,7 @@ not by itself establish authenticity or chain of custody.
 
 import hashlib
 import re
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +81,16 @@ def save_bytes(data: bytes, relative_path: str) -> tuple[int, str]:
     with target.open("xb") as out:
         out.write(data)
     return len(data), hashlib.sha256(data).hexdigest()
+
+
+def delete_case_files(case_id: str) -> None:
+    """Permanently remove every stored file of one case. Only used when a case is erased."""
+    root = (get_settings().storage_dir / "cases").resolve()
+    folder = (root / case_id).resolve()
+    if folder.parent != root:
+        raise ValueError(f"Refusing to delete outside case storage: {case_id!r}")
+    if folder.exists():
+        shutil.rmtree(folder)
 
 
 def absolute_path(relative_path: str) -> Path:

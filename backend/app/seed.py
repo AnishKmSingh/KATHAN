@@ -16,13 +16,13 @@ import shutil
 import sys
 from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.ai.extraction import run_extraction
 from app.core.config import get_settings
 from app.core.timeutil import get_zone
 from app.db.session import get_sessionmaker
-from app.models import Case
+from app.models import AuditLog, Case
 from app.schemas.cases import CaseCreate, LocationIn, PersonIn
 from app.services import cases, evidence, statements, users
 
@@ -56,6 +56,7 @@ def seed(reset: bool = False) -> None:
             if not existing.is_synthetic:
                 raise SystemExit(f"{DEMO_CASE} is not marked synthetic; refusing to delete it.")
             shutil.rmtree(settings.storage_dir / "cases" / existing.id, ignore_errors=True)
+            db.execute(delete(AuditLog).where(AuditLog.case_id == existing.id))
             db.delete(existing)
             db.commit()
             log.info("Deleted the synthetic demo case %s and its stored files.", DEMO_CASE)

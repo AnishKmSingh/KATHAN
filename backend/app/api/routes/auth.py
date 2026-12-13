@@ -10,7 +10,7 @@ from app.services import audit, otp, users
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _challenge_out(ch: OtpChallenge) -> OtpChallengeOut:
+def challenge_out(ch: OtpChallenge) -> OtpChallengeOut:
     return OtpChallengeOut(
         challenge_id=ch.id,
         purpose=ch.purpose,  # type: ignore[arg-type]
@@ -24,13 +24,13 @@ def _challenge_out(ch: OtpChallenge) -> OtpChallengeOut:
 @router.post("/signup/request-otp", response_model=OtpChallengeOut)
 def signup_request(data: SignupRequest, db: DB) -> OtpChallengeOut:
     """Start creating an investigator account: emails a 6-digit code."""
-    return _challenge_out(otp.request_signup(db, data.investigator_id, data.full_name, data.email))
+    return challenge_out(otp.request_signup(db, data.investigator_id, data.full_name, data.email))
 
 
 @router.post("/login/request-otp", response_model=OtpChallengeOut)
 def login_request(data: LoginOtpRequest, db: DB) -> OtpChallengeOut:
     """Sign in with an Investigator ID or email: emails a 6-digit code."""
-    return _challenge_out(otp.request_login(db, data.identifier))
+    return challenge_out(otp.request_login(db, data.identifier))
 
 
 @router.post("/verify-otp", response_model=TokenResponse)

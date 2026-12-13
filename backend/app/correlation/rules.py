@@ -233,12 +233,51 @@ def speaker_ids(claim: Claim, speaker: Person | None) -> tuple[set[str], set[str
     return person_devices(speaker), person_phones(speaker)
 
 
+# "I was not at home" may arrive as presence+negated or absence+negated; both mean absence.
+_NEGATED = {
+    "presence": "absence",
+    "absence": "absence",
+    "communication": "no_communication",
+    "no_communication": "no_communication",
+}
+
+
+def effective_event(claim: Claim) -> str | None:
+    """What the claim asserts once negation is applied, or None if no rule can test it."""
+    if claim.polarity != "negated":
+        return claim.event_type
+    return _NEGATED.get(claim.event_type)
+
+
+def _names(person: Person | None) -> set[str]:
+    return {n.strip().lower() for n in [person.name, *(person.aliases or [])] if n and n.strip()} if person else set()
+
+
+def _is_about_speaker(claim: Claim, ctx: Context, speaker: Person) -> bool:
+    """Whether the speaker's own records can test this claim.
+
+    A claim about another person or a thing ("the jewellery was missing from my house") must
+    not be compared with where the speaker's phone was.
+    """
+    subject = (claim.subject or "").strip().lower()
+    me = _names(speaker) | {"speaker", "the speaker", "i", "me", "we"}
+    parts = {re.sub(r"\s*\(speaker\)$", "", part).strip() for part in re.split(r"\s+and\s+|\s*[,&]\s*", subject)}
+    if not subject or parts & me:
+        return True
+    if claim.event_type in {"device_off", "device_on"}:  # "Arjun's phone", "my phone"
+        return any(re.match(rf"{re.escape(name)}['’]s\b", subject) for name in me) or subject.startswith("my ")
+    # "Vikram called me": contact between the two people is checked in both directions.
+    if effective_event(claim) == "communication":
+        return bool(parts & _names(ctx.persons.get(claim.counterpart_person_id or "")))
+    return False
+
+
 # ---- rules ------------------------------------------------------------------
 
 
 def rule_location(claim: Claim, ctx: Context, speaker: Person | None) -> Draft:
     """arrival / presence / absence / departure at a place."""
-    et = claim.event_type
+    et = effective_event(claim)
     rule_id = f"LOC-{et.upper()}"
     loc = next((l for l in ctx.locations if l.id == claim.location_id), None)
     if loc is None or loc.latitude is None:
@@ -394,7 +433,7 @@ def _nearest_named_location(rec: EvidenceRecord, ctx: Context, exclude: Location
 
 
 def rule_device_power(claim: Claim, ctx: Context, speaker: Person | None) -> Draft:
-    turning_off = claim.event_type == "device_off"
+    turning_off = effective_event(claim) == "device_off"
     rule_id = "DEV-OFF" if turning_off else "DEV-ON"
     devices, _ = speaker_ids(claim, speaker)
     if not devices:
@@ -508,7 +547,7 @@ def _cdr_covers(ctx: Context, devices: set[str], phones: set[str], w: tuple | No
 
 
 def rule_communication(claim: Claim, ctx: Context, speaker: Person | None) -> Draft:
-    negated = claim.event_type == "no_communication"
+    negated = effective_event(claim) == "no_communication"
     rule_id = "COMM-NONE" if negated else "COMM-CONTACT"
     other = ctx.persons.get(claim.counterpart_person_id or "")
     if other is None:
@@ -700,7 +739,7 @@ def _finish(draft: Draft, claim: Claim, ctx: Context, loc_name: str | None = Non
             draft.attributes.append(
                 {
                     "attribute": "Polarity",
-                    "claim_value": "Claims NO contact" if claim.polarity == "negated" else "Claims contact",
+                    "claim_value": "Claims NO contact" if effective_event(claim) == "no_communication" else "Claims contact",
                     "evidence_value": "Contact recorded",
                     "result": result,
                     "detail": "",
@@ -779,4 +818,20 @@ def evaluate(claim: Claim, ctx: Context, speaker: Person | None) -> Draft:
         return draft
     if speaker is None:
         return unverifiable(claim, "NO-SPEAKER", "The statement is not linked to a person in this case.", ctx)
+    if not _is_about_speaker(claim, ctx, speaker):
+        return unverifiable(
+            claim,
+            "OTHER-SUBJECT",
+            f"This claim is about '{claim.subject}', not about {speaker.name}. {speaker.name}'s own device and phone records "
+            "cannot confirm or question it, so no automatic comparison was made. Please review it manually.",
+            ctx,
+        )
+    if effective_event(claim) is None:
+        return unverifiable(
+            claim,
+            "NEGATED",
+            f"The claim says that something did not happen ('{claim.event_type.replace('_', ' ')}'). No rule can test that "
+            "reliably, so no automatic comparison was made. Please review it manually.",
+            ctx,
+        )
     return rule(claim, ctx, speaker)

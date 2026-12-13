@@ -92,3 +92,10 @@ export const CASE_STATUS: Record<string, { label: string; tone: string }> = {
   under_review: { label: 'Under review', tone: 'bg-warn-soft text-warn' },
   closed: { label: 'Closed', tone: 'bg-subtle text-muted' },
 }
+
+export const DELETION_REASON: Record<string, string> = {
+  completed: 'Investigation complete',
+  duplicate: 'Duplicate case',
+  mistake: 'Created by mistake',
+  other: 'Other',
+}

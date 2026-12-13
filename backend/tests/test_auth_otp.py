@@ -12,7 +12,7 @@ def anon(db_ready: None, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN201
 
     outbox: list[dict] = []
 
-    def fake_send(to: str, name: str, code: str, purpose: str) -> str:
+    def fake_send(to: str, name: str, code: str, purpose: str, case_number: str | None = None) -> str:
         outbox.append({"to": to, "name": name, "code": code, "purpose": purpose})
         return "email"
 
@@ -129,3 +129,13 @@ def test_each_investigator_has_own_id_and_code(anon: TestClient) -> None:
         r = anon.post("/api/auth/verify-otp", json={"challenge_id": challenge_id, "code": code})
         assert r.status_code == 200
         assert (r.json()["user"]["badge_id"], r.json()["user"]["email"]) == (inv, email)
+
+
+def test_sign_up_can_be_limited_to_official_domains(anon: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.config import get_settings
+
+    _signup(anon, "old@gmail.com", "old-1")
+    monkeypatch.setattr(get_settings(), "allowed_email_domains", "police.gov.in, @agency.gov.in")
+    for email, status in [("a@gmail.com", 403), ("a@fakepolice.gov.in", 403), ("a@police.gov.in.evil.com", 403), ("A@Police.gov.in", 200), ("b@agency.gov.in", 200)]:
+        body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": email}
+        assert anon.post("/api/auth/signup/request-otp", json=body).status_code == status, email

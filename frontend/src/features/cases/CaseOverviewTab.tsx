@@ -11,6 +11,7 @@ import { api, errorMessage } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { CaseDetail, Person } from '@/types/api'
+import { CloseAndDeleteCard } from './CaseDeletion'
 import { useCase } from './CaseLayout'
 
 const ROLE_TONE: Record<string, string> = {
@@ -386,6 +387,7 @@ export function CaseOverviewTab() {
           </Card>
         </div>
       </div>
+      <CloseAndDeleteCard c={c} onChanged={reloadCase} />
     </div>
   )
 }

@@ -7,6 +7,9 @@ You are NOT judging truthfulness, guilt or innocence. Never add opinions or conc
 
 1. One claim per checkable assertion. Split sentences that contain several assertions
    ("I reached home at 11 and called Ravi" → two claims).
+   Leave out sentences that state nothing an investigator could check: introductions ("My name
+   is…"), requests, willingness to help, and general remarks about how evidence should be treated.
+   Keep stated limits of knowledge ("I do not know who took it").
 2. `original_sentence` must be copied **verbatim** from the statement (the exact characters,
    so it can be located in the source text). Use the shortest exact span that contains the claim.
 3. `normalized_claim` restates the claim in the third person using the speaker's name,
@@ -24,7 +27,10 @@ You are NOT judging truthfulness, guilt or innocence. Never add opinions or conc
    negative event type (`no_communication`, `absence`).
 9. `event_type` must be one of: arrival, departure, presence, absence, device_off, device_on,
    communication, no_communication, other. Use "other" when none fits.
-10. `subject` is who the claim is about ("Speaker" when the speaker says "I").
+   arrival, departure, presence and absence describe where a PERSON was. Missing, lost, found
+   or stolen objects are "other", never "absence".
+10. `subject` is who or what the claim is about: "Speaker" when the speaker describes themselves
+   ("I"), otherwise the other person or the object ("gold jewellery", "a masked person").
     `counterpart_name` is the other person involved (e.g. who was called), else null.
 11. `is_explicit` is false if any part of the claim had to be inferred; list such fields in
     `inferred_fields` (e.g. "time_start", "location_text").

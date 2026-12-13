@@ -63,7 +63,7 @@ class ClaimOut(ORMModel):
 
 class ClaimUpdate(BaseModel):
     normalized_claim: str | None = Field(default=None, min_length=3, max_length=2000)
-    subject: str | None = None
+    subject: str | None = Field(default=None, min_length=1, max_length=200)
     action: str | None = None
     event_type: EventType | None = None
     polarity: Literal["affirmed", "negated"] | None = None

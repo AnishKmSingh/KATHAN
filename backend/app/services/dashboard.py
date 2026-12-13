@@ -6,11 +6,11 @@ from sqlalchemy.orm import Session
 from app.models import AuditLog, Case, Claim, EvidenceItem, EvidenceRecord, Statement
 from app.schemas.misc import AuditLogOut, DashboardMetrics, DashboardOut
 from app.services import analysis
-from app.services.cases import case_stats
+from app.services.cases import active_case_ids, case_stats
 
 
 def build_dashboard(db: Session) -> DashboardOut:
-    cases = list(db.scalars(select(Case)))
+    cases = list(db.scalars(select(Case).where(Case.deleted_at.is_(None))))
     findings_by_status: dict[str, int] = {}
     contradictions_pending = 0
     pending_total = 0
@@ -28,16 +28,20 @@ def build_dashboard(db: Session) -> DashboardOut:
         if pending_here or case.status == "under_review":
             awaiting_review += 1
 
-    count = lambda stmt: db.scalar(stmt) or 0  # noqa: E731
+    active = active_case_ids()
+
+    def count(model, *where) -> int:  # noqa: ANN001, ANN002
+        return db.scalar(select(func.count(model.id)).where(model.case_id.in_(active), *where)) or 0
+
     metrics = DashboardMetrics(
         total_cases=len(cases),
         active_cases=sum(1 for c in cases if c.status == "active"),
         cases_awaiting_review=awaiting_review,
-        evidence_items=count(select(func.count(EvidenceItem.id))),
-        evidence_records=count(select(func.count(EvidenceRecord.id))),
-        statements_processed=count(select(func.count(Statement.id)).where(Statement.extraction_status == "completed")),
-        statements_total=count(select(func.count(Statement.id))),
-        claims_extracted=count(select(func.count(Claim.id)).where(Claim.review_status != "rejected")),
+        evidence_items=count(EvidenceItem),
+        evidence_records=count(EvidenceRecord),
+        statements_processed=count(Statement, Statement.extraction_status == "completed"),
+        statements_total=count(Statement),
+        claims_extracted=count(Claim, Claim.review_status != "rejected"),
         potential_contradictions_pending=contradictions_pending,
         findings_pending_review=pending_total,
     )
@@ -55,11 +59,11 @@ def build_dashboard(db: Session) -> DashboardOut:
         }
         for c in recent
     ]
-    numbers = {c.id: c.case_number for c in cases}
+    numbers = dict(db.execute(select(Case.id, Case.case_number)).all())
     activity = []
     for entry in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(12)):
         out = AuditLogOut.model_validate(entry)
-        out.case_number = numbers.get(entry.case_id or "")
+        out.case_number = numbers.get(entry.case_id or "") or entry.case_number
         activity.append(out)
     return DashboardOut(
         metrics=metrics, findings_by_status=findings_by_status, recent_cases=recent_cases, recent_activity=activity

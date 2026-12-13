@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
 import { ErrorState, LoadingBlock, PageHeader, SyntheticBanner } from '@/components/common'
 import { Badge } from '@/components/ui/primitives'
@@ -91,7 +91,9 @@ export function CaseLayout() {
           </NavLink>
         ))}
       </nav>
-      <Outlet context={{ caseData: data, reloadCase: reload } satisfies CaseContext} />
+      <Suspense fallback={<LoadingBlock rows={6} />}>
+        <Outlet context={{ caseData: data, reloadCase: reload } satisfies CaseContext} />
+      </Suspense>
     </div>
   )
 }

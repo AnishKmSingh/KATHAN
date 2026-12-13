@@ -1,4 +1,4 @@
-"""Email one-time-code sign-up and sign-in.
+"""Email one-time codes: sign-up, sign-in and confirming that a case may be deleted.
 
 Flow: request (sign-up details or an ID/email) -> a 6-digit code is emailed -> verify -> session.
 Security: only an HMAC of the code is stored; codes expire, are single-use, allow a limited number
@@ -15,12 +15,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import ConflictError, DomainError, NotFoundError, TooManyRequests
+from app.core.errors import ConflictError, DomainError, ForbiddenError, NotFoundError, TooManyRequests
 from app.db.base import utcnow
-from app.models import OtpChallenge, User
+from app.models import Case, OtpChallenge, User
 from app.services import audit, mailer
 
 HOURLY_LIMIT = 10
+# Purposes of codes that confirm a deletion. They never sign anyone in.
+CASE_DELETE = "case_del"
+CASE_ERASE = "case_wipe"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -67,7 +70,7 @@ def _check_rate(db: Session, email: str, purpose: str) -> None:
         raise TooManyRequests("Too many codes requested for this email. Try again in an hour.")
 
 
-def _issue(db: Session, *, purpose: str, email: str, name: str, **fields: str | None) -> OtpChallenge:
+def _issue(db: Session, *, purpose: str, email: str, name: str, case_number: str | None = None, **fields: str | None) -> OtpChallenge:
     s = get_settings()
     _check_rate(db, email, purpose)
     # Only the newest code is valid.
@@ -88,7 +91,7 @@ def _issue(db: Session, *, purpose: str, email: str, name: str, **fields: str | 
     db.add(challenge)
     db.flush()
     challenge.code_hash = _hash(challenge.id, code)
-    challenge.delivery = mailer.send_otp(email, name, code, purpose)  # raises -> transaction rolled back
+    challenge.delivery = mailer.send_otp(email, name, code, purpose, case_number)  # raises -> transaction rolled back
     db.commit()
     return challenge
 
@@ -99,6 +102,9 @@ def request_signup(db: Session, investigator_id: str, full_name: str, email: str
     full_name = " ".join(full_name.split())
     if not EMAIL_RE.match(email):
         raise OtpError("Enter a valid email address.")
+    domains = get_settings().allowed_email_domain_list
+    if domains and email.rpartition("@")[2] not in domains:
+        raise ForbiddenError(f"Accounts are limited to official email addresses ({', '.join('@' + d for d in domains)}).")
     if db.scalar(select(User.id).where(User.email == email)):
         raise ConflictError("An investigator account already uses this email. Sign in instead.")
     if db.scalar(select(User.id).where(func.upper(User.badge_id) == investigator_id)):
@@ -119,10 +125,24 @@ def request_login(db: Session, identifier: str) -> OtpChallenge:
     return _issue(db, purpose="login", email=user.email, name=user.full_name, user_id=user.id)
 
 
-def verify(db: Session, challenge_id: str, code: str) -> User:
-    s = get_settings()
+def request_case_code(db: Session, user: User, case: Case, purpose: str) -> OtpChallenge:
+    """Email a code that only this investigator can use, only for this case and this action."""
+    return _issue(
+        db, purpose=purpose, email=user.email, name=user.full_name, case_number=case.case_number, user_id=user.id, case_id=case.id
+    )
+
+
+def verify_case_code(db: Session, challenge_id: str, code: str, user: User, case: Case, purpose: str) -> None:
+    """Raises unless the code is right. The caller commits, so the code is used up together with the action."""
     ch = db.get(OtpChallenge, challenge_id)
-    if ch is None or ch.consumed_at is not None or ch.expires_at <= utcnow():
+    if ch is None or (ch.purpose, ch.user_id, ch.case_id) != (purpose, user.id, case.id):
+        raise OtpError("This code is not valid for this action. Request a new code.")
+    _check_code(db, ch, code)
+
+
+def _check_code(db: Session, ch: OtpChallenge, code: str) -> None:
+    s = get_settings()
+    if ch.consumed_at is not None or ch.expires_at <= utcnow():
         raise OtpError("This code has expired or was already used. Request a new code.")
     if ch.attempts >= s.otp_max_attempts:
         raise OtpError("Too many incorrect attempts. Request a new code.")
@@ -134,6 +154,14 @@ def verify(db: Session, challenge_id: str, code: str) -> User:
         db.commit()
         raise OtpError(f"Incorrect code. {left} attempt{'s' if left != 1 else ''} left." if left > 0 else "Too many incorrect attempts. Request a new code.")
     ch.consumed_at = utcnow()
+
+
+def verify(db: Session, challenge_id: str, code: str) -> User:
+    """Check a sign-up or sign-in code and return the investigator."""
+    ch = db.get(OtpChallenge, challenge_id)
+    if ch is None or ch.purpose not in ("signup", "login"):
+        raise OtpError("This code has expired or was already used. Request a new code.")
+    _check_code(db, ch, code)
 
     if ch.purpose == "signup":
         if db.scalar(select(User.id).where((User.email == ch.email) | (func.upper(User.badge_id) == ch.investigator_id))):

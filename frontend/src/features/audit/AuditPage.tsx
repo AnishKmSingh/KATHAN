@@ -10,6 +10,7 @@ import {
   Play,
   Scale,
   Search,
+  Trash2,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
@@ -56,7 +57,7 @@ export function ActivityList({ entries, showCase, tz = 'Asia/Kolkata' }: { entri
     <ol className="divide-y divide-line">
       {entries.map((e) => {
         const group = e.action.split('.')[0]
-        const Icon = e.action === 'user.login' ? LogIn : e.action === 'user.logout' ? LogOut : ACTION_ICON[group] ?? History
+        const Icon = e.action === 'case.deleted' || e.action === 'case.erased' ? Trash2 : e.action === 'user.login' ? LogIn : e.action === 'user.logout' ? LogOut : ACTION_ICON[group] ?? History
         return (
           <li key={e.id} className="flex items-start gap-3 px-4 py-2.5">
             <div className="mt-0.5 rounded-md bg-subtle p-1.5 text-muted">
@@ -69,9 +70,13 @@ export function ActivityList({ entries, showCase, tz = 'Asia/Kolkata' }: { entri
                 {showCase && e.case_number && (
                   <>
                     {' · '}
-                    <Link to={`/cases/${e.case_id}`} className="font-mono hover:text-brand">
-                      {e.case_number}
-                    </Link>
+                    {e.action === 'case.deleted' || e.action === 'case.erased' ? (
+                      <span className="font-mono">{e.case_number}</span>
+                    ) : (
+                      <Link to={`/cases/${e.case_id}`} className="font-mono hover:text-brand">
+                        {e.case_number}
+                      </Link>
+                    )}
                   </>
                 )}
               </p>

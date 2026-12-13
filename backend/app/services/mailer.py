@@ -1,4 +1,4 @@
-"""Outgoing email for one-time sign-in codes.
+"""Outgoing email for one-time codes.
 
 If SMTP is configured in .env, codes are emailed. If it is not configured and the app is NOT
 in production, the code is printed to the backend log instead, and the API reports
@@ -17,9 +17,17 @@ from app.core.errors import ServiceUnavailable
 Delivery = Literal["email", "console"]
 
 
-def _message(to: str, name: str, code: str, purpose: str, minutes: int) -> EmailMessage:
+def _message(to: str, name: str, code: str, purpose: str, minutes: int, case_number: str | None = None) -> EmailMessage:
     s = get_settings()
-    action = "create your KATHAN investigator account" if purpose == "signup" else "sign in to KATHAN"
+    action = {
+        "signup": "create your KATHAN investigator account",
+        "login": "sign in to KATHAN",
+        "case_del": f"move case {case_number} to Deleted cases",
+        "case_wipe": f"PERMANENTLY delete case {case_number} and its evidence files",
+    }[purpose]
+    ignore = "If you did not request it, you can ignore this email."
+    if case_number:
+        ignore = "If you did not request it, do not share this code: someone may be using your KATHAN session."
     msg = EmailMessage()
     msg["Subject"] = f"{code} is your KATHAN verification code"
     msg["From"] = formataddr((s.smtp_from_name, s.email_sender))
@@ -28,7 +36,7 @@ def _message(to: str, name: str, code: str, purpose: str, minutes: int) -> Email
         f"Hello {name},\n\n"
         f"Use this code to {action}:\n\n    {code}\n\n"
         f"It expires in {minutes} minutes and can be used once.\n"
-        "If you did not request it, you can ignore this email.\n\n"
+        f"{ignore}\n\n"
         "— KATHAN investigation support"
     )
     msg.add_alternative(
@@ -39,14 +47,14 @@ def _message(to: str, name: str, code: str, purpose: str, minutes: int) -> Email
   <p style="font-size:30px;font-weight:700;letter-spacing:.3em;background:#e7f3f1;color:#0b5f58;
             padding:14px 18px;border-radius:10px;display:inline-block;margin:8px 0">{code}</p>
   <p style="color:#6b747b;font-size:13px">It expires in {minutes} minutes and can be used once.
-     If you did not request it, you can ignore this email.</p>
+     {ignore}</p>
 </div>""",
         subtype="html",
     )
     return msg
 
 
-def send_otp(to: str, name: str, code: str, purpose: str) -> Delivery:
+def send_otp(to: str, name: str, code: str, purpose: str, case_number: str | None = None) -> Delivery:
     s = get_settings()
     if not s.email_configured:
         if s.app_env == "production":
@@ -55,7 +63,7 @@ def send_otp(to: str, name: str, code: str, purpose: str) -> Delivery:
         print(f"[KATHAN DEV — EMAIL NOT CONFIGURED] {purpose} code for {to}: {code}", flush=True)
         return "console"
 
-    msg = _message(to, name, code, purpose, s.otp_expiry_minutes)
+    msg = _message(to, name, code, purpose, s.otp_expiry_minutes, case_number)
     password = s.smtp_password.get_secret_value()
     try:
         if s.smtp_security == "ssl":

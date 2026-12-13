@@ -22,7 +22,7 @@ class LoginOtpRequest(BaseModel):
 
 class OtpChallengeOut(BaseModel):
     challenge_id: str
-    purpose: Literal["signup", "login"]
+    purpose: Literal["signup", "login", "case_del", "case_wipe"]
     email_masked: str
     expires_at: datetime
     resend_after_seconds: int

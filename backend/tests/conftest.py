@@ -53,7 +53,10 @@ def db_ready() -> Iterator[None]:
     from app.db.session import get_engine
 
     engine = get_engine()
-    Base.metadata.drop_all(engine)
+    assert str(engine.url.database).endswith("_test")
+    with engine.begin() as conn:  # clears leftovers from older versions of the schema too
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
     Base.metadata.create_all(engine)
     yield
 

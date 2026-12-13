@@ -1,4 +1,4 @@
-import { FolderOpen, Plus, Search } from 'lucide-react'
+import { FolderOpen, Plus, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge } from '@/components/common'
@@ -9,10 +9,12 @@ import { api } from '@/lib/api'
 import { count, formatDate, relativeTime } from '@/lib/format'
 import { CASE_STATUS } from '@/lib/labels'
 import type { CaseSummary } from '@/types/api'
+import { DeleteCaseDialog } from './CaseDeletion'
 
 export function CasesPage() {
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
+  const [deleting, setDeleting] = useState<CaseSummary | null>(null)
   const { data, error, loading, reload } = useApi(
     () => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined, status: status || undefined } }).then((r) => r.data),
     [q, status],
@@ -42,6 +44,11 @@ export function CasesPage() {
           <option value="under_review">Under review</option>
           <option value="closed">Closed</option>
         </NativeSelect>
+        <Button asChild variant="ghost" className="sm:ml-auto">
+          <Link to="/cases/deleted">
+            <Trash2 /> Deleted cases
+          </Link>
+        </Button>
       </div>
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock rows={5} />}
@@ -61,6 +68,7 @@ export function CasesPage() {
                 <th className="px-4 py-2.5 font-medium">Contents</th>
                 <th className="px-4 py-2.5 font-medium">Findings</th>
                 <th className="px-4 py-2.5 font-medium">Last opened</th>
+                <th className="w-14" aria-label="Actions" />
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -69,7 +77,7 @@ export function CasesPage() {
                   <td className="px-4 py-3">
                     <Link to={`/cases/${c.id}`} className="block">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs text-muted">{c.case_number}</span>
+                        <span className="whitespace-nowrap font-mono text-xs text-muted">{c.case_number}</span>
                         <Badge className={CASE_STATUS[c.status]?.tone}>{CASE_STATUS[c.status]?.label}</Badge>
                         {c.is_synthetic && <SyntheticBadge />}
                       </div>
@@ -93,11 +101,30 @@ export function CasesPage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-muted">{relativeTime(c.last_accessed_at)}</td>
+                  <td className="py-3 pr-3 text-right">
+                    {c.is_owner && c.status === 'closed' && (
+                      <Button size="icon-sm" variant="ghost" title="Delete case" aria-label={`Delete ${c.case_number}`} onClick={() => setDeleting(c)}>
+                        <Trash2 />
+                      </Button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </Card>
+      )}
+      {deleting && (
+        <DeleteCaseDialog
+          c={deleting}
+          mode="delete"
+          open
+          onOpenChange={(o) => !o && setDeleting(null)}
+          onDone={() => {
+            setDeleting(null)
+            void reload()
+          }}
+        />
       )}
     </>
   )

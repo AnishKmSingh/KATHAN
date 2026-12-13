@@ -6,6 +6,7 @@ from app.correlation.engine import latest_run
 from app.models import Case, Report, User
 from app.reports.pdf import build_report_pdf
 from app.services import audit, storage
+from app.services.cases import get_case
 
 
 def generate_report(db: Session, case: Case, user: User) -> Report:
@@ -45,4 +46,5 @@ def get_report(db: Session, report_id: str) -> Report:
     report = db.get(Report, report_id)
     if not report:
         raise NotFoundError("Report not found.")
+    get_case(db, report.case_id)
     return report
