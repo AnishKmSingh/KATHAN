@@ -1,6 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#13897f"/><stop offset="1" stop-color="#0b5f58"/></linearGradient></defs>
-  <rect width="32" height="32" rx="9" fill="url(#g)"/>
-  <g stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none"><path d="M10.5 8.5v15"/><path d="M21.5 8.5 10.5 17"/><path d="M15 13.6 21.5 23.5" stroke-opacity="0.85"/></g>
-  <circle cx="10.5" cy="8.5" r="2.4" fill="#fff"/><circle cx="10.5" cy="23.5" r="2.4" fill="#fff"/><circle cx="21.5" cy="8.5" r="2.4" fill="#fff"/><circle cx="21.5" cy="23.5" r="2.4" fill="#d9cff7"/><circle cx="15" cy="13.6" r="1.5" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="165 140 820 810">
+      <defs>
+        <linearGradient id="stem" x1="300" y1="160" x2="230" y2="856" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#0c5a54" />
+          <stop offset="1" stop-color="#053f3c" />
+        </linearGradient>
+        <linearGradient id="arm" x1="900" y1="180" x2="430" y2="610" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#1f9d8a" />
+          <stop offset="0.55" stop-color="#0f6c62" />
+          <stop offset="1" stop-color="#06453f" />
+        </linearGradient>
+        <linearGradient id="leg" x1="640" y1="530" x2="880" y2="840" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#04282c" />
+          <stop offset="0.45" stop-color="#0d6159" />
+          <stop offset="1" stop-color="#158876" />
+        </linearGradient>
+        <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1000">
+          <rect width="1080" height="1000" fill="#fff" />
+          <circle cx="468" cy="697" r="172" fill="#000" />
+          <path d="M388 786 278 908" stroke="#000" stroke-width="102" />
+        </mask>
+        <mask id="print" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1000">
+          <rect width="1080" height="1000" fill="#fff" />
+          <g stroke="#000" stroke-width="18" stroke-linecap="round" fill="none">
+            <path d="M212 271C285 225 360 224 440 266" />
+            <path d="M197 331C270 258 360 258 440 318" />
+            <path d="M172 414C238 298 370 280 440 384" />
+            <path d="M172 498C246 440 232 360 320 360C398 360 424 430 406 486C404 494 403 499 400 506" />
+            <path d="M172 546C262 506 240 402 317 402C376 402 384 462 355 520C329 570 290 618 240 648" />
+            <path d="M208 570C276 538 270 443 315 443C350 443 326 500 306 532C280 576 250 600 208 617" />
+          </g>
+        </mask>
+      </defs>
+      
+      <g mask="url(#cut)">
+        <path d="M187 160H424Q428 160 428 164V480L386 526V720L268 856H187Q183 856 183 852V164Q183 160 187 160Z" fill="url(#stem)" mask="url(#print)" />
+        <path d="M386 526 722 176Q737 160 757 160H934Q942 161 937 168L592 575 468 697H386Z" fill="url(#arm)" />
+        <path d="M656 510 965 848Q970 855 962 856H718Q703 856 693 845L600 748 594 579Z" fill="url(#leg)" />
+      </g>
+      <path d="M352 792 264 893Q254 905 265 917L279 928Q292 936 303 925L392 825Z" fill="#084a46" />
+      <circle cx="468" cy="697" r="137" fill="none" stroke="#084a46" stroke-width="28" />
+      <g fill="#084a46" stroke="#084a46">
+        <circle cx="470" cy="625" r="8.5" stroke="none" />
+        <path d="M465 632H476L479 735Q482 745 504 749Q513 752 514 764H428Q429 752 438 749Q460 745 463 735Z" stroke="none" />
+        <path d="M413 645Q441 648 470 643Q499 648 529 645" fill="none" stroke-width="8" stroke-linecap="round" />
+        <path d="M413 648 390 704M413 648 437 704M528 648 504 704M528 648 552 704" fill="none" stroke-width="4" />
+        <path d="M384 704H443Q439 725 414 725Q388 725 384 704ZM498 704H557Q553 725 528 725Q502 725 498 704Z" stroke="none" />
+      </g>
 </svg>

@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router'
-import { LoadingBlock } from '@/components/common'
+import { BrandLoader } from '@/components/common'
 import { AnalysisPage, AnalysisTab } from '@/features/analysis/AnalysisPages'
 import { ActivityTab, AuditPage } from '@/features/audit/AuditPage'
 import { useAuth } from '@/features/auth/AuthContext'
-import { LoginPage } from '@/features/auth/LoginPage'
 import { CaseLayout, useCase } from '@/features/cases/CaseLayout'
 import { CaseOverviewTab } from '@/features/cases/CaseOverviewTab'
 import { CasePickerPage } from '@/features/cases/CasePickerPage'
@@ -14,6 +13,9 @@ import { ClaimsTab } from '@/features/claims/ClaimsTab'
 import { DashboardPage } from '@/features/dashboard/DashboardPage'
 import { EvidenceTab, EvidenceVaultPage } from '@/features/evidence/EvidencePages'
 import { NetworkView } from '@/features/network/NetworkView'
+import { AboutPage } from '@/features/public/AboutPage'
+import { HowItWorksPage } from '@/features/public/HowItWorksPage'
+import { LandingPage } from '@/features/public/LandingPage'
 import { ReportsPage, ReportsTab } from '@/features/reports/ReportPages'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { StatementsTab } from '@/features/statements/StatementsTab'
@@ -23,12 +25,7 @@ import { AppShell } from '@/layouts/AppShell'
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, ready } = useAuth()
   const location = useLocation()
-  if (!ready)
-    return (
-      <div className="p-10">
-        <LoadingBlock rows={3} />
-      </div>
-    )
+  if (!ready) return <BrandLoader />
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   return <>{children}</>
 }
@@ -44,7 +41,9 @@ function CaseNetworkTab() {
 }
 
 const router = createBrowserRouter([
-  { path: '/login', element: <LoginPage /> },
+  { path: '/login', element: <LandingPage /> },
+  { path: '/how-it-works', element: <HowItWorksPage /> },
+  { path: '/about', element: <AboutPage /> },
   {
     path: '/',
     element: (
@@ -89,7 +88,7 @@ const router = createBrowserRouter([
         path: 'network',
         element: (
           <CasePickerPage
-            title="Evidence Network"
+            title="Evidence Map"
             description="People, statements, claims, records, devices and places — every relationship labelled with its basis."
             tab="network"
             render={(c) => <NetworkView caseId={c.id} timezone={c.timezone} />}

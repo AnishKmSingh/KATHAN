@@ -61,7 +61,7 @@ export function EvidenceVaultPage() {
       {loading && !data && <LoadingBlock />}
       {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence found">Upload GPS, call, Wi-Fi, device-activity or CCTV records.</EmptyState>}
       {data && data.length > 0 && (
-        <Card className="overflow-hidden">
+        <Card className="scroll-thin overflow-x-auto">
           <EvidenceTable items={data} tz={(i) => tzFor(i.case_id)} showCase onOpen={setOpen} />
         </Card>
       )}
@@ -81,7 +81,7 @@ export function EvidenceTab() {
   )
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">Imported digital records. These are source data, kept separate from any system interpretation.</p>
         <UploadEvidenceDialog
           caseId={c.id}
@@ -96,7 +96,7 @@ export function EvidenceTab() {
       {loading && !data && <LoadingBlock />}
       {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence in this case">Upload CSV or JSON records to correlate them with claims.</EmptyState>}
       {data && data.length > 0 && (
-        <Card className="overflow-hidden">
+        <Card className="scroll-thin overflow-x-auto">
           <EvidenceTable items={data} tz={c.timezone} onOpen={(i) => setOpen(i.id)} />
         </Card>
       )}

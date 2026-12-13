@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
+import { KathanLettering, KathanMark } from '@/components/brand/KathanMark'
 import { Button } from '@/components/ui/button'
 import { Badge, Skeleton } from '@/components/ui/primitives'
 import { Tooltip } from '@/components/ui/menu'
@@ -40,7 +41,7 @@ export function PageHeader({
   actions?: ReactNode
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         {crumbs && (
           <nav className="mb-1.5 flex items-center gap-1.5 text-xs text-muted" aria-label="Breadcrumb">
@@ -58,22 +59,22 @@ export function PageHeader({
             ))}
           </nav>
         )}
-        <h1 className="text-[22px] font-semibold tracking-tight text-ink">{title}</h1>
-        {description && <p className="mt-1 max-w-3xl text-sm text-muted">{description}</p>}
+        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
+        {description && <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
 
 export function EmptyState({ icon: Icon = Archive, title, children, action }: { icon?: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-line-strong bg-surface/60 px-6 py-12 text-center">
-      <div className="mb-3 rounded-full bg-subtle p-3 text-muted">
+    <div className="flex flex-col items-center justify-center rounded-lg border border-line bg-surface px-6 py-14 text-center">
+      <div className="mb-4 rounded-xl bg-brand-soft p-3.5 text-brand">
         <Icon className="size-5" />
       </div>
-      <p className="text-sm font-semibold text-ink">{title}</p>
-      {children && <div className="mt-1 max-w-md text-[13px] text-muted">{children}</div>}
+      <p className="text-[15px] font-semibold text-ink">{title}</p>
+      {children && <div className="mt-1.5 max-w-md text-[13px] text-muted">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   )
@@ -194,14 +195,24 @@ export function CategoryIcon({ category, className }: { category: string; classN
   return <Icon className={cn('size-4', className)} />
 }
 
+/** One figure inside a MetricStrip. */
 export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: 'warn' | 'brand' }) {
   return (
-    <div className="rounded-lg border border-line bg-surface px-4 py-3.5 shadow-card">
+    <div className="bg-surface px-5 py-4">
       <p className="text-xs font-medium text-muted">{label}</p>
-      <p className={cn('mt-1.5 text-2xl font-semibold tabular tracking-tight', tone === 'warn' ? 'text-warn' : tone === 'brand' ? 'text-brand' : 'text-ink')}>
-        {value}
-      </p>
+      <p className={cn('mt-1 text-[26px] font-semibold leading-tight tabular tracking-tight', tone === 'warn' ? 'text-warn' : tone === 'brand' ? 'text-brand' : 'text-ink')}>{value}</p>
       {hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}
+    </div>
+  )
+}
+
+/** Full-screen loading state with the KATHAN mark. */
+export function BrandLoader({ label = 'Opening your workspace…' }: { label?: string }) {
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-canvas" role="status">
+      <KathanMark className="size-20 animate-pulse" />
+      <KathanLettering className="mt-5 h-4" />
+      <p className="mt-3 text-[13px] text-muted">{label}</p>
     </div>
   )
 }

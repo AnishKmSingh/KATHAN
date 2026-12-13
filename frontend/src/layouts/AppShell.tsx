@@ -1,118 +1,169 @@
-import {
-  Archive,
-  ChevronDown,
-  FileText,
-  FolderOpen,
-  GanttChart,
-  History,
-  LayoutDashboard,
-  LogOut,
-  Network,
-  ScanSearch,
-  Settings,
-  UserRound,
-} from 'lucide-react'
-import { NavLink, Outlet, useNavigate } from 'react-router'
-import { useAuth } from '@/features/auth/AuthContext'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menu'
+import { Archive, ChevronDown, FileText, FolderOpen, GanttChart, History, LayoutDashboard, LogOut, Menu, Network, Plus, ScanSearch, Settings, UserRound, X, type LucideIcon } from 'lucide-react'
+import { Dialog as DialogPrimitive } from 'radix-ui'
+import { useState } from 'react'
+import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Wordmark } from '@/components/brand/KathanMark'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menu'
+import { useAuth } from '@/features/auth/AuthContext'
 import { cn } from '@/lib/utils'
 
-const NAV = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/cases', label: 'Cases', icon: FolderOpen },
-  { to: '/evidence', label: 'Evidence Vault', icon: Archive },
-  { to: '/analysis', label: 'Analysis', icon: ScanSearch },
-  { to: '/timeline', label: 'Timeline', icon: GanttChart },
-  { to: '/network', label: 'Evidence Network', icon: Network },
-  { to: '/reports', label: 'Reports', icon: FileText },
-  { to: '/audit', label: 'Audit Log', icon: History },
-]
-
-export function Logo({ className }: { className?: string }) {
-  return <Wordmark className={className} />
+interface NavEntry {
+  to: string
+  label: string
+  icon: LucideIcon
+  end?: boolean
 }
 
-function NavItem({ to, label, icon: Icon, end }: (typeof NAV)[number]) {
+const NAV: { heading: string; items: NavEntry[] }[] = [
+  {
+    heading: 'Workspace',
+    items: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/cases', label: 'Cases', icon: FolderOpen },
+      { to: '/evidence', label: 'Evidence Vault', icon: Archive },
+    ],
+  },
+  {
+    heading: 'Examine',
+    items: [
+      { to: '/analysis', label: 'Analysis & Findings', icon: ScanSearch },
+      { to: '/network', label: 'Evidence Map', icon: Network },
+      { to: '/timeline', label: 'Timeline', icon: GanttChart },
+    ],
+  },
+  {
+    heading: 'Record',
+    items: [
+      { to: '/reports', label: 'Reports', icon: FileText },
+      { to: '/audit', label: 'Audit Log', icon: History },
+      { to: '/settings', label: 'Settings', icon: Settings },
+    ],
+  },
+]
+
+function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
-    <NavLink
-      to={to}
-      end={end}
-      className={({ isActive }) =>
-        cn(
-          'group flex items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13.5px] font-medium transition-colors',
-          isActive ? 'bg-brand-soft text-brand-strong' : 'text-ink-2 hover:bg-subtle hover:text-ink',
-        )
-      }
-    >
-      <Icon className="size-[17px] opacity-80" />
-      {label}
-    </NavLink>
+    <>
+      <nav className="scroll-thin flex-1 space-y-6 overflow-y-auto px-3 pb-4" aria-label="Main">
+        {NAV.map((group) => (
+          <div key={group.heading}>
+            <p className="mb-1.5 px-3 text-[11px] font-semibold text-faint">{group.heading}</p>
+            <ul className="space-y-0.5">
+              {group.items.map(({ to, label, icon: Icon, end }) => (
+                <li key={to}>
+                  <NavLink
+                    to={to}
+                    end={end}
+                    onClick={onNavigate}
+                    className={({ isActive }) =>
+                      cn(
+                        'flex items-center gap-3 rounded-md px-3 py-2 text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
+                        isActive ? 'bg-brand text-white shadow-card' : 'text-ink-2 hover:bg-subtle hover:text-ink',
+                      )
+                    }
+                  >
+                    <Icon className="size-[17px]" strokeWidth={1.8} />
+                    {label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
+      <p className="border-t border-line px-6 py-4 text-[11.5px] leading-relaxed text-muted">
+        <span className="font-semibold text-ink-2">Investigation support, not a verdict.</span> Every finding needs human review.
+      </p>
+    </>
   )
 }
 
 export function AppShell() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const initials = (user?.full_name ?? '?')
-    .split(' ')
-    .filter(Boolean)
-    .slice(-2)
-    .map((p) => p[0])
-    .join('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const parts = (user?.full_name ?? '?').split(' ').filter(Boolean)
+  const initials = (parts[0]?.[0] ?? '?') + (parts.length > 1 ? parts[parts.length - 1][0] : '')
 
   return (
-    <div className="flex h-full">
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-surface">
-        <div className="px-4 pb-4 pt-5">
-          <Logo />
-        </div>
-        <nav className="flex flex-1 flex-col gap-0.5 px-2.5" aria-label="Main">
-          {NAV.map((item) => (
-            <NavItem key={item.to} {...item} />
-          ))}
-          <div className="my-2 h-px bg-line" />
-          <NavItem to="/settings" label="Settings" icon={Settings} />
-        </nav>
-        <div className="m-3 rounded-lg border border-line bg-canvas p-3 text-[11px] leading-snug text-muted">
-          Investigation-support tool. Findings are leads for human review — never conclusions about guilt or innocence.
-        </div>
+    <div className="flex h-dvh">
+      <aside className="hidden w-[276px] shrink-0 flex-col border-r border-line bg-surface lg:flex">
+        <Link to="/" className="px-4 pb-6 pt-5" aria-label="KATHAN dashboard">
+          <Wordmark />
+        </Link>
+        <Sidebar />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-end gap-3 border-b border-line bg-surface/80 px-6 backdrop-blur">
-          <DropdownMenu>
-            <DropdownMenuTrigger className="flex items-center gap-2.5 rounded-md px-2 py-1 text-left hover:bg-subtle focus:outline-none">
-              <span className="flex size-8 items-center justify-center rounded-full bg-brand text-xs font-semibold text-white">{initials}</span>
-              <span className="hidden leading-tight sm:block">
-                <span className="block text-[13px] font-medium text-ink">{user?.full_name}</span>
-                <span className="block text-[11px] text-muted">{user?.role}</span>
-              </span>
-              <ChevronDown className="size-3.5 text-muted" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <div className="px-2 py-2">
-                <p className="text-sm font-medium text-ink">{user?.full_name}</p>
-                <p className="text-xs text-muted">{user?.email}</p>
-                {user?.badge_id && <p className="mt-1 text-xs text-muted">Badge {user.badge_id} · {user.department}</p>}
-              </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => navigate('/settings')}>
-                <UserRound /> Profile & settings
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={async () => {
-                  await logout()
-                  navigate('/login')
-                }}
-              >
-                <LogOut /> Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 sm:px-6 lg:px-8">
+          <DialogPrimitive.Root open={menuOpen} onOpenChange={setMenuOpen}>
+            <DialogPrimitive.Trigger asChild>
+              <Button variant="ghost" size="icon" className="-ml-2 lg:hidden" aria-label="Open menu">
+                <Menu />
+              </Button>
+            </DialogPrimitive.Trigger>
+            <DialogPrimitive.Portal>
+              <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-ink/30" />
+              <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 flex w-[280px] max-w-[85vw] flex-col bg-surface shadow-pop focus:outline-none">
+                <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="sr-only">Main navigation</DialogPrimitive.Description>
+                <div className="flex items-center justify-between px-5 pb-6 pt-5">
+                  <Wordmark tagline={false} />
+                  <DialogPrimitive.Close asChild>
+                    <Button variant="ghost" size="icon-sm" aria-label="Close menu">
+                      <X />
+                    </Button>
+                  </DialogPrimitive.Close>
+                </div>
+                <Sidebar onNavigate={() => setMenuOpen(false)} />
+              </DialogPrimitive.Content>
+            </DialogPrimitive.Portal>
+          </DialogPrimitive.Root>
+          <Link to="/" className="lg:hidden" aria-label="KATHAN dashboard">
+            <Wordmark tagline={false} />
+          </Link>
+          <p className="hidden text-[13px] text-muted lg:block">Investigation workspace</p>
+
+          <div className="ml-auto flex items-center gap-2 sm:gap-3">
+            <Button asChild size="sm" variant="secondary" className="hidden sm:inline-flex">
+              <Link to="/cases/new">
+                <Plus /> New case
+              </Link>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label="Account menu" className="flex items-center gap-2.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">
+                <span className="flex size-9 items-center justify-center rounded-full bg-brand-strong text-xs font-semibold uppercase text-white">{initials}</span>
+                <span className="hidden leading-tight md:block">
+                  <span className="block text-[13px] font-medium text-ink">{user?.full_name}</span>
+                  <span className="block text-[11.5px] text-muted">{user?.badge_id ?? user?.role}</span>
+                </span>
+                <ChevronDown className="size-3.5 text-muted" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <div className="px-2 py-2">
+                  <p className="text-sm font-medium text-ink">{user?.full_name}</p>
+                  <p className="truncate text-xs text-muted">{user?.email}</p>
+                  {user?.badge_id && <p className="mt-1 text-xs text-muted">Investigator ID {user.badge_id}</p>}
+                </div>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => navigate('/settings')}>
+                  <UserRound /> Profile & settings
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={async () => {
+                    await logout()
+                    navigate('/login')
+                  }}
+                >
+                  <LogOut /> Sign out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </header>
         <main className="scroll-thin flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1400px] px-6 py-6 lg:px-8">
+          <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
             <Outlet />
           </div>
         </main>

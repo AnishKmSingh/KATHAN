@@ -9,9 +9,10 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type ReactFlowInstance,
 } from '@xyflow/react'
-import { ExternalLink, FileText, Hash, ListChecks, MapPin, Network, Phone, Smartphone, UserRound, type LucideIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ExternalLink, FileText, Hash, ListChecks, MapPin, Network, Phone, Smartphone, UserRound, X, type LucideIcon } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { CategoryIcon, EmptyState, ErrorState, KeyValue, LoadingBlock } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Badge, Card } from '@/components/ui/primitives'
@@ -24,8 +25,10 @@ import type { FindingStatus, NetworkData, NetworkEdge, NetworkNode } from '@/typ
 
 const COLUMNS: Record<NetworkNode['type'], number> = { person: 0, statement: 1, claim: 2, evidence: 3, device: 4, phone: 4, location: 5 }
 const COLUMN_TITLES = ['People', 'Statements', 'Claims', 'Evidence records', 'Devices & numbers', 'Places']
-const COL_W = 290
-const ROW_H = 86
+const COL_W = 238
+const NODE_W = 202
+const ROW_H = 84
+const TOP = 44
 
 const TYPE_STYLE: Record<NetworkNode['type'], { icon: LucideIcon; tone: string; label: string }> = {
   person: { icon: UserRound, tone: 'bg-ink text-white', label: 'Person' },
@@ -38,13 +41,23 @@ const TYPE_STYLE: Record<NetworkNode['type'], { icon: LucideIcon; tone: string; 
 }
 
 export const BASIS: Record<NetworkEdge['basis'], { label: string; color: string; dash?: string; description: string }> = {
-  recorded: { label: 'Directly recorded', color: '#0f766e', description: 'Present in an imported source record.' },
-  investigator_confirmed: { label: 'Investigator-confirmed', color: '#1d2327', description: 'Entered or confirmed by an investigator.' },
-  system_derived: { label: 'System-derived (rules)', color: '#6b747b', dash: '6 4', description: 'Produced by deterministic rules (correlation engine, distance checks).' },
-  ai_suggested: { label: 'AI-suggested', color: '#6d4fc2', dash: '2 4', description: 'Produced by an AI model and not yet confirmed.' },
+  recorded: { label: 'Directly recorded', color: '#087d73', description: 'Present in an imported source record.' },
+  investigator_confirmed: { label: 'Investigator-confirmed', color: '#202927', description: 'Entered or confirmed by an investigator.' },
+  system_derived: { label: 'System-derived (rules)', color: '#64706c', dash: '6 4', description: 'Produced by deterministic rules (correlation engine, distance checks).' },
+  ai_suggested: { label: 'AI-suggested', color: '#675a9e', dash: '2 4', description: 'Produced by an AI model and not yet confirmed.' },
 }
 
 type EntityNode = Node<{ node: NetworkNode; dim: boolean }, 'entity'>
+type MapNode = EntityNode | HeadingNode
+type HeadingNode = Node<{ title: string; count: number }, 'heading'>
+
+function HeadingNodeView({ data }: NodeProps<HeadingNode>) {
+  return (
+    <div className="flex items-baseline gap-2 border-b-2 border-ink/80 pb-1.5 text-[13px] font-semibold text-ink" style={{ width: NODE_W }}>
+      {data.title} <span className="font-normal tabular text-muted">{data.count}</span>
+    </div>
+  )
+}
 
 function EntityNodeView({ data, selected }: NodeProps<EntityNode>) {
   const n = data.node
@@ -53,9 +66,9 @@ function EntityNodeView({ data, selected }: NodeProps<EntityNode>) {
   return (
     <div
       className={cn(
-        'w-[230px] rounded-lg border bg-surface px-3 py-2 shadow-card transition-opacity',
+        'w-[202px] cursor-pointer rounded-lg border bg-surface px-2.5 py-2 shadow-card transition-[opacity,border-color] hover:border-brand',
         selected ? 'border-brand ring-2 ring-brand/30' : 'border-line',
-        data.dim && 'opacity-30',
+        data.dim && 'opacity-25',
       )}
     >
       <Handle type="target" position={Position.Left} className="!size-1.5 !border-0 !bg-line-strong" />
@@ -71,17 +84,41 @@ function EntityNodeView({ data, selected }: NodeProps<EntityNode>) {
   )
 }
 
-const nodeTypes = { entity: EntityNodeView }
+const nodeTypes = { entity: EntityNodeView, heading: HeadingNodeView }
+
+/** Start at the top-left with the six columns filling the width, never so small that labels cannot be read. */
+function startView(flow: ReactFlowInstance<MapNode, Edge>, width: number) {
+  const zoom = Math.min(1, Math.max(0.72, (width - 32) / (COL_W * 5 + NODE_W)))
+  void flow.setViewport({ x: 16, y: 16, zoom })
+}
 
 export function NetworkView({ caseId, timezone }: { caseId: string; timezone: string }) {
   const { data, error, loading, reload } = useApi(() => api.get<NetworkData>(`/cases/${caseId}/network`).then((r) => r.data), [caseId])
   const [bases, setBases] = useState<Set<string>>(new Set(Object.keys(BASIS)))
   const [selected, setSelected] = useState<{ kind: 'node'; node: NetworkNode } | { kind: 'edge'; edge: NetworkEdge } | null>(null)
   const [recordId, setRecordId] = useState<string | null>(null)
+  const [allRecords, setAllRecords] = useState(false)
+  const frame = useRef<HTMLDivElement>(null)
+
+  // Records that appear in at least one finding (they have an edge from a claim).
+  const linked = useMemo(() => {
+    if (!data) return new Set<string>()
+    const type = new Map(data.nodes.map((n) => [n.id, n.type]))
+    const ids = new Set<string>()
+    for (const e of data.edges) {
+      if (type.get(e.source) === 'claim' && type.get(e.target) === 'evidence') ids.add(e.target)
+      if (type.get(e.target) === 'claim' && type.get(e.source) === 'evidence') ids.add(e.source)
+    }
+    return ids
+  }, [data])
+  const recordTotal = data?.nodes.filter((n) => n.type === 'evidence').length ?? 0
+  const onlyLinked = !allRecords && linked.size > 0
 
   const { nodes, edges } = useMemo(() => {
-    if (!data) return { nodes: [] as EntityNode[], edges: [] as Edge[] }
-    const visibleEdges = data.edges.filter((e) => bases.has(e.basis))
+    if (!data) return { nodes: [] as MapNode[], edges: [] as Edge[] }
+    const shown = data.nodes.filter((n) => n.type !== 'evidence' || !onlyLinked || linked.has(n.id))
+    const shownIds = new Set(shown.map((n) => n.id))
+    const visibleEdges = data.edges.filter((e) => bases.has(e.basis) && shownIds.has(e.source) && shownIds.has(e.target))
     const focus = selected?.kind === 'node' ? selected.node.id : null
     const neighbours = new Set<string>()
     if (focus) {
@@ -92,17 +129,21 @@ export function NetworkView({ caseId, timezone }: { caseId: string; timezone: st
       }
     }
     const perCol: number[] = [0, 0, 0, 0, 0, 0]
-    const order = [...data.nodes].sort((a, b) => COLUMNS[a.type] - COLUMNS[b.type] || a.label.localeCompare(b.label, undefined, { numeric: true }))
-    const nodes: EntityNode[] = order.map((n) => {
+    const order = [...shown].sort((a, b) => COLUMNS[a.type] - COLUMNS[b.type] || a.label.localeCompare(b.label, undefined, { numeric: true }))
+    const nodes: MapNode[] = order.map((n) => {
       const col = COLUMNS[n.type]
       const row = perCol[col]++
       return {
         id: n.id,
         type: 'entity',
-        position: { x: col * COL_W, y: row * ROW_H + 30 },
+        position: { x: col * COL_W, y: row * ROW_H + TOP },
         data: { node: n, dim: !!focus && !neighbours.has(n.id) },
       }
     })
+    COLUMN_TITLES.forEach((title, col) =>
+      nodes.push({ id: `heading-${col}`, type: 'heading', position: { x: col * COL_W, y: 0 }, data: { title, count: perCol[col] }, selectable: false, draggable: false, focusable: false }),
+    )
+    const chosenEdge = selected?.kind === 'edge' ? selected.edge.id : null
     const edges: Edge[] = visibleEdges.map((e) => {
       const b = BASIS[e.basis]
       const warn = e.status === 'potential_contradiction'
@@ -113,26 +154,25 @@ export function NetworkView({ caseId, timezone }: { caseId: string; timezone: st
         id: e.id,
         source: e.source,
         target: e.target,
-        label: e.label,
+        // Labels only where the investigator is looking; otherwise they bury the map.
+        label: chosenEdge === e.id || (focus && !dim) ? e.label : undefined,
         animated: warn,
-        style: { stroke: color, strokeWidth: warn ? 2.2 : 1.4, strokeDasharray: b.dash, opacity: dim ? 0.15 : 1 },
-        labelStyle: { fontSize: 10, fill: '#3f474d' },
+        style: { stroke: color, strokeWidth: chosenEdge === e.id ? 3 : warn ? 2.2 : 1.3, strokeDasharray: b.dash, opacity: dim ? 0.08 : focus || warn || chosenEdge === e.id ? 1 : 0.55 },
+        labelStyle: { fontSize: 11, fill: '#414c49' },
         labelBgStyle: { fill: '#ffffff', fillOpacity: 0.9 },
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
         data: { edge: e },
       }
     })
     return { nodes, edges }
-  }, [data, bases, selected])
+  }, [data, bases, selected, onlyLinked, linked])
 
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (loading && !data) return <LoadingBlock rows={8} />
   if (!data || data.nodes.length === 0) return <EmptyState icon={Network} title="No relationships yet">Add people, statements and evidence, then run the analysis.</EmptyState>
 
-  const maxRows = Math.max(...[0, 1, 2, 3, 4, 5].map((c) => data.nodes.filter((n) => COLUMNS[n.type] === c).length))
-
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+    <div className="space-y-4">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
           <span className="text-xs font-medium text-muted">Relationship basis:</span>
@@ -158,86 +198,85 @@ export function NetworkView({ caseId, timezone }: { caseId: string; timezone: st
               </button>
             )
           })}
+          {linked.size > 0 && linked.size < recordTotal && (
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-2 sm:ml-auto">
+              <input type="checkbox" className="accent-brand" checked={allRecords} onChange={(e) => setAllRecords(e.target.checked)} />
+              Show all {recordTotal} records (now {onlyLinked ? `${linked.size} used in findings` : 'all'})
+            </label>
+          )}
         </div>
-        <div className="relative" style={{ height: Math.max(560, Math.min(900, maxRows * ROW_H + 120)) }}>
-          <div className="pointer-events-none absolute inset-x-0 top-2 z-10 hidden gap-0 px-[52px] text-[10.5px] font-semibold uppercase tracking-wider text-faint lg:flex">
-            {COLUMN_TITLES.map((t) => (
-              <span key={t} className="flex-1">{t}</span>
-            ))}
-          </div>
+        <div ref={frame} className="relative h-[min(72vh,760px)] min-h-[520px]">
           <ReactFlow
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
-            fitView
-            fitViewOptions={{ padding: 0.12 }}
+            onInit={(flow) => startView(flow, frame.current?.clientWidth ?? 1100)}
             minZoom={0.2}
+            zoomOnScroll={false}
+            preventScrolling={false}
             nodesConnectable={false}
-            onNodeClick={(_, n) => setSelected({ kind: 'node', node: (n as EntityNode).data.node })}
+            onNodeClick={(_, n) => n.type === 'entity' && setSelected({ kind: 'node', node: n.data.node })}
             onEdgeClick={(_, e) => setSelected({ kind: 'edge', edge: (e.data as { edge: NetworkEdge }).edge })}
             onPaneClick={() => setSelected(null)}
-            proOptions={{ hideAttribution: true }}
           >
-            <Background gap={24} size={1} color="#e4e6e3" />
+            <Background gap={24} size={1} color="#d9e0dc" />
             <Controls showInteractive={false} />
           </ReactFlow>
-        </div>
-      </Card>
-
-      <div className="space-y-4">
-        <Card className="p-4">
-          {!selected && (
-            <div className="text-[13px] text-muted">
-              <p className="font-medium text-ink">Select a node or a relationship</p>
-              <p className="mt-1">Every relationship states its basis — whether it is directly recorded, confirmed by an investigator, derived by rules or suggested by AI.</p>
-            </div>
-          )}
-          {selected?.kind === 'node' && (
-            <div className="space-y-3">
-              <Badge className={TYPE_STYLE[selected.node.type].tone}>{TYPE_STYLE[selected.node.type].label}</Badge>
-              <p className="text-[15px] font-semibold text-ink">{selected.node.label}</p>
-              {selected.node.sublabel && <p className="text-[13px] text-ink-2">{selected.node.sublabel}</p>}
-              <KeyValue items={Object.entries(selected.node.data).filter(([k]) => !k.endsWith('_id')).map(([k, v]) => [k.replaceAll('_', ' '), String(v)])} />
-              <p className="text-xs text-muted">{data.edges.filter((e) => e.source === selected.node.id || e.target === selected.node.id).length} relationships</p>
-              {selected.node.type === 'evidence' && (
-                <Button size="sm" variant="secondary" onClick={() => setRecordId(selected.node.data.record_id)}>
-                  <ExternalLink /> Inspect source record
-                </Button>
+          {selected && (
+            <div className="scroll-thin absolute inset-x-3 bottom-3 max-h-[60%] overflow-y-auto rounded-xl border border-line bg-surface p-4 shadow-pop sm:inset-x-auto sm:right-3 sm:top-3 sm:bottom-auto sm:max-h-[calc(100%-1.5rem)] sm:w-[310px]">
+              <Button size="icon-sm" variant="ghost" className="absolute right-2 top-2" aria-label="Close details" onClick={() => setSelected(null)}>
+                <X />
+              </Button>
+              {selected?.kind === 'node' && (
+                <div className="space-y-3">
+                  <Badge className={TYPE_STYLE[selected.node.type].tone}>{TYPE_STYLE[selected.node.type].label}</Badge>
+                  <p className="text-[15px] font-semibold text-ink">{selected.node.label}</p>
+                  {selected.node.sublabel && <p className="text-[13px] text-ink-2">{selected.node.sublabel}</p>}
+                  <KeyValue items={Object.entries(selected.node.data).filter(([k]) => !k.endsWith('_id')).map(([k, v]) => [k.replaceAll('_', ' '), String(v)])} />
+                  <p className="text-xs text-muted">{data.edges.filter((e) => e.source === selected.node.id || e.target === selected.node.id).length} relationships</p>
+                  {selected.node.type === 'evidence' && (
+                    <Button size="sm" variant="secondary" onClick={() => setRecordId(selected.node.data.record_id)}>
+                      <ExternalLink /> Inspect source record
+                    </Button>
+                  )}
+                </div>
+              )}
+              {selected?.kind === 'edge' && (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted">Relationship</p>
+                  <p className="text-[14px] font-semibold text-ink">
+                    {data.nodes.find((n) => n.id === selected.edge.source)?.label} <span className="font-normal text-muted">— {selected.edge.label} →</span>{' '}
+                    {data.nodes.find((n) => n.id === selected.edge.target)?.label}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge className="bg-subtle text-ink-2">{BASIS[selected.edge.basis].label}</Badge>
+                    {selected.edge.status && selected.edge.status !== 'context' && (
+                      <Badge className={FINDING_STATUS[selected.edge.status as FindingStatus]?.tone}>{FINDING_STATUS[selected.edge.status as FindingStatus]?.label}</Badge>
+                    )}
+                    {selected.edge.status === 'context' && <Badge className="bg-subtle text-muted">context only</Badge>}
+                  </div>
+                  <div>
+                    <p className="text-xs font-medium text-muted">Basis</p>
+                    <p className="mt-0.5 text-[13px] text-ink-2">{selected.edge.basis_detail}</p>
+                  </div>
+                  <p className="text-xs text-faint">{BASIS[selected.edge.basis].description}</p>
+                </div>
               )}
             </div>
           )}
-          {selected?.kind === 'edge' && (
-            <div className="space-y-3">
-              <p className="text-xs text-muted">Relationship</p>
-              <p className="text-[14px] font-semibold text-ink">
-                {data.nodes.find((n) => n.id === selected.edge.source)?.label} <span className="font-normal text-muted">— {selected.edge.label} →</span>{' '}
-                {data.nodes.find((n) => n.id === selected.edge.target)?.label}
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                <Badge className="bg-subtle text-ink-2">{BASIS[selected.edge.basis].label}</Badge>
-                {selected.edge.status && selected.edge.status !== 'context' && (
-                  <Badge className={FINDING_STATUS[selected.edge.status as FindingStatus]?.tone}>{FINDING_STATUS[selected.edge.status as FindingStatus]?.label}</Badge>
-                )}
-                {selected.edge.status === 'context' && <Badge className="bg-subtle text-muted">context only</Badge>}
-              </div>
-              <div>
-                <p className="text-xs font-medium text-muted">Basis</p>
-                <p className="mt-0.5 text-[13px] text-ink-2">{selected.edge.basis_detail}</p>
-              </div>
-              <p className="text-xs text-faint">{BASIS[selected.edge.basis].description}</p>
-            </div>
-          )}
-        </Card>
-        <Card className="p-4 text-xs text-muted">
-          <p className="mb-2 font-medium text-ink">Reading the network</p>
-          <ul className="space-y-1.5">
-            <li>• Amber animated lines connect a claim to a record in a <b className="text-warn">potential contradiction</b>.</li>
-            <li>• Green lines connect a claim to a record in a <b className="text-ok">consistent</b> finding.</li>
-            <li>• A device or number linked to a person is an investigator-entered association, not proof of who used it.</li>
-            <li>• Click a node to highlight its direct relationships.</li>
-          </ul>
-        </Card>
-      </div>
+        </div>
+        <p className="border-t border-line px-4 py-2.5 text-xs text-muted">Click an item to trace its relationships, or a line to see what it is based on. Drag to move around; use the buttons to zoom.</p>
+      </Card>
+
+      <ul className="grid gap-x-8 gap-y-2 px-1 text-[13px] leading-relaxed text-muted md:grid-cols-3">
+        <li>
+          <b className="font-semibold text-warn">Amber, moving lines</b> join a claim to a record in a potential contradiction.
+        </li>
+        <li>
+          <b className="font-semibold text-ok">Green lines</b> join a claim to a record in a consistent finding.
+        </li>
+        <li>A device or number linked to a person is an investigator’s association, not proof of who used it.</li>
+      </ul>
       <RecordSheet recordId={recordId} tz={timezone} onClose={() => setRecordId(null)} />
     </div>
   )

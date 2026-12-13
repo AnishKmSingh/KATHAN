@@ -7,7 +7,7 @@ import { useApi } from '@/hooks/useApi'
 import { api } from '@/lib/api'
 import type { CaseSummary } from '@/types/api'
 
-/** Global pages (Timeline, Evidence Network) that show one case at a time. */
+/** Global pages (Timeline, Evidence Map) that show one case at a time. */
 export function CasePickerPage({
   title,
   description,
@@ -31,8 +31,8 @@ export function CasePickerPage({
         description={description}
         actions={
           sorted.length > 0 && (
-            <div className="flex items-center gap-2">
-              <NativeSelect className="w-72" value={current?.id} onChange={(e) => setParams({ case: e.target.value })} aria-label="Case">
+            <div className="flex flex-wrap items-center gap-3">
+              <NativeSelect className="w-72 max-w-full" value={current?.id} onChange={(e) => setParams({ case: e.target.value })} aria-label="Case">
                 {sorted.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.case_number} — {c.title}

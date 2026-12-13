@@ -108,3 +108,8 @@ export function isoToLocalInput(iso: string | null | undefined, tz: string): str
   )
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
 }
+
+/** "1 claim", "2 claims" */
+export function count(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}

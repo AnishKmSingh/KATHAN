@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Badge, Card, Input, NativeSelect } from '@/components/ui/primitives'
 import { useApi } from '@/hooks/useApi'
 import { api } from '@/lib/api'
-import { formatDate, relativeTime } from '@/lib/format'
+import { count, formatDate, relativeTime } from '@/lib/format'
 import { CASE_STATUS } from '@/lib/labels'
 import type { CaseSummary } from '@/types/api'
 
@@ -51,8 +51,8 @@ export function CasesPage() {
         </EmptyState>
       )}
       {data && data.length > 0 && (
-        <Card className="overflow-hidden">
-          <table className="w-full text-left text-[13px]">
+        <Card className="scroll-thin overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left text-[13px]">
             <thead className="border-b border-line bg-canvas text-xs text-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Case</th>
@@ -79,7 +79,7 @@ export function CasesPage() {
                   <td className="px-4 py-3 text-ink-2">{c.category}</td>
                   <td className="px-4 py-3 tabular text-ink-2">{formatDate(c.incident_date)}</td>
                   <td className="px-4 py-3 text-ink-2">
-                    {c.stats.statements} statements · {c.stats.evidence_items} evidence · {c.stats.claims} claims
+                    {count(c.stats.statements, 'statement')} · {count(c.stats.evidence_items, 'evidence item')} · {count(c.stats.claims, 'claim')}
                   </td>
                   <td className="px-4 py-3">
                     {c.stats.last_analysis_at ? (

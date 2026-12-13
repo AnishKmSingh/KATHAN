@@ -386,7 +386,7 @@ export function StatementsTab() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">Statements are the starting point: each is split into structured, source-linked claims.</p>
         <AddStatementDialog
           onCreated={(id) => {
@@ -399,7 +399,7 @@ export function StatementsTab() {
       {loading && !data && <LoadingBlock />}
       {data && data.length === 0 && <EmptyState icon={FileText} title="No statements yet">Add a written statement or upload a TXT, PDF, audio or video file.</EmptyState>}
       {data && data.length > 0 && (
-        <div className="grid gap-6 lg:grid-cols-[300px_1fr]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
           <ul className="space-y-1.5">
             {data.map((s) => {
               const Icon = SOURCE_ICON[s.source_type] ?? FileText

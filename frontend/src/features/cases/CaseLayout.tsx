@@ -1,4 +1,5 @@
-import { NavLink, Outlet, useOutletContext, useParams } from 'react-router'
+import { useEffect, useRef } from 'react'
+import { NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
 import { ErrorState, LoadingBlock, PageHeader, SyntheticBanner } from '@/components/common'
 import { Badge } from '@/components/ui/primitives'
 import { useApi } from '@/hooks/useApi'
@@ -22,6 +23,16 @@ export function CaseLayout() {
   const { caseId } = useParams()
   const { data, error, loading, reload } = useApi(() => api.get<CaseDetail>(`/cases/${caseId}`).then((r) => r.data), [caseId])
 
+  // On narrow screens the tab bar scrolls; keep the current tab visible.
+  const { pathname } = useLocation()
+  const tabsRef = useRef<HTMLElement>(null)
+  const loaded = !!data
+  useEffect(() => {
+    const bar = tabsRef.current
+    const tab = bar?.querySelector<HTMLElement>('[aria-current=page]')
+    if (bar && tab) bar.scrollLeft = tab.offsetLeft - bar.offsetLeft - 24
+  }, [pathname, loaded])
+
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (loading && !data) return <LoadingBlock rows={8} />
   if (!data) return null
@@ -34,7 +45,7 @@ export function CaseLayout() {
     { to: 'claims', label: 'Claims', count: s.claims },
     { to: 'analysis', label: 'Analysis', count: s.potential_contradictions || undefined, warn: s.potential_contradictions > 0 },
     { to: 'timeline', label: 'Timeline' },
-    { to: 'network', label: 'Evidence Network' },
+    { to: 'network', label: 'Evidence Map' },
     { to: 'reports', label: 'Reports', count: s.reports || undefined },
     { to: 'activity', label: 'Activity' },
   ]
@@ -61,7 +72,7 @@ export function CaseLayout() {
           </span>
         }
       />
-      <nav className="scroll-thin -mt-2 mb-6 flex gap-1 overflow-x-auto border-b border-line" aria-label="Case sections">
+      <nav ref={tabsRef} className="scroll-thin -mt-2 mb-7 flex gap-1 overflow-x-auto border-b border-line" aria-label="Case sections">
         {tabs.map((t) => (
           <NavLink
             key={t.to}

@@ -125,7 +125,7 @@ export function EvidenceTable({
 }) {
   const zone = (item: EvidenceItem) => (typeof tz === 'function' ? tz(item) : tz)
   return (
-    <table className="w-full text-left text-[13px]">
+    <table className="w-full min-w-[820px] text-left text-[13px]">
       <thead className="border-b border-line bg-canvas text-xs text-muted">
         <tr>
           <th className="px-4 py-2.5 font-medium">Evidence</th>

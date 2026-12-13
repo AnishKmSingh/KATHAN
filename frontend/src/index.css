@@ -3,29 +3,29 @@
 
 /*
  * KATHAN design tokens — light, calm, professional.
- * Warm-grey canvas, white surfaces, charcoal text, teal accent, violet used sparingly (AI).
+ * Warm off-white canvas, white surfaces, charcoal text, KATHAN teal, muted violet only for AI/synthetic labels.
  */
 @theme {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
 
-  --color-canvas: #f7f7f5;
+  --color-canvas: #f8f8f5;
   --color-surface: #ffffff;
-  --color-subtle: #f1f2f0;
-  --color-line: #e4e6e3;
-  --color-line-strong: #d3d6d2;
-  --color-ink: #1d2327;
-  --color-ink-2: #3f474d;
-  --color-muted: #6b747b;
-  --color-faint: #9aa2a8;
+  --color-subtle: #f1f3f1;
+  --color-line: #e3e8e5;
+  --color-line-strong: #cfd7d3;
+  --color-ink: #202927;
+  --color-ink-2: #414c49;
+  --color-muted: #64706c;
+  --color-faint: #84908b;
 
-  --color-brand: #0f766e;
-  --color-brand-strong: #0b5f58;
-  --color-brand-soft: #e7f3f1;
-  --color-brand-ring: #99d3cb;
+  --color-brand: #087d73;
+  --color-brand-strong: #075b55;
+  --color-brand-soft: #e6f2ef;
+  --color-brand-ring: #8fccc4;
 
-  --color-ai: #6d4fc2;
-  --color-ai-soft: #f1edfb;
+  --color-ai: #675a9e;
+  --color-ai-soft: #f0eef7;
 
   --color-ok: #177245;
   --color-ok-soft: #e8f4ed;
@@ -36,8 +36,13 @@
   --color-info: #2f5f8f;
   --color-info-soft: #eaf1f8;
 
-  --shadow-card: 0 1px 2px rgb(16 24 32 / 0.04), 0 1px 1px rgb(16 24 32 / 0.03);
-  --shadow-pop: 0 10px 30px -10px rgb(16 24 32 / 0.18), 0 2px 6px rgb(16 24 32 / 0.06);
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+
+  --shadow-card: 0 1px 2px rgb(32 41 39 / 0.04), 0 4px 16px -8px rgb(32 41 39 / 0.06);
+  --shadow-pop: 0 24px 60px -20px rgb(32 41 39 / 0.28), 0 4px 14px -4px rgb(32 41 39 / 0.08);
 }
 
 @layer base {
@@ -62,6 +67,12 @@
   .tabular {
     font-variant-numeric: tabular-nums;
   }
+  .select-chevron {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2364706c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 10px center;
+    background-repeat: no-repeat;
+    background-size: 16px;
+  }
   .scroll-thin {
     scrollbar-width: thin;
     scrollbar-color: var(--color-line-strong) transparent;
@@ -69,12 +80,18 @@
 }
 
 /* React Flow: blend with the light theme */
-.react-flow__attribution {
-  display: none;
-}
 .react-flow__controls {
   box-shadow: var(--shadow-card);
   border: 1px solid var(--color-line);
   border-radius: 8px;
   overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

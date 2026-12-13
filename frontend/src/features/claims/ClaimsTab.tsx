@@ -214,14 +214,14 @@ export function ClaimsTab() {
         {[...grouped.entries()].map(([sid, list]) => {
           const st = statements.data?.find((s) => s.id === sid)
           return (
-            <Card key={sid} className="overflow-hidden">
+            <Card key={sid} className="scroll-thin overflow-x-auto">
               <div className="flex items-center justify-between border-b border-line bg-canvas px-4 py-2.5">
                 <Link to={`../statements?id=${sid}`} className="text-[13px] font-semibold text-ink hover:text-brand">
                   {st?.title ?? 'Statement'} <span className="font-normal text-muted">· {st?.person_name ?? 'Unattributed'}</span>
                 </Link>
                 <span className="text-xs text-muted">{list.length} claims</span>
               </div>
-              <table className="w-full text-left text-[13px]">
+              <table className="w-full min-w-[760px] text-left text-[13px]">
                 <thead className="text-xs text-muted">
                   <tr className="border-b border-line">
                     <th className="w-16 px-4 py-2 font-medium">ID</th>

@@ -66,7 +66,7 @@ export function NewCasePage() {
           <CardHeader title="Case details" />
           <div className="grid gap-4 p-4 sm:grid-cols-2">
             <Field label="Case ID" hint="Letters, numbers, - and /. Must be unique.">
-              <Input required value={form.case_number} onChange={set('case_number')} placeholder="CASE-2026-002" pattern="[A-Za-z0-9][A-Za-z0-9_\-/]*" />
+              <Input required value={form.case_number} onChange={set('case_number')} placeholder="CASE-2026-002" pattern="[A-Za-z0-9][A-Za-z0-9_\-\/]*" />
             </Field>
             <Field label="Category">
               <NativeSelect required value={form.category} onChange={set('category')}>

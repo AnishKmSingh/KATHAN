@@ -8,6 +8,7 @@ states clearly that it is not a certified forensic report.
 import io
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -44,8 +45,10 @@ from app.services import analysis
 from app.services.network import build_network
 from app.services.timeline import build_timeline
 
-TEAL = colors.HexColor("#0f766e")
-CHARCOAL = colors.HexColor("#1f2933")
+LOGO = Path(__file__).parent / "assets" / "kathan-mark.png"
+
+TEAL = colors.HexColor("#087d73")
+CHARCOAL = colors.HexColor("#202927")
 MUTED = colors.HexColor("#5f6b76")
 LINE = colors.HexColor("#dfe3e8")
 SURFACE = colors.HexColor("#f4f6f7")
@@ -53,7 +56,7 @@ STATUS_COLORS = {
     "consistent": colors.HexColor("#15803d"),
     "potential_contradiction": colors.HexColor("#b45309"),
     "insufficient_evidence": colors.HexColor("#64748b"),
-    "unverifiable": colors.HexColor("#6d28d9"),
+    "unverifiable": colors.HexColor("#675a9e"),
 }
 STATUS_LABELS = {
     "consistent": "Consistent",
@@ -131,10 +134,11 @@ class _NumberedCanvas(rl_canvas.Canvas):
         self.rect(0, h - 4 * mm, w, 4 * mm, stroke=0, fill=1)
         self.setFont("Helvetica-Bold", 9)
         self.setFillColor(CHARCOAL)
-        self.drawString(18 * mm, h - 12 * mm, "KATHAN")
+        self.drawImage(str(LOGO), 18 * mm, h - 13.6 * mm, width=8.1 * mm, height=7.6 * mm)
+        self.drawString(28 * mm, h - 12 * mm, "KATHAN")
         self.setFont("Helvetica", 7.5)
         self.setFillColor(MUTED)
-        self.drawString(35 * mm, h - 12 * mm, "From Statement to Verifiable Evidence")
+        self.drawString(45 * mm, h - 12 * mm, "From Statement to Verifiable Evidence")
         self.drawRightString(w - 18 * mm, h - 12 * mm, f"{m['case_number']} · {m['report_code']}")
         self.setStrokeColor(LINE)
         self.line(18 * mm, h - 14.5 * mm, w - 18 * mm, h - 14.5 * mm)
@@ -142,7 +146,7 @@ class _NumberedCanvas(rl_canvas.Canvas):
         self.drawString(18 * mm, 10 * mm, "Investigation-support report. Not a certified forensic report. Requires human review.")
         self.drawRightString(w - 18 * mm, 10 * mm, f"Page {self._pageNumber} of {total}")
         if m["synthetic"]:
-            self.setFillColor(colors.HexColor("#6d28d9"))
+            self.setFillColor(colors.HexColor("#675a9e"))
             self.setFont("Helvetica-Bold", 7.5)
             self.drawCentredString(w / 2, h - 19 * mm, "SYNTHETIC DEMONSTRATION DATA — NOT A REAL INVESTIGATION")
 
@@ -191,7 +195,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     story.append(Spacer(1, 4 * mm))
     legend = (
         "<b>Legend.</b> <font color='#0f766e'>[SOURCE RECORD]</font> = imported data quoted as recorded. "
-        "<font color='#6d28d9'>[SYSTEM INTERPRETATION]</font> = claim extraction (AI or rule-based) or correlation output."
+        "<font color='#675a9e'>[SYSTEM INTERPRETATION]</font> = claim extraction (AI or rule-based) or correlation output."
     )
     story.append(Paragraph(legend, s["small"]))
 
@@ -255,7 +259,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
 
     # ---- 5. claims ------------------------------------------------------------------
     story.append(Paragraph("5. Extracted claims", s["h2"]))
-    story.append(Paragraph("<font color='#6d28d9'>[SYSTEM INTERPRETATION]</font> Claims are split from statements by an AI model "
+    story.append(Paragraph("<font color='#675a9e'>[SYSTEM INTERPRETATION]</font> Claims are split from statements by an AI model "
                            "or the rule-based fallback, as labelled, and may be edited by the investigator.", s["small"]))
     rows = [[Paragraph(h, s["cellb"]) for h in ["ID", "Claim (normalised)", "Original wording", "Time", "Method / review"]]]
     for c in claims:
@@ -286,7 +290,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
         story.append(Paragraph("The correlation engine has not been run for this case.", s["body"]))
     else:
         story.append(Paragraph(
-            f"<font color='#6d28d9'>[SYSTEM INTERPRETATION]</font> Deterministic engine {t(run.engine_version)}; "  # type: ignore[union-attr]
+            f"<font color='#675a9e'>[SYSTEM INTERPRETATION]</font> Deterministic engine {t(run.engine_version)}; "  # type: ignore[union-attr]
             f"parameters: {t(', '.join(f'{k}={v}' for k, v in run.parameters.items()))}.", s["small"]))  # type: ignore[union-attr]
         rows = [[Paragraph(h, s["cellb"]) for h in ["Finding", "Claim", "Status", "Confidence", "Review"]]]
         for d in details:
@@ -305,7 +309,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
         color = STATUS_COLORS[d.status].hexval()[2:]
         block = [
             Paragraph(f"{t(d.finding_code)} · <font color='#{color}'>{t(STATUS_LABELS[d.status])}</font> — {t(d.title)}", s["h3"]),
-            Paragraph(f"<b>Claim {t(d.claim.claim_code)}</b> <font color='#6d28d9'>[SYSTEM INTERPRETATION]</font>: {t(d.claim.normalized_claim)}", s["body"]),
+            Paragraph(f"<b>Claim {t(d.claim.claim_code)}</b> <font color='#675a9e'>[SYSTEM INTERPRETATION]</font>: {t(d.claim.normalized_claim)}", s["body"]),
             Paragraph(f"Original statement wording: “{t(d.claim.original_sentence)}” ({t(d.statement_title)})", s["small"]),
             Spacer(1, 1.5 * mm),
             Paragraph(f"<b>Why flagged:</b> {t(d.explanation)}", s["body"]),

@@ -56,7 +56,7 @@ const REVIEW_ACTIONS = [
 
 function SectionLabel({ icon: Icon, children }: { icon: typeof Info; children: ReactNode }) {
   return (
-    <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+    <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
       <Icon className="size-3.5" /> {children}
     </p>
   )
@@ -112,9 +112,9 @@ export function FindingView({ finding: f, onChanged }: { finding: Finding; onCha
       </div>
 
       {/* Side-by-side comparison */}
-      <div className="grid gap-0 lg:grid-cols-[1fr_auto_1fr]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         <Card className="flex flex-col">
-          <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
             <SectionLabel icon={Quote}>Statement claim</SectionLabel>
             <MethodBadge method={f.claim.extraction_method} />
           </div>
@@ -170,7 +170,7 @@ export function FindingView({ finding: f, onChanged }: { finding: Finding; onCha
         </div>
 
         <Card className="flex flex-col">
-          <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
             <SectionLabel icon={FileSearch}>Digital record</SectionLabel>
             <div className="flex gap-1.5">
               {primary?.record.is_synthetic && <SyntheticBadge />}
@@ -219,13 +219,15 @@ export function FindingView({ finding: f, onChanged }: { finding: Finding; onCha
       </div>
 
       {/* Explanation */}
-      <Card className={cn('border-l-4', f.status === 'potential_contradiction' ? 'border-l-warn' : f.status === 'consistent' ? 'border-l-ok' : 'border-l-line-strong')}>
+      <Card className="scroll-thin overflow-x-auto">
         <div className="p-4">
-          <SectionLabel icon={Scale}>Why KATHAN flagged this relationship</SectionLabel>
+          <div className="mb-2">
+            <SectionLabel icon={Scale}>Why KATHAN flagged this relationship</SectionLabel>
+          </div>
           <p className="text-[14px] leading-relaxed text-ink">{f.explanation}</p>
         </div>
         {f.matching_attributes.length > 0 && (
-          <table className="w-full border-t border-line text-left text-[13px]">
+          <table className="w-full min-w-[560px] border-t border-line text-left text-[13px]">
             <thead className="bg-canvas text-xs text-muted">
               <tr>
                 <th className="px-4 py-2 font-medium">Compared</th>
@@ -255,14 +257,18 @@ export function FindingView({ finding: f, onChanged }: { finding: Finding; onCha
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card className="p-4">
-          <SectionLabel icon={Info}>Uncertainty</SectionLabel>
+          <div className="mb-2">
+            <SectionLabel icon={Info}>Uncertainty</SectionLabel>
+          </div>
           <p className="text-[13.5px] leading-relaxed text-ink-2">{f.uncertainty || '—'}</p>
           <p className="mt-3 text-xs text-muted">
             Match strength <strong className="text-ink">{f.confidence}</strong> — {CONFIDENCE_HELP}
           </p>
         </Card>
         <Card className="p-4">
-          <SectionLabel icon={ShieldAlert}>Limitations</SectionLabel>
+          <div className="mb-2">
+            <SectionLabel icon={ShieldAlert}>Limitations</SectionLabel>
+          </div>
           <ul className="space-y-1.5">
             {f.limitations.map((l, i) => (
               <li key={i} className="flex gap-2 text-[13px] leading-snug text-ink-2">

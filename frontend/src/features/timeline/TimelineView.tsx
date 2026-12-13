@@ -129,7 +129,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
           <input type="checkbox" checked={onlyLinked} onChange={(e) => setOnlyLinked(e.target.checked)} className="accent-brand" />
           Only items in findings
         </label>
-        <div className="flex items-center gap-1.5 text-xs text-muted">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
           <Input type="datetime-local" className="h-8 w-48 text-xs" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
           –
           <Input type="datetime-local" className="h-8 w-48 text-xs" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
@@ -172,7 +172,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
       {/* Lanes */}
       <Card className="overflow-hidden">
         <div className="flex">
-          <div className="w-40 shrink-0 border-r border-line bg-canvas">
+          <div className="w-28 shrink-0 border-r sm:w-40 border-line bg-canvas">
             <div className="h-9 border-b border-line" />
             {shownLanes.map((l) => (
               <div key={l} className="flex items-center gap-2 border-b border-line px-3 text-[12.5px] font-medium text-ink-2" style={{ height: LANE_H }}>
@@ -181,7 +181,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
               </div>
             ))}
           </div>
-          <div className="scroll-thin flex-1 overflow-x-auto">
+          <div className="scroll-thin min-w-0 flex-1 overflow-x-auto">
             <div className="relative" style={{ width }}>
               <div className="relative h-9 border-b border-line">
                 {ticks.map((t) => {
@@ -191,7 +191,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
                     <div key={t} className="absolute top-0 h-full" style={{ left: ((t - min) / 60_000) * ppm }}>
                       <div className={cn('h-full border-l', isDay ? 'border-ink/30' : 'border-line')} />
                       <span className={cn('absolute left-1 top-2 whitespace-nowrap text-[11px] tabular', isDay ? 'font-semibold text-ink' : 'text-muted')}>
-                        {isDay ? formatDate(iso, timezone) : formatTime(iso, timezone)}
+                        {isDay ? formatDate(iso, timezone).replace(/ \d{4}$/, '') : formatTime(iso, timezone)}
                       </span>
                     </div>
                   )

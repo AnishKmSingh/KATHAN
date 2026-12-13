@@ -19,13 +19,13 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 |---|---|
 | **Sign-up / sign-in** | Investigators register with Investigator ID, name and email, then sign in with a 6-digit code sent by email (no passwords) |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
-| **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Network, Reports, Activity |
+| **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Map, Reports, Activity |
 | **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. Recordings are transcribed only when a speech-to-text key is configured. Otherwise the transcript is entered manually and labelled that way; transcription is never faked |
 | **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
 | **Evidence Vault** | Upload CSV/JSON records (calls, GPS, Wi-Fi, device activity, CCTV, other). Records are parsed into normalised rows; originals are kept and hashed |
 | **Analysis** | A deterministic rules engine (`rules-1.0`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
 | **Timeline** | Claimed and recorded events on one axis, in the case timezone |
-| **Evidence Network** | An interactive graph. Every edge is labelled with its basis: recorded, investigator-confirmed, system-derived or AI-suggested |
+| **Evidence Map** | An interactive graph. Every line shows its basis: recorded, investigator-confirmed, system-derived or AI-suggested |
 | **Reports** | A 13-section PDF snapshot, hashed and labelled "investigation-support, not certified forensic" |
 | **Audit Log** | An append-only log of every upload, extraction, edit, analysis run, review and report |
 
@@ -45,7 +45,7 @@ cp .env.example .env          # first time only. Then edit .env:
 docker compose up -d --build  # db + backend + frontend
 ```
 
-Open **http://localhost:5173**, choose **Create account**, and enter an Investigator ID, your name and your email. Type the 6-digit code you receive to finish. Next time, use **Sign in** with your Investigator ID or email.
+Open **http://localhost:5173**, choose **Create New Account**, and enter an Investigator ID, your name and your email. Type the 6-digit code you receive to finish. Next time, enter your email or Investigator ID and choose **Send Verification Code**.
 
 > Email not set up yet? In development, KATHAN prints the code to the backend log instead of sending it, and says so on screen:
 > `docker compose logs backend | grep "EMAIL NOT CONFIGURED"`
@@ -101,7 +101,7 @@ All demo data is **synthetic** and marked that way everywhere. It lives in [samp
    - *Consistent*: arrival home at 22:58:41 (supported by Wi-Fi) and the phone shutdown at 23:15:04, with later device activity shown as context, not as a contradiction
    - *Unverifiable*: the "masked person" claim. The CCTV metadata cannot identify anyone
 5. Open a finding, compare the claim and records side by side, and record a review decision.
-6. Then view the **Timeline** and **Evidence Network**, and generate a **PDF report**.
+6. Then view the **Timeline** and **Evidence Map**, and generate a **PDF report**.
 
 To reset the demo case to its original state (this deletes only the synthetic demo case):
 

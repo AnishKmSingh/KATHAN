@@ -163,7 +163,7 @@ export function AnalysisTab() {
               </button>
             ))}
           </div>
-          <div className="grid gap-6 xl:grid-cols-[300px_1fr]">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
             <div className="space-y-1.5">
               {findings.map((f) => (
                 <FindingListItem key={f.id} f={f} active={f.id === selected?.id} onClick={() => setSearch({ finding: f.id }, { replace: true })} />
@@ -187,7 +187,7 @@ export function AnalysisPage() {
   )
   return (
     <>
-      <PageHeader title="Analysis" description="Findings from the latest analysis run of every case, ordered with potential contradictions first." />
+      <PageHeader title="Analysis & Findings" description="Findings from the latest analysis run of every case, ordered with potential contradictions first." />
       <div className="mb-4 flex flex-wrap gap-2">
         <NativeSelect className="w-56" value={review} onChange={(e) => setReview(e.target.value)} aria-label="Review status">
           <option value="">Any review state</option>
@@ -212,18 +212,18 @@ export function AnalysisPage() {
       {data && data.length > 0 && (
         <Card className="divide-y divide-line">
           {data.map((f) => (
-            <Link key={f.id} to={`/cases/${f.case_id}/analysis?finding=${f.id}`} className="flex items-start gap-4 px-4 py-3.5 hover:bg-canvas">
-              <div className="w-40 shrink-0">
+            <Link key={f.id} to={`/cases/${f.case_id}/analysis?finding=${f.id}`} className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 py-3.5 hover:bg-canvas sm:flex-nowrap">
+              <div className="w-full shrink-0 sm:w-40">
                 <p className="font-mono text-xs text-muted">
                   {f.case_number} · {f.finding_code}
                 </p>
                 <p className="mt-0.5 truncate text-xs text-muted">{f.case_title}</p>
               </div>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-full sm:basis-0">
                 <p className="text-[13.5px] font-medium text-ink">{f.claim.normalized_claim}</p>
                 <p className="mt-0.5 line-clamp-1 text-xs text-muted">{f.title}</p>
               </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
+              <div className="flex shrink-0 gap-1.5 sm:flex-col sm:items-end sm:gap-1">
                 <FindingStatusBadge status={f.status} />
                 <ReviewBadge status={f.review_status} />
               </div>
