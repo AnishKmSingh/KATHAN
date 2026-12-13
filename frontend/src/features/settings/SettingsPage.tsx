@@ -85,8 +85,8 @@ export function SettingsPage() {
                         : 'Development mode: codes are written to the backend log, not emailed. Set SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD in .env.'}
                     </p>
                     <p className="mt-1 text-muted">
-                      {c.email_otp.allowed_domains.length
-                        ? `New accounts are limited to: ${c.email_otp.allowed_domains.map((d) => `@${d}`).join(', ')}.`
+                      {c.email_otp.signup_restricted
+                        ? `New accounts are limited to ${c.email_otp.allowed_domains.map((d) => `@${d}`).join(', ') || 'individually approved email addresses'}.`
                         : 'Anyone with an email address can create an account. Set ALLOWED_EMAIL_DOMAINS in .env to limit this.'}
                     </p>
                   </div>

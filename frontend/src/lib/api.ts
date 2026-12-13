@@ -7,6 +7,9 @@ export const api = axios.create({
   timeout: 120_000,
 })
 
+/** Transcribing a long recording can take minutes; the server itself gives up after five. */
+export const TRANSCRIPTION_TIMEOUT = 330_000
+
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (token: string) => localStorage.setItem(TOKEN_KEY, token),

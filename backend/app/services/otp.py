@@ -102,9 +102,10 @@ def request_signup(db: Session, investigator_id: str, full_name: str, email: str
     full_name = " ".join(full_name.split())
     if not EMAIL_RE.match(email):
         raise OtpError("Enter a valid email address.")
-    domains = get_settings().allowed_email_domain_list
-    if domains and email.rpartition("@")[2] not in domains:
-        raise ForbiddenError(f"Accounts are limited to official email addresses ({', '.join('@' + d for d in domains)}).")
+    if not get_settings().may_sign_up(email):
+        # Individually allowed addresses are never listed here: anyone can read this message.
+        domains = ", ".join("@" + d for d in get_settings().allowed_email_domain_list)
+        raise ForbiddenError(f"Accounts are limited to official email addresses{f' ({domains})' if domains else ''}.")
     if db.scalar(select(User.id).where(User.email == email)):
         raise ConflictError("An investigator account already uses this email. Sign in instead.")
     if db.scalar(select(User.id).where(func.upper(User.badge_id) == investigator_id)):

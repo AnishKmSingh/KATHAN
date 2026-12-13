@@ -17,11 +17,14 @@ from app.core.errors import DomainError
 def create_app() -> FastAPI:
     """Build and configure the FastAPI application."""
     settings = get_settings()
+    if problems := settings.production_problems():
+        raise RuntimeError("KATHAN cannot start in production until .env.production is fixed:\n- " + "\n- ".join(problems))
 
     app = FastAPI(
         title="KATHAN API",
         description="Investigation-support API: from statement to verifiable evidence.",
         version=__version__,
+        openapi_url=None if settings.is_production else "/openapi.json",  # no public API docs online
     )
 
     # Allow the React frontend (a different origin/port) to call this API directly.

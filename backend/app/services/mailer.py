@@ -57,7 +57,7 @@ def _message(to: str, name: str, code: str, purpose: str, minutes: int, case_num
 def send_otp(to: str, name: str, code: str, purpose: str, case_number: str | None = None) -> Delivery:
     s = get_settings()
     if not s.email_configured:
-        if s.app_env == "production":
+        if s.is_production:
             raise ServiceUnavailable("Email delivery is not configured on this server (SMTP settings in .env).")
         # Development only: clearly labelled, never presented to the user as an email.
         print(f"[KATHAN DEV — EMAIL NOT CONFIGURED] {purpose} code for {to}: {code}", flush=True)

@@ -6,9 +6,9 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.core.security import TokenError, decode_access_token
+from app.core.security import SessionToken, TokenError, decode_access_token
 from app.db.session import get_db
-from app.models import Case, User
+from app.models import Case, RevokedSession, User
 from app.services import access
 
 _bearer = HTTPBearer(auto_error=False)
@@ -16,16 +16,25 @@ _bearer = HTTPBearer(auto_error=False)
 DB = Annotated[Session, Depends(get_db)]
 
 
-def get_current_user(
+def get_session_token(
     db: DB, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
-) -> User:
+) -> SessionToken:
     if credentials is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
     try:
-        user_id = decode_access_token(credentials.credentials)
+        token = decode_access_token(credentials.credentials)
     except TokenError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired or invalid. Please sign in again.") from exc
-    user = db.get(User, user_id)
+    if db.get(RevokedSession, token.session_id):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "You signed out of this session. Please sign in again.")
+    return token
+
+
+CurrentSession = Annotated[SessionToken, Depends(get_session_token)]
+
+
+def get_current_user(db: DB, token: CurrentSession) -> User:
+    user = db.get(User, token.user_id)
     if not user or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found or disabled.")
     return user

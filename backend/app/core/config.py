@@ -42,10 +42,13 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     smtp_from_email: str = ""  # defaults to SMTP_USERNAME
     smtp_from_name: str = "KATHAN"
-    allowed_email_domains: str = ""  # comma-separated; empty = any email may create an account
+    # Who may create an account, comma-separated: domains (police.gov.in) and/or full addresses (a@gmail.com).
+    # Empty or "*" = anyone. Production refuses to start when it is empty, so that "anyone" is a deliberate choice.
+    allowed_email_domains: str = ""
     otp_expiry_minutes: int = 5
     otp_max_attempts: int = 5
     otp_resend_seconds: int = 60
+    otp_requests_per_address_hour: int = 30  # per internet address, production only
 
     # ---- Case deletion: days a deleted case stays restorable before it can be erased ----
     case_retention_days: int = Field(default=30, ge=0)
@@ -103,8 +106,42 @@ class Settings(BaseSettings):
         return bool(self.smtp_host and self.smtp_username and self.smtp_password.get_secret_value())
 
     @property
+    def _allowed_emails(self) -> list[str]:
+        entries = [e.strip().lower().lstrip("@") for e in self.allowed_email_domains.split(",")]
+        return [] if "*" in entries else [e for e in entries if e]
+
+    @property
     def allowed_email_domain_list(self) -> list[str]:
-        return [d.strip().lower().lstrip("@") for d in self.allowed_email_domains.split(",") if d.strip()]
+        return [e for e in self._allowed_emails if "@" not in e]
+
+    @property
+    def signup_restricted(self) -> bool:
+        return bool(self._allowed_emails)
+
+    def may_sign_up(self, email: str) -> bool:
+        allowed = self._allowed_emails
+        return not allowed or email in allowed or email.rpartition("@")[2] in allowed
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    def production_problems(self) -> list[str]:
+        """Settings that are unsafe or unusable once KATHAN is reachable from the internet."""
+        if not self.is_production:
+            return []
+        problems = []
+        secret = self.secret_key.get_secret_value()
+        if len(secret) < 32 or secret.startswith("replace-with"):
+            problems.append("SECRET_KEY must be a long random string (create one with: openssl rand -hex 32).")
+        password = self.postgres_password.get_secret_value()
+        if len(password) < 12 or password.startswith("replace-with"):
+            problems.append("POSTGRES_PASSWORD must be a strong password (at least 12 characters).")
+        if not self.email_configured:
+            problems.append("SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD are needed, or nobody can receive a sign-in code.")
+        if not self.allowed_email_domains.strip():
+            problems.append("ALLOWED_EMAIL_DOMAINS must say who may create an account (or * to allow anyone).")
+        return problems
 
     @property
     def email_sender(self) -> str:

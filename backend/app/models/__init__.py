@@ -5,7 +5,7 @@ from app.models.audit import AuditLog, Report
 from app.models.case import Case, CaseMember, Location, Person
 from app.models.evidence import EvidenceItem, EvidenceRecord
 from app.models.statement import Claim, Statement
-from app.models.user import OtpChallenge, User
+from app.models.user import OtpChallenge, RevokedSession, User
 
 __all__ = [
     "AuditLog",
@@ -22,6 +22,7 @@ __all__ = [
     "Person",
     "Report",
     "ReviewAction",
+    "RevokedSession",
     "Statement",
     "User",
 ]

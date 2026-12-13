@@ -238,7 +238,7 @@ export function EvidenceSheet({ itemId, tz, onClose }: { itemId: string | null; 
                 ['Original file', `${it.original_filename} (${it.file_type.toUpperCase()}, ${formatBytes(it.file_size)})`],
                 [
                   'SHA-256',
-                  <span className="flex items-start gap-1.5">
+                  <span key="sha" className="flex items-start gap-1.5">
                     <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-brand" />
                     <span className="font-mono text-xs break-all">{it.sha256}</span>
                   </span>,
@@ -368,8 +368,8 @@ export function RecordSheet({ recordId, tz, onClose }: { recordId: string | null
               items={[
                 ['Type', r.record_type],
                 ['Timestamp', `${formatDateTime(r.timestamp, tz, { seconds: true })} (${tz})`],
-                ['As written in source', <span className="font-mono text-xs">{r.timestamp_text}</span>],
-                ['Summary', <RecordSummary r={r} />],
+                ['As written in source', <span key="source" className="font-mono text-xs">{r.timestamp_text}</span>],
+                ['Summary', <RecordSummary key="summary" r={r} />],
               ]}
             />
             {r.parse_warnings.length > 0 && <p className="rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">{r.parse_warnings.join(' ')}</p>}

@@ -242,8 +242,12 @@ def test_lists_only_contain_the_users_cases(world: SimpleNamespace) -> None:
 
 
 def test_sign_ins_of_others_are_not_in_the_audit_log(world: SimpleNamespace) -> None:
+    from app.core.security import create_access_token
+
+    viewer_id = world.viewer.get("/api/auth/me").json()["id"]
     world.owner.post("/api/auth/logout")
     world.viewer.post("/api/auth/logout")
+    world.viewer.headers["Authorization"] = f"Bearer {create_access_token(viewer_id)[0]}"  # signs in again
     actors = {e["actor_name"] for e in world.viewer.get("/api/audit?action=user&limit=500").json()["items"]}
     assert actors == {"Investigator VIEWER-1"}
 

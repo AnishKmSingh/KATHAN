@@ -1,11 +1,12 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.deps import DB, CurrentUser
+from app.api.deps import DB, CurrentSession, CurrentUser
 from app.core.config import get_settings
+from app.core.ratelimit import limit_code_requests
 from app.models import OtpChallenge
 from app.schemas.auth import LoginOtpRequest, OtpChallengeOut, SignupRequest, TokenResponse, UserOut, VerifyOtpRequest
 from app.schemas.common import Message
-from app.services import audit, otp, users
+from app.services import otp, users
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -21,13 +22,13 @@ def challenge_out(ch: OtpChallenge) -> OtpChallengeOut:
     )
 
 
-@router.post("/signup/request-otp", response_model=OtpChallengeOut)
+@router.post("/signup/request-otp", response_model=OtpChallengeOut, dependencies=[Depends(limit_code_requests)])
 def signup_request(data: SignupRequest, db: DB) -> OtpChallengeOut:
     """Start creating an investigator account: emails a 6-digit code."""
     return challenge_out(otp.request_signup(db, data.investigator_id, data.full_name, data.email))
 
 
-@router.post("/login/request-otp", response_model=OtpChallengeOut)
+@router.post("/login/request-otp", response_model=OtpChallengeOut, dependencies=[Depends(limit_code_requests)])
 def login_request(data: LoginOtpRequest, db: DB) -> OtpChallengeOut:
     """Sign in with an Investigator ID or email: emails a 6-digit code."""
     return challenge_out(otp.request_login(db, data.identifier))
@@ -47,7 +48,6 @@ def me(user: CurrentUser) -> UserOut:
 
 
 @router.post("/logout", response_model=Message)
-def logout(db: DB, user: CurrentUser) -> Message:
-    audit.record(db, action="user.logout", summary=f"{user.full_name} signed out", user=user)
-    db.commit()
+def logout(db: DB, user: CurrentUser, token: CurrentSession) -> Message:
+    users.end_session(db, user, token)
     return Message(message="Signed out.")

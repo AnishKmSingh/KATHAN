@@ -10,11 +10,11 @@ from typing import BinaryIO
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.ai import transcription
 from app.core.config import get_settings
-from app.core.errors import NotFoundError, ValidationFailed
+from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.timeutil import get_zone
 from app.models import Case, Claim, Location, Person, Statement, User
 from app.schemas.statements import ClaimReview, ClaimUpdate, StatementUpdate
@@ -179,6 +179,10 @@ def _run_transcription(statement: Statement, language: str | None) -> None:
         statement.text_status = "pending"
         statement.transcription_error = str(exc)[:1000]
         return
+    if (db := object_session(statement)) and statement.id:
+        db.refresh(statement, ["text"])  # transcription takes a while: someone may have typed a transcript meanwhile
+        if statement.text:
+            raise ConflictError("A transcript was entered while the recording was being transcribed. It was kept.")
     statement.text = result.text
     statement.transcript_segments = result.segments
     statement.language = result.language or language
@@ -191,6 +195,9 @@ def _run_transcription(statement: Statement, language: str | None) -> None:
 def retry_transcription(db: Session, statement: Statement, user: User) -> Statement:
     if statement.source_type not in {"audio", "video"}:
         raise ValidationFailed("Only audio or video statements can be transcribed.")
+    if statement.text:
+        # Never replace text an investigator may have corrected, or that claims already quote.
+        raise ValidationFailed("This recording already has a transcript. Use Review text to correct it.")
     _run_transcription(statement, statement.language)
     audit.record(
         db,

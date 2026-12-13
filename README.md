@@ -17,12 +17,12 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 
 | Area | What it does |
 |---|---|
-| **Sign-up / sign-in** | Investigators register with Investigator ID, name and email, then sign in with a 6-digit code sent by email (no passwords) |
+| **Sign-up / sign-in** | Investigators register with Investigator ID, name and email, then sign in with a 6-digit code sent by email (no passwords). Signing out ends the session on the server |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
 | **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Map, Reports, Activity |
 | **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, delete). Enforced by the server on every request and recorded in the audit log |
 | **Deleting a case** | The owner can delete a closed case after typing its Case ID, giving a reason and entering a code sent by email. It stays in **Deleted cases** and can be restored; after 30 days it can be permanently deleted with a new code. The audit log is always kept |
-| **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. Recordings are transcribed only when a speech-to-text key is configured. Otherwise the transcript is entered manually and labelled that way; transcription is never faked |
+| **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. When speech-to-text is configured, recordings are sent to OpenAI and the transcript is marked "not checked yet" until an investigator compares it with the recording. Otherwise the transcript is entered manually. Transcription is never faked |
 | **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
 | **Evidence Vault** | Upload CSV/JSON records (calls, GPS, Wi-Fi, device activity, CCTV, other). Records are parsed into normalised rows; originals are kept and hashed |
 | **Analysis** | A deterministic rules engine (`rules-1.1`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
@@ -89,7 +89,46 @@ KATHAN works fully without any API key: claim extraction uses the labelled demon
 | Claim extraction with Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, optionally `GEMINI_MODEL` (default `gemini-2.5-flash`) |
 | Audio/video transcription | `STT_PROVIDER=openai`, `OPENAI_API_KEY=...`, optionally `OPENAI_STT_MODEL` (default `whisper-1`) |
 
-These are paid APIs, billed to your own account. **Settings** in the app shows which services are active. Keys are never sent to the browser.
+Speech-to-text accepts MP3, WAV, M4A, OGG, FLAC, MP4 and WEBM up to 25 MB. Other recordings (AAC, MOV, MKV) are stored, but need converting first or a typed transcript. A recording that already has text is never transcribed again, so corrections cannot be lost.
+
+These are paid APIs, billed to your own account. Uploading a recording or extracting claims sends that recording or statement to the provider, so only use them for material you are allowed to share. **Settings** in the app shows which services are active. Keys are never sent to the browser.
+
+## Running KATHAN online
+
+The steps above are for your own computer. To put KATHAN on the internet, use the separate production setup: [docker-compose.prod.yml](docker-compose.prod.yml). It has its own database and storage, builds the app once instead of running development servers, sets up HTTPS automatically, and keeps the database and backend unreachable from outside.
+
+**You need:** a Linux server with Docker (2 GB of memory is a sensible minimum), and a domain name whose DNS record points to that server. Ports 80 and 443 must be open. Some hosting companies block outgoing email (port 587); ask before you choose one, because nobody can sign in without the emailed codes.
+
+On the server, in the project folder:
+
+```bash
+cp .env.production.example .env.production    # then fill in every required value
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
+
+Then open `https://your-domain`.
+
+- Fill in `.env.production` **before** the first start. The database keeps the password it was first created with.
+- KATHAN refuses to start online with placeholder secrets, without email, or without `ALLOWED_EMAIL_DOMAINS`. The reason is in the log: `docker compose -f docker-compose.prod.yml --env-file .env.production logs backend`.
+- `ALLOWED_EMAIL_DOMAINS` takes domains and single addresses, e.g. `police.gov.in,asha@gmail.com`. With `*`, strangers can sign up and use your paid OpenAI key. Set a monthly spending limit in your OpenAI account either way.
+- One network can request at most 30 codes per hour. If another proxy (such as Cloudflare) is placed in front of KATHAN, all visitors share that limit.
+- If an AI key is set, the first start uses it once to prepare the synthetic demo case.
+
+**Back up** the database and the uploaded files together, and copy both files to another computer:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > kathan-db.dump
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T backend tar -C /workspace/storage -cf - . > kathan-files.tar
+```
+
+**Restore** on a new, empty server (after filling in `.env.production`). This replaces whatever is in that server's database:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d db     # wait about 10 seconds
+docker compose -f docker-compose.prod.yml --env-file .env.production exec -T db sh -c 'pg_restore --clean --if-exists -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < kathan-db.dump
+docker compose -f docker-compose.prod.yml --env-file .env.production run --rm -T --no-deps backend tar -C /workspace/storage -xf - < kathan-files.tar
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+```
 
 ## Demo walkthrough: CASE-2026-001 "The Midnight Contradiction"
 
@@ -120,7 +159,7 @@ docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (90 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (111 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 
@@ -149,7 +188,8 @@ KATHAN/
 │   └── lib/ hooks/ types/
 ├── sample_data/         SYNTHETIC demo files only
 ├── storage/             Uploaded originals and reports (never committed)
-└── docker-compose.yml
+├── docker-compose.yml       Runs KATHAN on your computer
+└── docker-compose.prod.yml  Runs KATHAN on an online server
 ```
 
 ## Known limitations
@@ -163,4 +203,6 @@ KATHAN/
 - Case IDs are unique across the whole system, so trying to reuse one shows that it is taken (but nothing about the case).
 - Anyone with an email address can create an account unless `ALLOWED_EMAIL_DOMAINS` is set in `.env`.
 - Scanned (image-only) PDFs are not OCR'd; enter the text manually.
-- The development servers (Vite, uvicorn `--reload`) are not a production deployment.
+- Machine transcripts can contain mistakes, or words nobody said, especially with noise or silence. They must be checked against the recording.
+- `docker-compose.yml` runs development servers and is only for your own computer. Use `docker-compose.prod.yml` online.
+- The production setup was tested on one computer with a local HTTPS certificate, not yet on a public server with a real domain.

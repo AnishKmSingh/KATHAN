@@ -318,7 +318,7 @@ export function CaseOverviewTab() {
             <p className="text-[13.5px] leading-relaxed text-ink-2">{c.description || 'No description.'}</p>
             <KeyValue
               items={[
-                ['Case ID', <span className="font-mono">{c.case_number}</span>],
+                ['Case ID', <span key="id" className="font-mono">{c.case_number}</span>],
                 ['Category', c.category],
                 ['Incident date', formatDate(c.incident_date)],
                 ['Location', c.location ?? '—'],

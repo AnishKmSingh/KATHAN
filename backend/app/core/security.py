@@ -9,6 +9,8 @@ import base64
 import hashlib
 import hmac
 import secrets
+import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -21,6 +23,13 @@ _PBKDF2_ITERATIONS = 390_000
 
 class TokenError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class SessionToken:
+    user_id: str
+    session_id: str
+    expires_at: datetime
 
 
 def hash_password(password: str) -> str:
@@ -52,16 +61,13 @@ def _secret() -> str:
 def create_access_token(user_id: str) -> tuple[str, datetime]:
     settings = get_settings()
     expires = datetime.now(UTC) + timedelta(minutes=settings.access_token_minutes)
-    token = jwt.encode({"sub": user_id, "exp": expires}, _secret(), algorithm=_ALGORITHM)
+    token = jwt.encode({"sub": user_id, "jti": str(uuid.uuid4()), "exp": expires}, _secret(), algorithm=_ALGORITHM)
     return token, expires
 
 
-def decode_access_token(token: str) -> str:
+def decode_access_token(token: str) -> SessionToken:
     try:
-        payload = jwt.decode(token, _secret(), algorithms=[_ALGORITHM])
+        payload = jwt.decode(token, _secret(), algorithms=[_ALGORITHM], options={"require": ["sub", "jti", "exp"]})
     except jwt.PyJWTError as exc:
         raise TokenError(str(exc)) from exc
-    subject = payload.get("sub")
-    if not isinstance(subject, str):
-        raise TokenError("Invalid token subject")
-    return subject
+    return SessionToken(payload["sub"], payload["jti"], datetime.fromtimestamp(payload["exp"], UTC))

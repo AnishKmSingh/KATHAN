@@ -1,0 +1,26 @@
+# KATHAN backend image for an online server: no test tools, no live reload, not run as root.
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
+
+WORKDIR /workspace/backend
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY alembic.ini ./
+COPY alembic ./alembic
+COPY app ./app
+
+# A new "storage" volume copies its owner from this folder, so the app user can write to it.
+RUN useradd --create-home --uid 10001 kathan && mkdir -p /workspace/storage && chown kathan /workspace/storage
+USER kathan
+
+EXPOSE 8000
+
+# Keep one worker: the per-network limit on code requests is counted in memory (app/core/ratelimit.py).
+# Only the web container can reach this port, so its X-Forwarded-For header can be trusted.
+CMD ["sh", "-c", "alembic upgrade head && python -m app.seed && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips '*' --no-server-header"]

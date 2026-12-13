@@ -1,4 +1,4 @@
-import { AlertTriangle, Download, FileAudio, FileText, FileUp, FileVideo, Mic, Pencil, Plus, Sparkles, Type } from 'lucide-react'
+import { AlertTriangle, Check, Download, FileAudio, FileText, FileUp, FileVideo, Mic, Pencil, Plus, Sparkles, Type } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -19,13 +19,15 @@ import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
-import { api, downloadFile, errorMessage } from '@/lib/api'
+import { api, downloadFile, errorMessage, TRANSCRIPTION_TIMEOUT } from '@/lib/api'
 import { formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/format'
 import { EVENT_TYPE_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { ExtractionResult, StatementDetail, StatementSummary, SystemConfig } from '@/types/api'
 
 const SOURCE_ICON = { text: Type, txt: FileText, pdf: FileText, audio: FileAudio, video: FileVideo }
+
+const RECORDING = /\.(mp3|wav|m4a|ogg|flac|aac|mpga|mpeg|mp4|webm|mov|mkv)$/i
 
 function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) {
   const { caseData: c } = useCase()
@@ -35,6 +37,9 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
   const [file, setFile] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const { busy, run } = useAction()
+  const config = useApi(() => api.get<SystemConfig>('/system/config').then((r) => r.data))
+  const recording = mode === 'file' && RECORDING.test(file?.name ?? '')
+  const willTranscribe = recording && config.data?.speech_to_text.configured
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
   const submit = (e: FormEvent) => {
@@ -50,10 +55,12 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
       try {
         setProgress(0)
         const { data } = await api.post<StatementDetail>(`/cases/${c.id}/statements`, body, {
+          timeout: willTranscribe ? TRANSCRIPTION_TIMEOUT : undefined,
           onUploadProgress: (p) => setProgress(p.total ? Math.round((p.loaded / p.total) * 100) : null),
         })
         toast.success('Statement added')
         if (data.transcription_status === 'unavailable') toast.info('Speech-to-text is not configured. Enter the transcript manually.')
+        if (data.transcription_status === 'failed') toast.warning('The recording was saved but not transcribed. See the statement for the reason.')
         setOpen(false)
         setForm((f) => ({ ...f, title: '', text: '' }))
         setFile(null)
@@ -137,10 +144,22 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
               />
             </label>
           )}
+          {recording && config.data && (
+            <p className="rounded-md bg-subtle px-3 py-2 text-[13px] text-ink-2">
+              {willTranscribe
+                ? 'This recording will be sent to OpenAI to be turned into text (a paid service). The original stays in KATHAN, and you must check the transcript against it.'
+                : 'Speech-to-text is off, so you will type the transcript yourself after uploading.'}
+            </p>
+          )}
           {progress !== null && (
             <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
               <div className="h-full bg-brand transition-all" style={{ width: `${progress}%` }} />
             </div>
+          )}
+          {progress === 100 && willTranscribe && (
+            <p role="status" className="text-[13px] text-muted">
+              Uploaded. Transcribing the recording — this can take a few minutes, please keep this window open.
+            </p>
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
@@ -166,6 +185,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
   const [draft, setDraft] = useState('')
   const extract = useAction()
   const save = useAction()
+  const transcribe = useAction()
 
   useEffect(() => {
     setEditing(false)
@@ -189,6 +209,31 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
       } catch (err) {
         toast.error(errorMessage(err))
         await reload()
+      }
+    })
+
+  const runTranscription = () =>
+    transcribe.run(async () => {
+      try {
+        const { data } = await api.post<StatementDetail>(`/statements/${st.id}/transcribe`, null, { timeout: TRANSCRIPTION_TIMEOUT })
+        setData(data)
+        if (data.transcription_status === 'completed') toast.success('Recording transcribed. Check the text against the recording.')
+        else toast.error(data.transcription_error ?? 'The recording could not be transcribed.')
+        onChanged()
+      } catch (err) {
+        toast.error(errorMessage(err))
+        await reload()
+      }
+    })
+
+  const markChecked = () =>
+    save.run(async () => {
+      try {
+        setData((await api.patch<StatementDetail>(`/statements/${st.id}`, { text_reviewed: true })).data)
+        toast.success('Transcript marked as checked')
+        onChanged()
+      } catch (err) {
+        toast.error(errorMessage(err))
       }
     })
 
@@ -247,15 +292,36 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
         </div>
 
         <div className="space-y-4 p-4">
-          {(st.transcription_status === 'unavailable' || st.transcription_status === 'failed') && (
+          {!st.text && (st.transcription_status === 'unavailable' || st.transcription_status === 'failed') && (
             <div className="flex gap-3 rounded-md border border-warn/20 bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
               <Mic className="mt-0.5 size-4 shrink-0" />
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="font-medium">
                   {st.transcription_status === 'unavailable' ? 'Not transcribed — speech-to-text is not configured.' : 'Transcription failed.'}
                 </p>
                 <p className="mt-0.5 text-warn/90">{st.transcription_error} The recording itself is preserved. KATHAN never generates a transcript it did not obtain.</p>
+                {canEdit && config.data?.speech_to_text.configured && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <Button size="sm" variant="secondary" onClick={() => void runTranscription()} disabled={transcribe.busy}>
+                      {transcribe.busy ? <Spinner /> : <Mic />} {transcribe.busy ? 'Transcribing…' : 'Transcribe recording'}
+                    </Button>
+                    <span className="text-xs">Sends the recording to OpenAI (a paid service).</span>
+                  </div>
+                )}
               </div>
+            </div>
+          )}
+          {st.text_status === 'transcribed' && !st.text_reviewed && !editing && (
+            <div className="flex flex-wrap items-center gap-3 rounded-md border border-warn/20 bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
+              <AlertTriangle className="size-4 shrink-0" />
+              <p className="min-w-0 flex-1 basis-60">
+                <span className="font-medium">Written by a machine — not checked yet.</span> Speech-to-text can mishear words or add words nobody said. Compare it with the original recording.
+              </p>
+              {canEdit && (
+                <Button size="sm" variant="secondary" onClick={() => void markChecked()} disabled={save.busy}>
+                  <Check /> Mark as checked
+                </Button>
+              )}
             </div>
           )}
           {st.extraction_error && st.source_type === 'pdf' && !st.text && (
@@ -310,14 +376,14 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
           <KeyValue
             className="border-t border-line pt-3"
             items={[
-              ['Text status', <Badge className="bg-subtle text-ink-2">{st.text_status}{st.text_reviewed ? ' · reviewed' : ''}</Badge>],
+              ['Text status', <Badge key="status" className="bg-subtle text-ink-2">{st.text_status}{st.text_reviewed ? ' · reviewed' : ''}</Badge>],
               ...(st.source_type === 'audio' || st.source_type === 'video'
                 ? ([['Transcription', `${st.transcription_status}${st.transcription_provider ? ` (${st.transcription_provider})` : ''}`]] as [string, string][])
                 : []),
               ...(st.original_filename
                 ? ([
                     ['Original file', `${st.original_filename} · ${formatBytes(st.file_size)}`],
-                    ['SHA-256', <span className="font-mono text-xs break-all">{st.sha256}</span>],
+                    ['SHA-256', <span key="sha" className="font-mono text-xs break-all">{st.sha256}</span>],
                   ] as [string, ReactNode][])
                 : ([['Source', 'Entered as text by investigator']] as [string, string][])),
             ]}
@@ -384,7 +450,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
 }
 
 export function StatementsTab() {
-  const { caseData: c } = useCase()
+  const { caseData: c, reloadCase } = useCase()
   const [params, setParams] = useSearchParams()
   const { data, error, loading, reload } = useApi(() => api.get<StatementSummary[]>(`/cases/${c.id}/statements`).then((r) => r.data), [c.id])
   const selected = params.get('id') ?? data?.[0]?.id ?? null
@@ -398,6 +464,7 @@ export function StatementsTab() {
           <AddStatementDialog
             onCreated={(id) => {
               void reload()
+              void reloadCase() // refreshes the counts on the tabs
               select(id)
             }}
           />
@@ -429,7 +496,10 @@ export function StatementsTab() {
                     </p>
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {s.extraction_method ? <MethodBadge method={s.extraction_method} /> : <ProvenanceBadge kind="none" />}
-                      {s.transcription_status === 'unavailable' && <Badge className="bg-warn-soft text-warn">Transcript needed</Badge>}
+                      {(s.transcription_status === 'unavailable' || s.transcription_status === 'failed') && s.text_status === 'pending' && (
+                        <Badge className="bg-warn-soft text-warn">Transcript needed</Badge>
+                      )}
+                      {s.text_status === 'transcribed' && !s.text_reviewed && <Badge className="bg-warn-soft text-warn">Check transcript</Badge>}
                     </div>
                   </button>
                 </li>

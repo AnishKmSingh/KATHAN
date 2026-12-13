@@ -22,6 +22,15 @@ class User(IdMixin, CreatedAtMixin, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class RevokedSession(Base):
+    """A signed-out session. Its token is refused until it would have expired anyway."""
+
+    __tablename__ = "revoked_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # the token's "jti"
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class OtpChallenge(IdMixin, CreatedAtMixin, Base):
     """A one-time code sent by email for sign-up, sign-in or deleting a case. Only a keyed hash of the code is stored."""
 

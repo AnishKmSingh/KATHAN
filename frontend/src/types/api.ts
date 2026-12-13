@@ -424,6 +424,6 @@ export interface SystemConfig {
   speech_to_text: { provider: string; configured: boolean; model: string | null }
   correlation_engine: string
   max_upload_mb: number
-  email_otp: { configured: boolean; sender: string | null; allowed_domains: string[] }
+  email_otp: { configured: boolean; sender: string | null; allowed_domains: string[]; signup_restricted: boolean }
   environment: string
 }
