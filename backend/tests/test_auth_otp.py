@@ -102,3 +102,30 @@ def test_dev_console_delivery_when_email_not_configured(db_ready: None, capsys: 
     assert not get_settings().email_configured
     assert mailer.send_otp("x@example.org", "X", "123456", "login") == "console"
     assert "EMAIL NOT CONFIGURED" in capsys.readouterr().out
+
+
+def test_each_investigator_has_own_id_and_code(anon: TestClient) -> None:
+    people = [("DIU-101", "asha@example.org"), ("DIU-102", "ben@example.org")]
+    for inv, email in people:
+        ch = _signup(anon, email=email, inv=inv)
+        code = anon.outbox[-1]["code"]  # type: ignore[attr-defined]
+        assert anon.post("/api/auth/verify-otp", json={"challenge_id": ch["challenge_id"], "code": code}).status_code == 200
+
+    # Both request a sign-in code; each code goes to its owner's email.
+    pending = {}
+    for inv, email in people:
+        r = anon.post("/api/auth/login/request-otp", json={"identifier": inv})
+        sent = anon.outbox[-1]  # type: ignore[attr-defined]
+        assert r.status_code == 200 and sent["to"] == email
+        pending[inv] = (r.json()["challenge_id"], sent["code"])
+
+    # One investigator's code does not open the other's account.
+    if pending["DIU-101"][1] != pending["DIU-102"][1]:
+        r = anon.post("/api/auth/verify-otp", json={"challenge_id": pending["DIU-101"][0], "code": pending["DIU-102"][1]})
+        assert r.status_code == 400
+
+    for inv, email in people:
+        challenge_id, code = pending[inv]
+        r = anon.post("/api/auth/verify-otp", json={"challenge_id": challenge_id, "code": code})
+        assert r.status_code == 200
+        assert (r.json()["user"]["badge_id"], r.json()["user"]["email"]) == (inv, email)
