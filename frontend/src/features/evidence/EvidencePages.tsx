@@ -4,6 +4,7 @@ import { EmptyState, ErrorState, LoadingBlock, PageHeader } from '@/components/c
 import { Card, Input, NativeSelect } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api } from '@/lib/api'
 import { CATEGORY_LABEL } from '@/lib/labels'
 import type { CaseSummary, EvidenceItem } from '@/types/api'
@@ -44,7 +45,7 @@ export function EvidenceVaultPage() {
     <>
       <PageHeader
         title="Evidence Vault"
-        description="All uploaded evidence across cases. Originals are preserved and hashed; parsed records keep a link to their source row."
+        description="Uploaded evidence from your cases. Originals are preserved and hashed; parsed records keep a link to their source row."
         actions={<UploadEvidenceDialog onUploaded={reload} />}
       />
       <Filters q={q} setQ={setQ} category={category} setCategory={setCategory}>
@@ -83,13 +84,15 @@ export function EvidenceTab() {
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">Imported digital records. These are source data, kept separate from any system interpretation.</p>
-        <UploadEvidenceDialog
-          caseId={c.id}
-          onUploaded={() => {
-            void reload()
-            void reloadCase()
-          }}
-        />
+        {atLeast(c, 'analyst') && (
+          <UploadEvidenceDialog
+            caseId={c.id}
+            onUploaded={() => {
+              void reload()
+              void reloadCase()
+            }}
+          />
+        )}
       </div>
       <Filters q={q} setQ={setQ} category={category} setCategory={setCategory} />
       {error && <ErrorState message={error} onRetry={reload} />}

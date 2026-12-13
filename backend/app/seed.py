@@ -22,9 +22,9 @@ from app.ai.extraction import run_extraction
 from app.core.config import get_settings
 from app.core.timeutil import get_zone
 from app.db.session import get_sessionmaker
-from app.models import AuditLog, Case
+from app.models import AuditLog, Case, User
 from app.schemas.cases import CaseCreate, LocationIn, PersonIn
-from app.services import cases, evidence, statements, users
+from app.services import access, cases, evidence, statements, users
 
 log = logging.getLogger("kathan.seed")
 DEMO_CASE = "CASE-2026-001"
@@ -91,6 +91,8 @@ def seed(reset: bool = False) -> None:
             user,
             is_synthetic=True,
         )
+        for investigator in db.scalars(select(User).where(User.is_demo.is_(False))):
+            access.share_demo_case(db, investigator)
         people = {p.name: p for p in case.persons}
         for loc in [
             LocationIn(name="Arjun's residence (fictional)", kind="residence", latitude=12.93450, longitude=77.62440,

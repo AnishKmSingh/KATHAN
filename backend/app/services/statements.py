@@ -16,10 +16,9 @@ from app.ai import transcription
 from app.core.config import get_settings
 from app.core.errors import NotFoundError, ValidationFailed
 from app.core.timeutil import get_zone
-from app.models import Case, Claim, Person, Statement, User
+from app.models import Case, Claim, Location, Person, Statement, User
 from app.schemas.statements import ClaimReview, ClaimUpdate, StatementUpdate
-from app.services import audit, storage
-from app.services.cases import get_case
+from app.services import access, audit, storage
 
 TEXT_EXT = {"txt"}
 PDF_EXT = {"pdf"}
@@ -31,11 +30,11 @@ STATEMENT_EXT = TEXT_EXT | PDF_EXT | AUDIO_EXT | VIDEO_EXT
 TITLE_MAX = 255
 
 
-def get_statement(db: Session, statement_id: str) -> Statement:
+def get_statement(db: Session, statement_id: str, user: User, role: str = "viewer") -> Statement:
     statement = db.get(Statement, statement_id)
     if not statement:
         raise NotFoundError("Statement not found.")
-    get_case(db, statement.case_id)
+    access.require(db, user, statement.case_id, role, not_found="Statement not found.")
     return statement
 
 
@@ -239,11 +238,11 @@ def update_statement(db: Session, statement: Statement, data: StatementUpdate, u
 # ---- claims ----------------------------------------------------------------
 
 
-def get_claim(db: Session, claim_id: str) -> Claim:
+def get_claim(db: Session, claim_id: str, user: User, role: str = "viewer") -> Claim:
     claim = db.get(Claim, claim_id)
     if not claim:
         raise NotFoundError("Claim not found.")
-    get_case(db, claim.case_id)
+    access.require(db, user, claim.case_id, role, not_found="Claim not found.")
     return claim
 
 
@@ -264,6 +263,13 @@ def _to_minute(value: datetime | None) -> datetime | None:
 
 def update_claim(db: Session, claim: Claim, data: ClaimUpdate, user: User) -> Claim:
     # The form always sends the times (to the minute). Unchanged ones are not edits: an inferred time stays inferred.
+    case = db.get(Case, claim.case_id)
+    assert case
+    _check_person(db, case, data.counterpart_person_id)
+    if data.location_id:
+        location = db.get(Location, data.location_id)
+        if not location or location.case_id != case.id:
+            raise ValidationFailed("The selected place does not belong to this case.")
     changes = {
         k: v
         for k, v in data.model_dump(exclude_unset=True).items()
@@ -275,7 +281,7 @@ def update_claim(db: Session, claim: Claim, data: ClaimUpdate, user: User) -> Cl
     if {"time_start", "time_end"} & changes.keys():
         claim.inferred_fields = [f for f in claim.inferred_fields if f not in {"time_start", "time_end"}]
         if claim.time_start is not None:
-            tz = get_zone(get_case(db, claim.case_id).timezone)
+            tz = get_zone(case.timezone)
             claim.claim_date = claim.time_start.astimezone(tz).date()
     claim.review_status = "edited"
     claim.reviewed_by_id = user.id

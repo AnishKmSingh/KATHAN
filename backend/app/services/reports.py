@@ -5,8 +5,7 @@ from app.core.errors import NotFoundError
 from app.correlation.engine import latest_run
 from app.models import Case, Report, User
 from app.reports.pdf import build_report_pdf
-from app.services import audit, storage
-from app.services.cases import get_case
+from app.services import access, audit, storage
 
 
 def generate_report(db: Session, case: Case, user: User) -> Report:
@@ -42,9 +41,9 @@ def generate_report(db: Session, case: Case, user: User) -> Report:
     return report
 
 
-def get_report(db: Session, report_id: str) -> Report:
+def get_report(db: Session, report_id: str, user: User, role: str = "viewer") -> Report:
     report = db.get(Report, report_id)
     if not report:
         raise NotFoundError("Report not found.")
-    get_case(db, report.case_id)
+    access.require(db, user, report.case_id, role, not_found="Report not found.")
     return report

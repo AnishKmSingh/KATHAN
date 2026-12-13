@@ -9,6 +9,7 @@ import { AppShell } from '@/layouts/AppShell'
 // Each page is downloaded the first time it is opened, so the sign-in page loads quickly.
 const AnalysisPage = lazy(() => import('@/features/analysis/AnalysisPages').then((m) => ({ default: m.AnalysisPage })))
 const AnalysisTab = lazy(() => import('@/features/analysis/AnalysisPages').then((m) => ({ default: m.AnalysisTab })))
+const AccessTab = lazy(() => import('@/features/cases/AccessTab').then((m) => ({ default: m.AccessTab })))
 const ActivityTab = lazy(() => import('@/features/audit/AuditPage').then((m) => ({ default: m.ActivityTab })))
 const AuditPage = lazy(() => import('@/features/audit/AuditPage').then((m) => ({ default: m.AuditPage })))
 const CaseOverviewTab = lazy(() => import('@/features/cases/CaseOverviewTab').then((m) => ({ default: m.CaseOverviewTab })))
@@ -77,6 +78,7 @@ const router = createBrowserRouter([
           { path: 'network', element: <CaseNetworkTab /> },
           { path: 'reports', element: <ReportsTab /> },
           { path: 'activity', element: <ActivityTab /> },
+          { path: 'access', element: <AccessTab /> },
         ],
       },
       { path: 'evidence', element: <EvidenceVaultPage /> },

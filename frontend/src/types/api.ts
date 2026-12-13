@@ -34,6 +34,21 @@ export interface TokenResponse {
   user: User
 }
 
+export type CaseRole = 'viewer' | 'analyst' | 'editor' | 'owner'
+
+export interface CaseMember {
+  id: string
+  user_id: string
+  full_name: string
+  investigator_id: string | null
+  /** Only sent to the owner of the case. */
+  email: string | null
+  role: CaseRole
+  added_by_name: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface CaseStats {
   statements: number
   claims: number
@@ -61,8 +76,8 @@ export interface CaseSummary {
   updated_at: string
   last_accessed_at: string | null
   stats: CaseStats
-  /** True for the creator, who may delete the case once it is closed. */
-  is_owner: boolean
+  /** The signed-in investigator's role in this case. */
+  my_role: CaseRole | null
 }
 
 export interface DeletedCase extends CaseSummary {

@@ -3,6 +3,7 @@ import {
   FileText,
   FolderPlus,
   History,
+  KeyRound,
   ListChecks,
   LogIn,
   LogOut,
@@ -36,6 +37,7 @@ const ACTION_ICON: Record<string, LucideIcon> = {
   report: FileText,
   person: Pencil,
   location: Pencil,
+  access: KeyRound,
 }
 
 const ACTION_GROUPS = [
@@ -48,6 +50,7 @@ const ACTION_GROUPS = [
   ['analysis', 'Analysis'],
   ['finding', 'Finding review'],
   ['report', 'Reports'],
+  ['access', 'Access'],
   ['user', 'Sign-in'],
 ]
 
@@ -138,7 +141,7 @@ function AuditBrowser({ caseId, tz }: { caseId?: string; tz?: string }) {
 export function AuditPage() {
   return (
     <>
-      <PageHeader title="Audit Log" description="Append-only record of investigator and system actions: uploads, extraction, edits, analysis runs, reviews and reports." />
+      <PageHeader title="Audit Log" description="Append-only record of activity in your cases, including changes to access, and of your own sign-ins." />
       <AuditBrowser />
     </>
   )

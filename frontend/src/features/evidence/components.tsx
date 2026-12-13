@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, SheetContent } from '@/components/ui/dialog'
 import { Badge, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
@@ -65,7 +66,7 @@ export function UploadEvidenceDialog({ caseId, onUploaded }: { caseId?: string; 
                 <option value="" disabled>
                   Select a case
                 </option>
-                {(cases.data ?? []).map((c) => (
+                {(cases.data ?? []).filter((c) => atLeast(c, 'analyst')).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.case_number} — {c.title}
                   </option>

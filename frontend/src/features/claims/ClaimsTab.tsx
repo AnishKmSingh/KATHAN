@@ -9,6 +9,7 @@ import { Tooltip } from '@/components/ui/menu'
 import { Badge, Card, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { formatDateTime, isoToLocalInput, localInputToIso } from '@/lib/format'
 import { EVENT_TYPE_LABEL, PRECISION_LABEL } from '@/lib/labels'
@@ -162,6 +163,7 @@ function EditClaimDialog({ claim, c, onSaved }: { claim: Claim; c: CaseDetail; o
 
 export function ClaimsTab() {
   const { caseData: c, reloadCase } = useCase()
+  const canEdit = atLeast(c, 'editor')
   const claims = useApi(() => api.get<Claim[]>(`/cases/${c.id}/claims`).then((r) => r.data), [c.id])
   const statements = useApi(() => api.get<StatementSummary[]>(`/cases/${c.id}/statements`).then((r) => r.data), [c.id])
   const [filter, setFilter] = useState('')
@@ -265,7 +267,7 @@ export function ClaimsTab() {
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
                           <Badge className={cn('mr-1', REVIEW_TONE[cl.review_status])}>{cl.review_status}</Badge>
-                          {busyId === cl.id ? (
+                          {!canEdit ? null : busyId === cl.id ? (
                             <Spinner />
                           ) : (
                             <>

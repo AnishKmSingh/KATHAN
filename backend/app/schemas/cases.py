@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.schemas.common import ORMModel
 
 CaseStatus = Literal["active", "under_review", "closed"]
+CaseRole = Literal["viewer", "analyst", "editor", "owner"]
+AssignableRole = Literal["viewer", "analyst", "editor"]  # ownership cannot be given away through the API
 PersonRole = Literal["complainant", "subject", "witness", "other"]
 CASE_CATEGORIES = [
     "Assault",
@@ -136,7 +138,7 @@ class CaseSummary(ORMModel):
     updated_at: datetime
     last_accessed_at: datetime | None
     stats: CaseStats = CaseStats()
-    is_owner: bool = False  # may the signed-in investigator delete it (once it is closed)?
+    my_role: CaseRole | None = None  # the signed-in investigator's role in this case
 
 
 class CaseDetail(CaseSummary):
@@ -171,3 +173,23 @@ class CaseDeleteConfirm(CaseEraseConfirm):
         if self.reason == "other" and not self.note.strip():
             raise ValueError("Add a note explaining the reason.")
         return self
+
+
+class MemberRoleUpdate(BaseModel):
+    role: AssignableRole
+
+
+class MemberAdd(MemberRoleUpdate):
+    identifier: str = Field(min_length=3, max_length=255, description="Email or Investigator ID of a registered investigator")
+
+
+class MemberOut(BaseModel):
+    id: str
+    user_id: str
+    full_name: str
+    investigator_id: str | None
+    email: str | None  # only shown to the owner
+    role: CaseRole
+    added_by_name: str | None
+    created_at: datetime
+    updated_at: datetime

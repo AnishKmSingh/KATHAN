@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, Query, UploadFile, status
 from fastapi.responses import FileResponse
 
 from app.ai.extraction import METHOD_LABELS, run_extraction
-from app.api.deps import DB, CaseDep, CurrentUser
+from app.api.deps import DB, CurrentUser, EditorCase, ViewCase
 from app.core.errors import NotFoundError
 from app.models import Person
 from app.schemas.statements import (
@@ -16,7 +16,6 @@ from app.schemas.statements import (
     StatementSummary,
     StatementUpdate,
 )
-from app.services import cases as case_service
 from app.services import statements as svc
 from app.services import storage
 
@@ -45,14 +44,14 @@ def _detail(db, st) -> StatementDetail:  # noqa: ANN001
 
 
 @router.get("/cases/{case_id}/statements", response_model=list[StatementSummary])
-def list_statements(case: CaseDep, db: DB) -> list[StatementSummary]:
+def list_statements(case: ViewCase, db: DB) -> list[StatementSummary]:
     counts = svc.claim_counts(db, case.id)
     return [_summary(db, s, counts) for s in svc.list_statements(db, case.id)]
 
 
 @router.post("/cases/{case_id}/statements", response_model=StatementDetail, status_code=status.HTTP_201_CREATED)
 def add_statement(
-    case: CaseDep,
+    case: EditorCase,
     db: DB,
     user: CurrentUser,
     title: str = Form(...),
@@ -81,18 +80,18 @@ def add_statement(
 
 
 @router.get("/statements/{statement_id}", response_model=StatementDetail)
-def get_statement(statement_id: str, db: DB, _user: CurrentUser) -> StatementDetail:
-    return _detail(db, svc.get_statement(db, statement_id))
+def get_statement(statement_id: str, db: DB, user: CurrentUser) -> StatementDetail:
+    return _detail(db, svc.get_statement(db, statement_id, user))
 
 
 @router.patch("/statements/{statement_id}", response_model=StatementDetail)
 def update_statement(statement_id: str, data: StatementUpdate, db: DB, user: CurrentUser) -> StatementDetail:
-    return _detail(db, svc.update_statement(db, svc.get_statement(db, statement_id), data, user))
+    return _detail(db, svc.update_statement(db, svc.get_statement(db, statement_id, user, "editor"), data, user))
 
 
 @router.get("/statements/{statement_id}/file")
-def download_statement_file(statement_id: str, db: DB, _user: CurrentUser) -> FileResponse:
-    st = svc.get_statement(db, statement_id)
+def download_statement_file(statement_id: str, db: DB, user: CurrentUser) -> FileResponse:
+    st = svc.get_statement(db, statement_id, user)
     if not st.stored_path:
         raise NotFoundError("This statement was entered as text and has no original file.")
     return FileResponse(storage.absolute_path(st.stored_path), filename=st.original_filename, media_type=st.mime_type)
@@ -100,14 +99,14 @@ def download_statement_file(statement_id: str, db: DB, _user: CurrentUser) -> Fi
 
 @router.post("/statements/{statement_id}/transcribe", response_model=StatementDetail)
 def transcribe(statement_id: str, db: DB, user: CurrentUser) -> StatementDetail:
-    return _detail(db, svc.retry_transcription(db, svc.get_statement(db, statement_id), user))
+    return _detail(db, svc.retry_transcription(db, svc.get_statement(db, statement_id, user, "editor"), user))
 
 
 @router.post("/statements/{statement_id}/extract-claims", response_model=ExtractionResult)
 def extract_claims(
     statement_id: str, db: DB, user: CurrentUser, use_fallback: bool = Query(False)
 ) -> ExtractionResult:
-    st = svc.get_statement(db, statement_id)
+    st = svc.get_statement(db, statement_id, user, "editor")
     method, claims, warnings = run_extraction(db, st, user, force_fallback=use_fallback)
     return ExtractionResult(
         statement_id=st.id,
@@ -120,18 +119,16 @@ def extract_claims(
 
 
 @router.get("/cases/{case_id}/claims", response_model=list[ClaimOut])
-def list_claims(case: CaseDep, db: DB) -> list[ClaimOut]:
+def list_claims(case: ViewCase, db: DB) -> list[ClaimOut]:
     return [ClaimOut.model_validate(c) for c in svc.list_claims(db, case.id)]
 
 
 @router.patch("/claims/{claim_id}", response_model=ClaimOut)
 def update_claim(claim_id: str, data: ClaimUpdate, db: DB, user: CurrentUser) -> ClaimOut:
-    claim = svc.get_claim(db, claim_id)
-    if data.counterpart_person_id:
-        case_service.get_person(db, data.counterpart_person_id)
+    claim = svc.get_claim(db, claim_id, user, "editor")
     return ClaimOut.model_validate(svc.update_claim(db, claim, data, user))
 
 
 @router.post("/claims/{claim_id}/review", response_model=ClaimOut)
 def review_claim(claim_id: str, data: ClaimReview, db: DB, user: CurrentUser) -> ClaimOut:
-    return ClaimOut.model_validate(svc.review_claim(db, svc.get_claim(db, claim_id), data, user))
+    return ClaimOut.model_validate(svc.review_claim(db, svc.get_claim(db, claim_id, user, "editor"), data, user))

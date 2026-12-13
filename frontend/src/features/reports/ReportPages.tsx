@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import type { Report } from '@/types/api'
@@ -74,9 +75,11 @@ export function ReportsTab() {
           title="Generated reports"
           description="Each report is a snapshot of the case at generation time, stored with its own hash."
           action={
-            <Button onClick={() => void generate()} disabled={busy}>
-              {busy ? <Spinner /> : <FileText />} Generate PDF report
-            </Button>
+            atLeast(c, 'analyst') && (
+              <Button onClick={() => void generate()} disabled={busy}>
+                {busy ? <Spinner /> : <FileText />} Generate PDF report
+              </Button>
+            )
           }
         />
         {error && <div className="p-4"><ErrorState message={error} onRetry={reload} /></div>}
@@ -107,7 +110,7 @@ export function ReportsPage() {
   const { data, error, loading, reload } = useApi(() => api.get<Report[]>('/reports').then((r) => r.data))
   return (
     <>
-      <PageHeader title="Reports" description="All generated investigation-support reports. Generate new reports from a case’s Reports tab." />
+      <PageHeader title="Reports" description="Investigation-support reports of your cases. Generate new reports from a case’s Reports tab." />
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock />}
       {data && data.length === 0 && <EmptyState icon={FileText} title="No reports generated yet">Open a case and generate a PDF report from its Reports tab.</EmptyState>}

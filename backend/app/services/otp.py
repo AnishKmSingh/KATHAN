@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.errors import ConflictError, DomainError, ForbiddenError, NotFoundError, TooManyRequests
 from app.db.base import utcnow
 from app.models import Case, OtpChallenge, User
-from app.services import audit, mailer
+from app.services import access, audit, mailer
 
 HOURLY_LIMIT = 10
 # Purposes of codes that confirm a deletion. They never sign anyone in.
@@ -170,6 +170,7 @@ def verify(db: Session, challenge_id: str, code: str) -> User:
         user = User(email=ch.email, full_name=ch.full_name or ch.email, badge_id=ch.investigator_id, role="Investigator")
         db.add(user)
         db.flush()
+        access.share_demo_case(db, user)
         audit.record(db, action="user.signup", summary=f"Investigator account created for {user.full_name} ({user.badge_id})", user=user)
         return user
 

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -286,6 +287,7 @@ function LocationDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
 
 export function CaseOverviewTab() {
   const { caseData: c, reloadCase } = useCase()
+  const canEdit = atLeast(c, 'editor')
   const removePerson = async (p: Person) => {
     if (!window.confirm(`Remove ${p.name} from this case?`)) return
     try {
@@ -311,7 +313,7 @@ export function CaseOverviewTab() {
       <WorkflowSteps c={c} />
       <div className="grid gap-6 xl:grid-cols-[1fr_1.4fr]">
         <Card>
-          <CardHeader title="Case metadata" action={<EditCaseDialog c={c} onSaved={reloadCase} />} />
+          <CardHeader title="Case metadata" action={canEdit && <EditCaseDialog c={c} onSaved={reloadCase} />} />
           <div className="space-y-4 p-4">
             <p className="text-[13.5px] leading-relaxed text-ink-2">{c.description || 'No description.'}</p>
             <KeyValue
@@ -333,7 +335,7 @@ export function CaseOverviewTab() {
             <CardHeader
               title="People and identifiers"
               description="Investigator-entered associations used to link records."
-              action={<PersonDialog caseId={c.id} onSaved={reloadCase} trigger={<Button size="sm" variant="secondary"><Plus /> Add person</Button>} />}
+              action={canEdit && <PersonDialog caseId={c.id} onSaved={reloadCase} trigger={<Button size="sm" variant="secondary"><Plus /> Add person</Button>} />}
             />
             <ul className="divide-y divide-line">
               {c.persons.map((p) => (
@@ -351,10 +353,14 @@ export function CaseOverviewTab() {
                     </p>
                     {p.notes && <p className="mt-1 text-xs text-ink-2">{p.notes}</p>}
                   </div>
-                  <PersonDialog caseId={c.id} person={p} onSaved={reloadCase} trigger={<Button size="icon-sm" variant="ghost" aria-label={`Edit ${p.name}`}><Pencil /></Button>} />
-                  <Button size="icon-sm" variant="ghost" aria-label={`Remove ${p.name}`} onClick={() => void removePerson(p)}>
-                    <Trash2 />
-                  </Button>
+                  {canEdit && (
+                    <>
+                      <PersonDialog caseId={c.id} person={p} onSaved={reloadCase} trigger={<Button size="icon-sm" variant="ghost" aria-label={`Edit ${p.name}`}><Pencil /></Button>} />
+                      <Button size="icon-sm" variant="ghost" aria-label={`Remove ${p.name}`} onClick={() => void removePerson(p)}>
+                        <Trash2 />
+                      </Button>
+                    </>
+                  )}
                 </li>
               ))}
               {c.persons.length === 0 && <li className="px-4 py-6 text-center text-[13px] text-muted">No persons added yet.</li>}
@@ -362,7 +368,7 @@ export function CaseOverviewTab() {
           </Card>
 
           <Card>
-            <CardHeader title="Reference locations" description="Named places used for location matching." action={<LocationDialog c={c} onSaved={reloadCase} />} />
+            <CardHeader title="Reference locations" description="Named places used for location matching." action={canEdit && <LocationDialog c={c} onSaved={reloadCase} />} />
             <ul className="divide-y divide-line">
               {c.locations.map((l) => (
                 <li key={l.id} className="flex items-start gap-3 px-4 py-3">
@@ -377,9 +383,11 @@ export function CaseOverviewTab() {
                       {l.wifi_ssids.length > 0 && ` · Wi-Fi: ${l.wifi_ssids.join(', ')}`}
                     </p>
                   </div>
-                  <Button size="icon-sm" variant="ghost" aria-label={`Remove ${l.name}`} onClick={() => void removeLocation(l.id)}>
-                    <Trash2 />
-                  </Button>
+                  {canEdit && (
+                    <Button size="icon-sm" variant="ghost" aria-label={`Remove ${l.name}`} onClick={() => void removeLocation(l.id)}>
+                      <Trash2 />
+                    </Button>
+                  )}
                 </li>
               ))}
               {c.locations.length === 0 && <li className="px-4 py-6 text-center text-[13px] text-muted">No reference locations yet.</li>}

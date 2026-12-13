@@ -4,14 +4,13 @@ from fastapi import APIRouter, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
-from app.api.deps import DB, CaseDep, CurrentUser
+from app.api.deps import DB, AnalystCase, CurrentUser, ViewCase
 from app.core.config import get_settings
 from app.correlation import ENGINE_VERSION
 from app.models import AuditLog, Case, Report, User
 from app.schemas.misc import AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
 from app.services import reports as report_service
-from app.services import storage
-from app.services.cases import active_case_ids
+from app.services import access, storage
 from app.services.dashboard import build_dashboard
 from app.services.network import build_network
 from app.services.timeline import build_timeline
@@ -20,17 +19,17 @@ router = APIRouter(tags=["workspace"])
 
 
 @router.get("/dashboard", response_model=DashboardOut)
-def dashboard(db: DB, _user: CurrentUser) -> DashboardOut:
-    return build_dashboard(db)
+def dashboard(db: DB, user: CurrentUser) -> DashboardOut:
+    return build_dashboard(db, user)
 
 
 @router.get("/cases/{case_id}/timeline", response_model=TimelineOut)
-def timeline(case: CaseDep, db: DB) -> TimelineOut:
+def timeline(case: ViewCase, db: DB) -> TimelineOut:
     return build_timeline(db, case)
 
 
 @router.get("/cases/{case_id}/network", response_model=NetworkOut)
-def network(case: CaseDep, db: DB) -> NetworkOut:
+def network(case: ViewCase, db: DB) -> NetworkOut:
     return build_network(db, case)
 
 
@@ -45,24 +44,24 @@ def _report_out(db, r: Report) -> ReportOut:  # noqa: ANN001
 
 
 @router.post("/cases/{case_id}/reports", response_model=ReportOut, status_code=status.HTTP_201_CREATED)
-def create_report(case: CaseDep, db: DB, user: CurrentUser) -> ReportOut:
+def create_report(case: AnalystCase, db: DB, user: CurrentUser) -> ReportOut:
     return _report_out(db, report_service.generate_report(db, case, user))
 
 
 @router.get("/cases/{case_id}/reports", response_model=list[ReportOut])
-def case_reports(case: CaseDep, db: DB) -> list[ReportOut]:
+def case_reports(case: ViewCase, db: DB) -> list[ReportOut]:
     rows = db.scalars(select(Report).where(Report.case_id == case.id).order_by(Report.created_at.desc()))
     return [_report_out(db, r) for r in rows]
 
 
 @router.get("/reports", response_model=list[ReportOut])
-def all_reports(db: DB, _user: CurrentUser) -> list[ReportOut]:
-    return [_report_out(db, r) for r in db.scalars(select(Report).where(Report.case_id.in_(active_case_ids())).order_by(Report.created_at.desc()))]
+def all_reports(db: DB, user: CurrentUser) -> list[ReportOut]:
+    return [_report_out(db, r) for r in db.scalars(select(Report).where(Report.case_id.in_(access.visible_case_ids(user))).order_by(Report.created_at.desc()))]
 
 
 @router.get("/reports/{report_id}/download")
-def download_report(report_id: str, db: DB, _user: CurrentUser) -> FileResponse:
-    r = report_service.get_report(db, report_id)
+def download_report(report_id: str, db: DB, user: CurrentUser) -> FileResponse:
+    r = report_service.get_report(db, report_id, user)
     case = db.get(Case, r.case_id)
     name = f"KATHAN_{case.case_number if case else 'case'}_{r.report_code}.pdf"
     return FileResponse(storage.absolute_path(r.stored_path), filename=name, media_type="application/pdf")
@@ -71,14 +70,14 @@ def download_report(report_id: str, db: DB, _user: CurrentUser) -> FileResponse:
 @router.get("/audit", response_model=AuditPage)
 def audit_log(
     db: DB,
-    _user: CurrentUser,
+    user: CurrentUser,
     case_id: str | None = None,
     action: str | None = None,
     q: str | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> AuditPage:
-    stmt = select(AuditLog)
+    stmt = select(AuditLog).where(access.visible_audit(user))
     if case_id:
         stmt = stmt.where(AuditLog.case_id == case_id)
     if action:

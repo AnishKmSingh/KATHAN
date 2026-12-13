@@ -62,7 +62,7 @@ function SectionLabel({ icon: Icon, children }: { icon: typeof Info; children: R
   )
 }
 
-export function FindingView({ finding: f, onChanged }: { finding: Finding; onChanged: (f: Finding) => void }) {
+export function FindingView({ finding: f, canReview, onChanged }: { finding: Finding; canReview: boolean; onChanged: (f: Finding) => void }) {
   const tz = f.case_timezone
   const [recordId, setRecordId] = useState<string | null>(null)
   const [note, setNote] = useState('')
@@ -317,6 +317,7 @@ export function FindingView({ finding: f, onChanged }: { finding: Finding; onCha
           <ReviewBadge status={f.review_status} />
         </div>
         <div className="space-y-3 p-4">
+          {canReview && (<>
           <Textarea rows={2} placeholder="Add a review note (recommended): what was checked, what is still needed…" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex flex-wrap gap-2">
             {REVIEW_ACTIONS.map(({ action, label }) => (
@@ -336,6 +337,8 @@ export function FindingView({ finding: f, onChanged }: { finding: Finding; onCha
               </Button>
             )}
           </div>
+          </>)}
+          {!canReview && f.review_actions.length === 0 && <p className="text-[13px] text-muted">Not reviewed yet.</p>}
           {f.review_actions.length > 0 && (
             <ol className="space-y-2 border-t border-line pt-3">
               {f.review_actions

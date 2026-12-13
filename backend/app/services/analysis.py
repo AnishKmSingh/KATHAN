@@ -15,8 +15,7 @@ from app.schemas.analysis import (
 )
 from app.schemas.evidence import RecordWithSource
 from app.schemas.statements import ClaimOut
-from app.services import audit
-from app.services.cases import get_case
+from app.services import access, audit
 
 STATUS_ORDER = {"potential_contradiction": 0, "insufficient_evidence": 1, "unverifiable": 2, "consistent": 3}
 ROLE_ORDER = {"primary": 0, "supporting": 1, "context": 2}
@@ -99,11 +98,11 @@ def case_findings(db: Session, case: Case) -> tuple[object | None, list[Finding]
     return run, findings
 
 
-def get_finding(db: Session, finding_id: str) -> Finding:
+def get_finding(db: Session, finding_id: str, user: User, role: str = "viewer") -> Finding:
     finding = db.get(Finding, finding_id)
     if not finding:
         raise NotFoundError("Finding not found.")
-    get_case(db, finding.case_id)
+    access.require(db, user, finding.case_id, role, not_found="Finding not found.")
     return finding
 
 
@@ -126,10 +125,10 @@ def review_finding(db: Session, finding: Finding, data: ReviewRequest, user: Use
     return finding
 
 
-def open_findings_across_cases(db: Session, review_status: str | None, status: str | None) -> list[Finding]:
-    """Findings from the latest run of every case (for the global Analysis page)."""
+def open_findings_across_cases(db: Session, user: User, review_status: str | None, status: str | None) -> list[Finding]:
+    """Findings from the latest run of each of the user's cases (for the global Analysis page)."""
     out: list[Finding] = []
-    for case in db.scalars(select(Case).where(Case.deleted_at.is_(None))):
+    for case in db.scalars(select(Case).where(Case.id.in_(access.visible_case_ids(user)))):
         run, findings = case_findings(db, case)
         for f in findings:
             if review_status and f.review_status != review_status:

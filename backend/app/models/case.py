@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, CreatedAtMixin, IdMixin, utcnow
@@ -21,6 +21,7 @@ class Case(IdMixin, CreatedAtMixin, Base):
     location: Mapped[str | None] = mapped_column(String(255))
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Who created the case (history). Access is decided by CaseMember, never by this column.
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -32,6 +33,23 @@ class Case(IdMixin, CreatedAtMixin, Base):
 
     persons: Mapped[list["Person"]] = relationship(back_populates="case", cascade="all, delete-orphan")
     locations: Mapped[list["Location"]] = relationship(back_populates="case", cascade="all, delete-orphan")
+
+
+class CaseMember(IdMixin, CreatedAtMixin, Base):
+    """An investigator's access to a case. Without a row here, an investigator cannot see the case."""
+
+    __tablename__ = "case_members"
+    __table_args__ = (
+        UniqueConstraint("case_id", "user_id", name="uq_case_members_case_user"),
+        CheckConstraint("role IN ('owner', 'editor', 'analyst', 'viewer')", name="role"),
+        Index("uq_case_members_one_owner", "case_id", unique=True, postgresql_where=text("role = 'owner'")),
+    )
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(10))  # owner | editor | analyst | viewer
+    added_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # empty = the system
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class Person(IdMixin, CreatedAtMixin, Base):

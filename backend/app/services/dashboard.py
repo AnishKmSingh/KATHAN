@@ -3,14 +3,14 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, Case, Claim, EvidenceItem, EvidenceRecord, Statement
+from app.models import AuditLog, Case, Claim, EvidenceItem, EvidenceRecord, Statement, User
 from app.schemas.misc import AuditLogOut, DashboardMetrics, DashboardOut
-from app.services import analysis
-from app.services.cases import active_case_ids, case_stats
+from app.services import access, analysis
+from app.services.cases import case_stats
 
 
-def build_dashboard(db: Session) -> DashboardOut:
-    cases = list(db.scalars(select(Case).where(Case.deleted_at.is_(None))))
+def build_dashboard(db: Session, user: User) -> DashboardOut:
+    cases = list(db.scalars(select(Case).where(Case.id.in_(access.visible_case_ids(user)))))
     findings_by_status: dict[str, int] = {}
     contradictions_pending = 0
     pending_total = 0
@@ -28,7 +28,7 @@ def build_dashboard(db: Session) -> DashboardOut:
         if pending_here or case.status == "under_review":
             awaiting_review += 1
 
-    active = active_case_ids()
+    active = access.visible_case_ids(user)
 
     def count(model, *where) -> int:  # noqa: ANN001, ANN002
         return db.scalar(select(func.count(model.id)).where(model.case_id.in_(active), *where)) or 0
@@ -61,7 +61,7 @@ def build_dashboard(db: Session) -> DashboardOut:
     ]
     numbers = dict(db.execute(select(Case.id, Case.case_number)).all())
     activity = []
-    for entry in db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(12)):
+    for entry in db.scalars(select(AuditLog).where(access.visible_audit(user)).order_by(AuditLog.created_at.desc()).limit(12)):
         out = AuditLogOut.model_validate(entry)
         out.case_number = numbers.get(entry.case_id or "") or entry.case_number
         activity.append(out)

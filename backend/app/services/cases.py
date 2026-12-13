@@ -1,6 +1,6 @@
 """Case, person and location management."""
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,28 +21,11 @@ from app.models import (
     User,
 )
 from app.schemas.cases import CaseCreate, CaseStats, CaseUpdate, LocationIn, PersonIn, PersonUpdate
-from app.services import audit
+from app.services import access, audit
 
 
-DELETED_MESSAGE = "This case has been deleted. The investigator who created it can restore it from Deleted cases."
-
-
-def get_case(db: Session, case_id: str) -> Case:
-    case = db.get(Case, case_id)
-    if not case:
-        raise NotFoundError("Case not found.")
-    if case.deleted_at:
-        raise NotFoundError(DELETED_MESSAGE)
-    return case
-
-
-def active_case_ids() -> Select[tuple[str]]:
-    """For lists and totals across cases: excludes everything that belongs to a deleted case."""
-    return select(Case.id).where(Case.deleted_at.is_(None))
-
-
-def list_cases(db: Session, q: str | None = None, status: str | None = None) -> list[Case]:
-    stmt = select(Case).where(Case.deleted_at.is_(None)).order_by(Case.updated_at.desc())
+def list_cases(db: Session, user: User, q: str | None = None, status: str | None = None) -> list[Case]:
+    stmt = select(Case).where(Case.id.in_(access.visible_case_ids(user))).order_by(Case.updated_at.desc())
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(Case.title.ilike(like) | Case.case_number.ilike(like) | Case.category.ilike(like))
@@ -91,8 +74,9 @@ def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = 
     number = data.case_number.strip().upper()
     clash = db.scalar(select(Case).where(func.upper(Case.case_number) == number))
     if clash:
-        where = " in Deleted cases" if clash.deleted_at else ""
-        raise ConflictError(f"A case with ID {number} already exists{where}.")
+        mine = access.role_in(db, clash.id, user)
+        where = " It is in Deleted cases." if mine and clash.deleted_at else ""
+        raise ConflictError(f"The Case ID {number} is already in use. Choose another one.{where}")
     case = Case(
         case_number=number,
         title=data.title.strip(),
@@ -110,7 +94,8 @@ def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = 
         db.flush()
     except IntegrityError as exc:
         db.rollback()
-        raise ConflictError(f"A case with ID {number} already exists.") from exc
+        raise ConflictError(f"The Case ID {number} is already in use. Choose another one.") from exc
+    access.add_owner(db, case, user)
     for p in data.persons:
         db.add(Person(case_id=case.id, **p.model_dump()))
     audit.record(
@@ -182,11 +167,11 @@ def add_person(db: Session, case: Case, data: PersonIn, user: User) -> Person:
     return person
 
 
-def get_person(db: Session, person_id: str) -> Person:
+def get_person(db: Session, person_id: str, user: User, role: str) -> Person:
     person = db.get(Person, person_id)
     if not person:
         raise NotFoundError("Person not found.")
-    get_case(db, person.case_id)
+    access.require(db, user, person.case_id, role, not_found="Person not found.")
     return person
 
 
@@ -251,7 +236,7 @@ def delete_location(db: Session, location_id: str, user: User) -> None:
     location = db.get(Location, location_id)
     if not location:
         raise NotFoundError("Location not found.")
-    get_case(db, location.case_id)
+    access.require(db, user, location.case_id, "editor", not_found="Location not found.")
     audit.record(
         db,
         action="location.removed",

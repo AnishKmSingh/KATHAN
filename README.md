@@ -20,7 +20,8 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 | **Sign-up / sign-in** | Investigators register with Investigator ID, name and email, then sign in with a 6-digit code sent by email (no passwords) |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
 | **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Map, Reports, Activity |
-| **Deleting a case** | The creator can delete a closed case after typing its Case ID, giving a reason and entering a code sent by email. It stays in **Deleted cases** and can be restored; after 30 days it can be permanently deleted with a new code. The audit log is always kept |
+| **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, delete). Enforced by the server on every request and recorded in the audit log |
+| **Deleting a case** | The owner can delete a closed case after typing its Case ID, giving a reason and entering a code sent by email. It stays in **Deleted cases** and can be restored; after 30 days it can be permanently deleted with a new code. The audit log is always kept |
 | **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. Recordings are transcribed only when a speech-to-text key is configured. Otherwise the transcript is entered manually and labelled that way; transcription is never faked |
 | **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
 | **Evidence Vault** | Upload CSV/JSON records (calls, GPS, Wi-Fi, device activity, CCTV, other). Records are parsed into normalised rows; originals are kept and hashed |
@@ -110,10 +111,16 @@ To reset the demo case to its original state (this deletes only the synthetic de
 docker compose exec backend python -m app.seed --reset
 ```
 
+If the owner of a case can no longer sign in, a server administrator can give the case to another registered investigator (this is recorded in the audit log):
+
+```bash
+docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
+```
+
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (72 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (90 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 
@@ -152,6 +159,8 @@ KATHAN/
 - Wi-Fi records give no coordinates, so they support claims only through the investigator-named network (e.g. "home").
 - Without an LLM key, claim extraction uses simple sentence patterns. Review the claims before running analysis.
 - Only claims about the speaker are compared automatically. Claims about other people or objects, and negated arrivals, departures and phone on/off events, are marked Unverifiable for manual review.
-- Every signed-in investigator can see every case. Anyone with an email address can create an account unless `ALLOWED_EMAIL_DOMAINS` is set in `.env`.
+- The synthetic demonstration case is shared with every investigator (as Editor). All other cases are private to their members.
+- Case IDs are unique across the whole system, so trying to reuse one shows that it is taken (but nothing about the case).
+- Anyone with an email address can create an account unless `ALLOWED_EMAIL_DOMAINS` is set in `.env`.
 - Scanned (image-only) PDFs are not OCR'd; enter the text manually.
 - The development servers (Vite, uvicorn `--reload`) are not a production deployment.

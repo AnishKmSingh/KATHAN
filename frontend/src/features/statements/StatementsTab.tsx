@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage } from '@/lib/api'
 import { formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/format'
 import { EVENT_TYPE_LABEL } from '@/lib/labels'
@@ -157,6 +158,7 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
 
 function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }) {
   const { caseData: c, reloadCase } = useCase()
+  const canEdit = atLeast(c, 'editor')
   const { data: st, error, loading, reload, setData } = useApi(() => api.get<StatementDetail>(`/statements/${id}`).then((r) => r.data), [id])
   const config = useApi(() => api.get<SystemConfig>('/system/config').then((r) => r.data))
   const [activeClaim, setActiveClaim] = useState<string | null>(null)
@@ -229,7 +231,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
                 <Download /> Original
               </Button>
             )}
-            {!needsTranscript && !editing && (
+            {canEdit && !needsTranscript && !editing && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -260,7 +262,9 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
             <div className="rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">{st.extraction_error}</div>
           )}
 
-          {needsTranscript || editing ? (
+          {needsTranscript && !canEdit ? (
+            <p className="text-[13px] text-muted">No transcript yet. An Editor of this case can add one.</p>
+          ) : needsTranscript || editing ? (
             <div className="space-y-2">
               <Field label={needsTranscript ? 'Manual transcript' : 'Statement text (review / correct extraction)'} hint="Editing the text does not change the preserved original file.">
                 <Textarea rows={8} value={editing ? draft : draft} onChange={(e) => setDraft(e.target.value)} onFocus={() => !editing && setEditing(true)} />
@@ -330,9 +334,11 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
               : 'No LLM API key configured — the clearly labelled rule-based fallback will be used (no AI).'
           }
           action={
-            <Button size="sm" onClick={() => void runExtraction()} disabled={extract.busy || !st.text}>
-              {extract.busy ? <Spinner /> : <Sparkles />} {st.claims.length ? 'Re-extract' : 'Extract claims'}
-            </Button>
+            canEdit && (
+              <Button size="sm" onClick={() => void runExtraction()} disabled={extract.busy || !st.text}>
+                {extract.busy ? <Spinner /> : <Sparkles />} {st.claims.length ? 'Re-extract' : 'Extract claims'}
+              </Button>
+            )
           }
         />
         {st.extraction_status === 'failed' && st.extraction_error && (
@@ -368,7 +374,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
         {st.claims.length > 0 && (
           <div className="border-t border-line px-4 py-2.5 text-right">
             <Link to="../claims" className="text-xs font-medium text-brand hover:underline">
-              Review, edit, accept or reject claims →
+              {canEdit ? 'Review, edit, accept or reject claims →' : 'See the claims in detail →'}
             </Link>
           </div>
         )}
@@ -388,12 +394,14 @@ export function StatementsTab() {
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">Statements are the starting point: each is split into structured, source-linked claims.</p>
-        <AddStatementDialog
-          onCreated={(id) => {
-            void reload()
-            select(id)
-          }}
-        />
+        {atLeast(c, 'editor') && (
+          <AddStatementDialog
+            onCreated={(id) => {
+              void reload()
+              select(id)
+            }}
+          />
+        )}
       </div>
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock />}

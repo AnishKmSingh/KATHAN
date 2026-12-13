@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react
 import { ErrorState, LoadingBlock, PageHeader, SyntheticBanner } from '@/components/common'
 import { Badge } from '@/components/ui/primitives'
 import { useApi } from '@/hooks/useApi'
+import { ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
 import { formatDate, tzAbbrev } from '@/lib/format'
 import { CASE_STATUS } from '@/lib/labels'
@@ -48,6 +49,7 @@ export function CaseLayout() {
     { to: 'network', label: 'Evidence Map' },
     { to: 'reports', label: 'Reports', count: s.reports || undefined },
     { to: 'activity', label: 'Activity' },
+    { to: 'access', label: data.my_role === 'owner' ? 'Manage access' : 'Access' },
   ]
 
   return (
@@ -63,6 +65,7 @@ export function CaseLayout() {
           <span className="flex flex-wrap items-center gap-3">
             {data.title}
             <Badge className={cn('text-xs', CASE_STATUS[data.status]?.tone)}>{CASE_STATUS[data.status]?.label}</Badge>
+            {data.my_role && <Badge className={cn('text-xs', ROLE_INFO[data.my_role].tone)}>Your role: {ROLE_INFO[data.my_role].label}</Badge>}
           </span>
         }
         description={

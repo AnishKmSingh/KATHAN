@@ -5,6 +5,7 @@ import { EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, S
 import { Button } from '@/components/ui/button'
 import { Badge, Card, Input, NativeSelect } from '@/components/ui/primitives'
 import { useApi } from '@/hooks/useApi'
+import { atLeast, ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
 import { count, formatDate, relativeTime } from '@/lib/format'
 import { CASE_STATUS } from '@/lib/labels'
@@ -24,7 +25,7 @@ export function CasesPage() {
     <>
       <PageHeader
         title="Cases"
-        description="Each case keeps its own statements, evidence, claims, analysis, timeline and reports."
+        description="Cases you own and cases other investigators have shared with you."
         actions={
           <Button asChild>
             <Link to="/cases/new">
@@ -80,6 +81,7 @@ export function CasesPage() {
                         <span className="whitespace-nowrap font-mono text-xs text-muted">{c.case_number}</span>
                         <Badge className={CASE_STATUS[c.status]?.tone}>{CASE_STATUS[c.status]?.label}</Badge>
                         {c.is_synthetic && <SyntheticBadge />}
+                        {c.my_role && c.my_role !== 'owner' && <Badge className={ROLE_INFO[c.my_role].tone}>{ROLE_INFO[c.my_role].label}</Badge>}
                       </div>
                       <div className="mt-0.5 font-semibold text-ink hover:text-brand">{c.title}</div>
                     </Link>
@@ -102,7 +104,7 @@ export function CasesPage() {
                   </td>
                   <td className="px-4 py-3 text-muted">{relativeTime(c.last_accessed_at)}</td>
                   <td className="py-3 pr-3 text-right">
-                    {c.is_owner && c.status === 'closed' && (
+                    {atLeast(c, 'owner') && c.status === 'closed' && (
                       <Button size="icon-sm" variant="ghost" title="Delete case" aria-label={`Delete ${c.case_number}`} onClick={() => setDeleting(c)}>
                         <Trash2 />
                       </Button>

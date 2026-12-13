@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Card, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { count } from '@/lib/format'
 import { DELETION_REASON } from '@/lib/labels'
@@ -190,7 +191,8 @@ export function CloseAndDeleteCard({ c, onChanged }: { c: CaseDetail; onChanged:
   const [open, setOpen] = useState(false)
   const { busy, run } = useAction()
   const navigate = useNavigate()
-  if (c.is_synthetic) return null
+  if (c.is_synthetic || !atLeast(c, 'editor')) return null
+  const owner = atLeast(c, 'owner')
   const closed = c.status === 'closed'
 
   const setStatus = (status: 'closed' | 'active') =>
@@ -210,18 +212,18 @@ export function CloseAndDeleteCard({ c, onChanged }: { c: CaseDetail; onChanged:
         <h2 className="text-sm font-semibold text-ink">{closed ? 'This case is closed' : 'Finished with this case?'}</h2>
         <p className="mt-1 text-[13px] leading-relaxed text-muted">
           {closed ? 'Everything stays available to read.' : 'Close the case when the investigation is complete. You can reopen it at any time.'}{' '}
-          {c.is_owner
+          {owner
             ? closed
               ? 'You can also delete it, with a code sent to your email.'
               : 'A case must be closed before it can be deleted.'
-            : `Only the investigator who created it (${c.created_by_name ?? 'unknown'}) can delete it.`}
+            : 'Only the owner of the case can delete it.'}
         </p>
       </div>
       <div className="flex gap-2">
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void setStatus(closed ? 'active' : 'closed')}>
           {busy && <Spinner />} {closed ? 'Reopen case' : 'Close case'}
         </Button>
-        {closed && c.is_owner && (
+        {closed && owner && (
           <Button size="sm" variant="danger" onClick={() => setOpen(true)}>
             <Trash2 /> Delete case
           </Button>

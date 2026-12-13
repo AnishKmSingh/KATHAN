@@ -13,8 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFoundError, ValidationFailed
 from app.evidence.parsers import EvidenceParseError, load_rows, parse_rows
 from app.models import Case, EvidenceItem, EvidenceRecord, User
-from app.services import audit, storage
-from app.services.cases import active_case_ids, get_case
+from app.services import access, audit, storage
 
 EVIDENCE_EXT = {"csv", "json", "txt", "pdf"}
 CATEGORIES = {"gps", "call", "wifi", "device", "cctv", "other"}
@@ -28,26 +27,26 @@ CATEGORY_LABELS = {
 }
 
 
-def get_item(db: Session, item_id: str) -> EvidenceItem:
+def get_item(db: Session, item_id: str, user: User, role: str = "viewer") -> EvidenceItem:
     item = db.get(EvidenceItem, item_id)
     if not item:
         raise NotFoundError("Evidence item not found.")
-    get_case(db, item.case_id)
+    access.require(db, user, item.case_id, role, not_found="Evidence item not found.")
     return item
 
 
-def get_record(db: Session, record_id: str) -> EvidenceRecord:
+def get_record(db: Session, record_id: str, user: User, role: str = "viewer") -> EvidenceRecord:
     record = db.get(EvidenceRecord, record_id)
     if not record:
         raise NotFoundError("Evidence record not found.")
-    get_case(db, record.case_id)
+    access.require(db, user, record.case_id, role, not_found="Evidence record not found.")
     return record
 
 
 def list_items(
-    db: Session, case_id: str | None = None, category: str | None = None, q: str | None = None
+    db: Session, user: User, case_id: str | None = None, category: str | None = None, q: str | None = None
 ) -> list[EvidenceItem]:
-    stmt = select(EvidenceItem).where(EvidenceItem.case_id.in_(active_case_ids())).order_by(EvidenceItem.created_at.desc())
+    stmt = select(EvidenceItem).where(EvidenceItem.case_id.in_(access.visible_case_ids(user))).order_by(EvidenceItem.created_at.desc())
     if case_id:
         stmt = stmt.where(EvidenceItem.case_id == case_id)
     if category:

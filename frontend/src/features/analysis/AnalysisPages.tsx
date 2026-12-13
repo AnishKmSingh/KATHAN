@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Card, Field, Input, NativeSelect } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
+import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { formatDateTime, relativeTime } from '@/lib/format'
 import { FINDING_STATUS, REVIEW_STATUS } from '@/lib/labels'
@@ -81,6 +82,7 @@ function FindingListItem({ f, active, onClick, showCase }: { f: Finding; active:
 
 export function AnalysisTab() {
   const { caseData: c, reloadCase } = useCase()
+  const canAnalyse = atLeast(c, 'analyst')
   const [search, setSearch] = useSearchParams()
   const { data, error, loading, reload, setData } = useApi(() => api.get<AnalysisOverview>(`/cases/${c.id}/analysis`).then((r) => r.data), [c.id])
   const defaults = useApi(() => api.get<CorrelationParams>('/analysis/defaults').then((r) => r.data))
@@ -123,19 +125,21 @@ export function AnalysisTab() {
             </p>
           )}
         </div>
-        <div className="flex gap-2">
+        {canAnalyse && <div className="flex gap-2">
           {effective && <ParamsDialog params={effective} setParams={setParams} />}
           <Button onClick={() => void run()} disabled={runner.busy || !effective || c.stats.claims === 0}>
             {runner.busy ? <Spinner /> : <Play />} {data?.run ? 'Re-run analysis' : 'Run correlation engine'}
           </Button>
-        </div>
+        </div>}
       </Card>
 
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock rows={6} />}
       {data && !data.run && (
-        <EmptyState icon={ScanSearch} title={c.stats.claims ? 'Ready to analyse' : 'Extract claims first'}>
-          {c.stats.claims
+        <EmptyState icon={ScanSearch} title={!canAnalyse ? 'Not analysed yet' : c.stats.claims ? 'Ready to analyse' : 'Extract claims first'}>
+          {!canAnalyse
+            ? 'An Analyst, Editor or the owner of this case can run the analysis.'
+            : c.stats.claims
             ? `${c.stats.claims} claims and ${c.stats.evidence_records} evidence records are available. Run the correlation engine to produce explainable findings.`
             : 'Analysis compares extracted claims with evidence. Add a statement and extract its claims to begin.'}
         </EmptyState>
@@ -170,7 +174,7 @@ export function AnalysisTab() {
               ))}
               {findings.length === 0 && <p className="px-2 text-[13px] text-muted">No findings with this status.</p>}
             </div>
-            {selected && <FindingView key={selected.id} finding={selected} onChanged={(f) => { replace(f); void reloadCase() }} />}
+            {selected && <FindingView key={selected.id} finding={selected} canReview={canAnalyse} onChanged={(f) => { replace(f); void reloadCase() }} />}
           </div>
         </>
       )}
@@ -187,7 +191,7 @@ export function AnalysisPage() {
   )
   return (
     <>
-      <PageHeader title="Analysis & Findings" description="Findings from the latest analysis run of every case, ordered with potential contradictions first." />
+      <PageHeader title="Analysis & Findings" description="Findings from the latest analysis run of each of your cases, ordered with potential contradictions first." />
       <div className="mb-4 flex flex-wrap gap-2">
         <NativeSelect className="w-56" value={review} onChange={(e) => setReview(e.target.value)} aria-label="Review status">
           <option value="">Any review state</option>

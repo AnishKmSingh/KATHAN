@@ -36,7 +36,7 @@ def _case(client: TestClient, number: str = "DEL-001", closed: bool = True) -> s
     r = client.post("/api/cases", json={"case_number": number, "title": "Finished case", "category": "Theft"})
     assert r.status_code == 201, r.text
     case_id = r.json()["id"]
-    assert r.json()["is_owner"] is True
+    assert r.json()["my_role"] == "owner"
     if closed:
         assert client.patch(f"/api/cases/{case_id}", json={"status": "closed"}).status_code == 200
     return case_id
@@ -129,20 +129,22 @@ def test_wrong_expired_reused_and_mismatched_codes(client: TestClient, outbox: l
     assert client.post(f"/api/cases/{a}/delete", json=body | {"challenge_id": login, "code": outbox[-1]["code"]}).status_code == 400
 
 
-def test_only_the_creator_and_never_the_demo_case(client: TestClient, outbox: list[dict]) -> None:
+def test_only_the_owner_and_never_the_demo_case(client: TestClient, outbox: list[dict]) -> None:
     from app.models import Case
 
     case_id = _case(client)
     other = _other_investigator()
-    assert other.get(f"/api/cases/{case_id}").json()["is_owner"] is False
-    assert other.post(f"/api/cases/{case_id}/delete/request-otp", json={"case_number": "DEL-001"}).status_code == 403
+    code_url, restore_url = f"/api/cases/{case_id}/delete/request-otp", f"/api/cases/{case_id}/restore"
+    assert other.post(code_url, json={"case_number": "DEL-001"}).status_code == 404  # not a member: knows nothing
+    assert client.post(f"/api/cases/{case_id}/members", json={"identifier": "TEST-002", "role": "editor"}).status_code == 201
+    assert other.post(code_url, json={"case_number": "DEL-001"}).status_code == 403
     ch = _request(client, case_id)
     body = {"challenge_id": ch, "code": outbox[-1]["code"], "reason": "completed"}
     assert other.post(f"/api/cases/{case_id}/delete", json=body).status_code == 403
 
     _delete(client, outbox, case_id)
     assert other.get("/api/cases/deleted").json() == []
-    assert other.post(f"/api/cases/{case_id}/restore").status_code == 403
+    assert other.post(restore_url).status_code == 403
 
     demo = _case(client, "DEMO-1")
     with _session() as db:

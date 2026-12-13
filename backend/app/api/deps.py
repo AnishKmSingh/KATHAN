@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.security import TokenError, decode_access_token
 from app.db.session import get_db
 from app.models import Case, User
-from app.services import cases as case_service
+from app.services import access
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -34,8 +34,15 @@ def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
-def get_case_dep(case_id: str, db: DB, _user: CurrentUser) -> Case:
-    return case_service.get_case(db, case_id)
+def _case_dep(role: str):  # noqa: ANN202
+    def dep(case_id: str, db: DB, user: CurrentUser) -> Case:
+        return access.require(db, user, case_id, role)
+
+    return Depends(dep)
 
 
-CaseDep = Annotated[Case, Depends(get_case_dep)]
+# The case in the URL, if the signed-in investigator has at least this role in it.
+ViewCase = Annotated[Case, _case_dep("viewer")]
+AnalystCase = Annotated[Case, _case_dep("analyst")]
+EditorCase = Annotated[Case, _case_dep("editor")]
+OwnedCase = Annotated[Case, _case_dep("owner")]
