@@ -153,7 +153,7 @@ def _check_code(db: Session, ch: OtpChallenge, code: str) -> None:
         if left <= 0:
             ch.consumed_at = utcnow()
         db.commit()
-        raise OtpError(f"Incorrect code. {left} attempt{'s' if left != 1 else ''} left." if left > 0 else "Too many incorrect attempts. Request a new code.")
+        raise OtpError(f"Invalid OTP. {left} attempt{'s' if left != 1 else ''} left." if left > 0 else "Too many incorrect attempts. Request a new code.")
     ch.consumed_at = utcnow()
 
 

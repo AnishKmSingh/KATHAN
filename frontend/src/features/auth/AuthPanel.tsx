@@ -4,6 +4,7 @@ import { Wordmark } from '@/components/brand/KathanMark'
 import { Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/primitives'
+import { toast } from 'sonner'
 import { useAuth } from '@/features/auth/AuthContext'
 import { errorMessage } from '@/lib/api'
 import type { OtpChallenge } from '@/types/api'
@@ -69,10 +70,11 @@ export function AuthPanel({ onDone }: { onDone: () => void }) {
       window.setTimeout(() => codeRef.current?.focus(), 50)
     })
 
-  const verify = (value = code) =>
+  const verify = () =>
     run(async () => {
       if (!challenge) return
-      await verifyCode(challenge.challenge_id, value)
+      await verifyCode(challenge.challenge_id, code)
+      toast.success('OTP verified. You are signed in.')
       onDone()
     })
 
@@ -138,10 +140,11 @@ export function AuthPanel({ onDone }: { onDone: () => void }) {
               ref={codeRef}
               value={code}
               onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, '').slice(0, 6)
-                setCode(v)
-                if (v.length === 6 && !busy) void verify(v)
+                // Only typing: the code is checked when the button is pressed.
+                setCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                setError(null)
               }}
+              aria-invalid={!!error}
               inputMode="numeric"
               autoComplete="one-time-code"
               placeholder="000000"
