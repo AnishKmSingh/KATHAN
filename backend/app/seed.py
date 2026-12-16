@@ -80,7 +80,7 @@ def seed(reset: bool = False) -> None:
                     "All people, numbers, devices, places and records are fictional."
                 ),
                 persons=[
-                    PersonIn(name="Arjun", role="subject", phone_numbers=["+91-90000-00001"], device_ids=["DEV-ARJ-01"],
+                    PersonIn(name="Arjun", role="person_of_interest", phone_numbers=["+91-90000-00001"], device_ids=["DEV-ARJ-01"],
                              notes="Person whose statement is being analysed. Number/device association is synthetic subscriber data."),
                     PersonIn(name="Vikram", role="complainant", phone_numbers=["+91-90000-00002"],
                              notes="Complainant (fictional)."),

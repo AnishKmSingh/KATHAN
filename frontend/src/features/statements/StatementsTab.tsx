@@ -21,7 +21,7 @@ import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage, TRANSCRIPTION_TIMEOUT } from '@/lib/api'
 import { formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/format'
-import { EVENT_TYPE_LABEL } from '@/lib/labels'
+import { EVENT_TYPE_LABEL, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { ExtractionResult, StatementDetail, StatementSummary, SystemConfig } from '@/types/api'
 
@@ -109,7 +109,7 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
                 <option value="">Not attributed</option>
                 {c.persons.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.role})
+                    {p.name} ({personRoleLabel(p.role)})
                   </option>
                 ))}
               </NativeSelect>

@@ -17,6 +17,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as rl_canvas
+from reportlab.platypus import Image as RLImage
 from reportlab.platypus import (
     KeepTogether,
     PageBreak,
@@ -41,7 +42,8 @@ from app.models import (
     Statement,
     User,
 )
-from app.services import analysis
+from app.schemas.cases import role_label
+from app.services import analysis, photos
 from app.services.network import build_network
 from app.services.timeline import build_timeline
 
@@ -151,6 +153,30 @@ class _NumberedCanvas(rl_canvas.Canvas):
             self.drawCentredString(w / 2, h - 19 * mm, "SYNTHETIC DEMONSTRATION DATA — NOT A REAL INVESTIGATION")
 
 
+PORTRAIT_W, PORTRAIT_H = 15 * mm, 20 * mm  # small 3:4 portrait
+
+
+def _people_table(persons: list[Person], s: dict[str, ParagraphStyle], W: float) -> Table:
+    """People with their role; photographs beside the name when any were provided (none are invented)."""
+    portraits = {p.id: photos.portrait(p, 300, 400) for p in persons if p.photo_path}
+    portraits = {k: v for k, v in portraits.items() if v}
+    if not portraits:
+        rows = [[Paragraph(h, s["cellb"]) for h in ["Name", "Role", "Phone numbers", "Devices", "Notes"]]]
+        for p in persons:
+            rows.append([Paragraph(t(x), s["cell"]) for x in [p.name, role_label(p.role), ", ".join(p.phone_numbers) or "—", ", ".join(p.device_ids) or "—", p.notes or ""]])
+        return _table(rows, [W * 0.15, W * 0.17, W * 0.2, W * 0.18, W * 0.3])
+
+    rows = [[Paragraph(h, s["cellb"]) for h in ["Photo", "Name and role", "Phone numbers", "Devices", "Notes"]]]
+    for p in persons:
+        data = portraits.get(p.id)
+        photo = RLImage(io.BytesIO(data), width=PORTRAIT_W, height=PORTRAIT_H) if data else ""
+        who = Paragraph(f"<b>{t(p.name)}</b><br/><font color='#5f6b76'>{t(role_label(p.role))}</font>", s["cell"])
+        rows.append([photo, who] + [Paragraph(t(x), s["cell"]) for x in [", ".join(p.phone_numbers) or "—", ", ".join(p.device_ids) or "—", p.notes or ""]])
+    table = _table(rows, [PORTRAIT_W + 8, W * 0.22, W * 0.2, W * 0.16, W - PORTRAIT_W - 8 - W * 0.58])
+    table.setStyle(TableStyle([("VALIGN", (0, 1), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 1), (-1, -1), 4), ("BOTTOMPADDING", (0, 1), (-1, -1), 4)]))
+    return table
+
+
 def build_report_pdf(db: Session, case: Case, report_code: str, user: User | None) -> bytes:
     s = _styles()
     tz = case.timezone
@@ -229,10 +255,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
 
     # ---- 3. people & entities ----------------------------------------------------
     story.append(Paragraph("3. People and entities", s["h2"]))
-    rows = [[Paragraph(h, s["cellb"]) for h in ["Name", "Role", "Phone numbers", "Devices", "Notes"]]]
-    for p in persons:
-        rows.append([Paragraph(t(x), s["cell"]) for x in [p.name, p.role, ", ".join(p.phone_numbers) or "—", ", ".join(p.device_ids) or "—", p.notes or ""]])
-    story.append(_table(rows, [W * 0.15, W * 0.13, W * 0.22, W * 0.18, W * 0.32]))
+    story.append(_people_table(persons, s, W))
     story.append(Paragraph("Phone/device associations are investigator-entered and do not prove use at any given time.", s["small"]))
     if locations:
         story.append(Paragraph("Reference locations", s["h3"]))

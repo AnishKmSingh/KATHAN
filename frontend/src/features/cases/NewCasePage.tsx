@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
 import { api, errorMessage } from '@/lib/api'
+import { PERSON_ROLE, PERSON_ROLES } from '@/lib/labels'
 import type { CaseDetail } from '@/types/api'
 
 interface PersonDraft {
@@ -16,7 +17,7 @@ interface PersonDraft {
   device_ids: string
 }
 
-const emptyPerson = (): PersonDraft => ({ name: '', role: 'subject', phone_numbers: '', device_ids: '' })
+const emptyPerson = (): PersonDraft => ({ name: '', role: 'person_of_interest', phone_numbers: '', device_ids: '' })
 const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 export function NewCasePage() {
@@ -115,10 +116,11 @@ export function NewCasePage() {
               <div key={i} className="grid gap-3 rounded-md border border-line bg-canvas p-3 sm:grid-cols-[1.2fr_0.9fr_1.2fr_1.2fr_auto]">
                 <Input placeholder="Name" value={p.name} onChange={(e) => setPersons((all) => all.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
                 <NativeSelect value={p.role} onChange={(e) => setPersons((all) => all.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))}>
-                  <option value="subject">Subject</option>
-                  <option value="complainant">Complainant</option>
-                  <option value="witness">Witness</option>
-                  <option value="other">Other</option>
+                  {PERSON_ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {PERSON_ROLE[r].label}
+                    </option>
+                  ))}
                 </NativeSelect>
                 <Input placeholder="Phone numbers (comma-separated)" value={p.phone_numbers} onChange={(e) => setPersons((all) => all.map((x, j) => (j === i ? { ...x, phone_numbers: e.target.value } : x)))} />
                 <Input placeholder="Device IDs (comma-separated)" value={p.device_ids} onChange={(e) => setPersons((all) => all.map((x, j) => (j === i ? { ...x, device_ids: e.target.value } : x)))} />
@@ -128,6 +130,7 @@ export function NewCasePage() {
               </div>
             ))}
             {persons.length === 0 && <p className="text-[13px] text-muted">No persons added. You can add them later from the case overview.</p>}
+            {persons.length > 0 && <p className="text-xs text-muted">Photographs are optional. Add them after creating the case, from each person’s Edit button on the case overview.</p>}
           </div>
         </Card>
 

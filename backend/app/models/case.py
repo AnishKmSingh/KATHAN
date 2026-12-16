@@ -63,11 +63,16 @@ class Person(IdMixin, CreatedAtMixin, Base):
 
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(50), default="other")  # complainant | subject | witness | other
+    role: Mapped[str] = mapped_column(String(50), default="other")  # complainant | victim | witness | person_of_interest | other
     aliases: Mapped[list[str]] = mapped_column(JSON, default=list)
     phone_numbers: Mapped[list[str]] = mapped_column(JSON, default=list)
     device_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Optional profile photograph: a cleaned copy (no metadata) in case storage, served only through the API.
+    photo_path: Mapped[str | None] = mapped_column(String(500))
+    photo_sha256: Mapped[str | None] = mapped_column(String(64))
+    photo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    photo_uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     case: Mapped[Case] = relationship(back_populates="persons")
 

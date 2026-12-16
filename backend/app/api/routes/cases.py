@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.api.deps import DB, CurrentUser, EditorCase, OwnedCase, ViewCase
 from app.api.routes.auth import challenge_out
+from app.core.errors import NotFoundError
 from app.models import User
 from app.schemas.auth import OtpChallengeOut
 from app.schemas.cases import (
@@ -25,7 +27,7 @@ from app.schemas.cases import (
 )
 from app.schemas.common import Message
 from app.services import cases as svc
-from app.services import access, deletion
+from app.services import access, deletion, photos, storage
 
 router = APIRouter(tags=["cases"])
 
@@ -136,6 +138,39 @@ def update_person(person_id: str, data: PersonUpdate, db: DB, user: CurrentUser)
 def delete_person(person_id: str, db: DB, user: CurrentUser) -> Message:
     svc.delete_person(db, svc.get_person(db, person_id, user, "editor"), user)
     return Message(message="Person removed.")
+
+
+@router.post("/persons/{person_id}/photo", response_model=PersonOut)
+def upload_person_photo(
+    person_id: str,
+    db: DB,
+    user: CurrentUser,
+    file: UploadFile = File(...),
+    permission_confirmed: bool = Form(False),
+) -> PersonOut:
+    """Add or replace a person's photograph (JPG, PNG or WEBP). The uploader must confirm permission to use it."""
+    person = svc.get_person(db, person_id, user, "editor")
+    return PersonOut.model_validate(
+        photos.set_photo(db, person, user, file.file, file.filename or "photo", permission_confirmed)
+    )
+
+
+@router.get("/persons/{person_id}/photo")
+def get_person_photo(person_id: str, db: DB, user: CurrentUser) -> FileResponse:
+    """The photograph, for signed-in members of the case only. Never cached by shared caches."""
+    person = svc.get_person(db, person_id, user, "viewer")
+    if not person.photo_path:
+        raise NotFoundError("This person has no photograph.")
+    return FileResponse(
+        storage.absolute_path(person.photo_path),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.delete("/persons/{person_id}/photo", response_model=PersonOut)
+def delete_person_photo(person_id: str, db: DB, user: CurrentUser) -> PersonOut:
+    return PersonOut.model_validate(photos.remove_photo(db, svc.get_person(db, person_id, user, "editor"), user))
 
 
 @router.post("/cases/{case_id}/locations", response_model=LocationOut, status_code=status.HTTP_201_CREATED)

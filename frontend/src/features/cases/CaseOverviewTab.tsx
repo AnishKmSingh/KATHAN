@@ -1,8 +1,9 @@
-import { Check, MapPin, Pencil, Plus, Trash2, UserRound } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { Check, ImagePlus, MapPin, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { KeyValue, Spinner } from '@/components/common'
+import { PersonAvatar } from '@/components/PersonAvatar'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
@@ -10,17 +11,11 @@ import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { formatDate, formatDateTime } from '@/lib/format'
+import { PERSON_ROLE, PERSON_ROLES, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseDetail, Person } from '@/types/api'
 import { CloseAndDeleteCard } from './CaseDeletion'
 import { useCase } from './CaseLayout'
-
-const ROLE_TONE: Record<string, string> = {
-  subject: 'bg-warn-soft text-warn',
-  complainant: 'bg-brand-soft text-brand-strong',
-  witness: 'bg-info-soft text-info',
-  other: 'bg-subtle text-ink-2',
-}
 
 function WorkflowSteps({ c }: { c: CaseDetail }) {
   const s = c.stats
@@ -133,9 +128,19 @@ function EditCaseDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
   )
 }
 
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const PHOTO_EXTENSIONS = /\.(jpe?g|png|webp)$/i
+const MAX_PHOTO_MB = 5
+
+function photoProblem(file: File): string | null {
+  if (!PHOTO_TYPES.includes(file.type) && !PHOTO_EXTENSIONS.test(file.name)) return 'Use a JPG, JPEG, PNG or WEBP image.'
+  if (file.size > MAX_PHOTO_MB * 1024 * 1024) return `The photograph is larger than ${MAX_PHOTO_MB} MB.`
+  if (file.size === 0) return 'The file is empty.'
+  return null
+}
+
 function PersonDialog({ caseId, person, onSaved, trigger }: { caseId: string; person?: Person; onSaved: () => void; trigger: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  const [form, setForm] = useState({
+  const initial = () => ({
     name: person?.name ?? '',
     role: person?.role ?? 'other',
     phone_numbers: person?.phone_numbers.join(', ') ?? '',
@@ -143,38 +148,149 @@ function PersonDialog({ caseId, person, onSaved, trigger }: { caseId: string; pe
     aliases: person?.aliases.join(', ') ?? '',
     notes: person?.notes ?? '',
   })
+  const [open, setOpen] = useState(false)
+  const [form, setForm] = useState(initial)
+  const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null)
+  const [removePhoto, setRemovePhoto] = useState(false)
+  const [permission, setPermission] = useState(false)
+  const [photoError, setPhotoError] = useState<string | null>(null)
+  const savedId = useRef<string | null>(null) // a new person already created, if the photo upload then failed
+  const fileInput = useRef<HTMLInputElement>(null)
   const { busy, run } = useAction()
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
+
+  const clearPhoto = () => {
+    setPhoto((p) => {
+      if (p) URL.revokeObjectURL(p.preview)
+      return null
+    })
+    setPermission(false)
+    setPhotoError(null)
+    if (fileInput.current) fileInput.current.value = ''
+  }
+  const openChange = (next: boolean) => {
+    if (next) {
+      setForm(initial())
+      setRemovePhoto(false)
+      savedId.current = null
+    }
+    clearPhoto()
+    setOpen(next)
+  }
+  const choose = (file: File | undefined) => {
+    if (!file) return
+    const problem = photoProblem(file)
+    if (problem) {
+      clearPhoto()
+      setPhotoError(problem)
+      return
+    }
+    clearPhoto()
+    setPhoto({ file, preview: URL.createObjectURL(file) })
+    setRemovePhoto(false)
+  }
+
   const submit = (e: FormEvent) => {
     e.preventDefault()
     void run(async () => {
       const body = { ...form, phone_numbers: list(form.phone_numbers), device_ids: list(form.device_ids), aliases: list(form.aliases) }
+      let id = person?.id ?? savedId.current
       try {
-        if (person) await api.patch(`/persons/${person.id}`, body)
-        else await api.post(`/cases/${caseId}/persons`, body)
-        toast.success(person ? 'Person updated' : 'Person added')
-        setOpen(false)
-        onSaved()
+        if (id) await api.patch(`/persons/${id}`, body)
+        else id = savedId.current = (await api.post<Person>(`/cases/${caseId}/persons`, body)).data.id
       } catch (err) {
         toast.error(errorMessage(err))
+        return
       }
+      try {
+        if (photo) {
+          const data = new FormData()
+          data.append('file', photo.file)
+          data.append('permission_confirmed', String(permission))
+          await api.post(`/persons/${id}/photo`, data)
+        } else if (removePhoto && person?.has_photo) {
+          await api.delete(`/persons/${id}/photo`)
+        }
+      } catch (err) {
+        // The details are saved; keep the dialog open so the photo can be fixed or left out.
+        setPhotoError(errorMessage(err))
+        toast.error(`${form.name} was saved, but the photograph was not: ${errorMessage(err)}`)
+        onSaved()
+        return
+      }
+      toast.success(person ? 'Person updated' : 'Person added')
+      openChange(false)
+      onSaved()
     })
   }
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const showsStored = !!person?.has_photo && !removePhoto && !photo
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <span onClick={() => setOpen(true)}>{trigger}</span>
+    <Dialog open={open} onOpenChange={openChange}>
+      <span onClick={() => openChange(true)}>{trigger}</span>
       <DialogContent title={person ? `Edit ${person.name}` : 'Add person'} description="Identifiers link evidence records to this person. They are associations, not proof of use.">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+          <div className="flex items-start gap-4 rounded-lg border border-line bg-canvas p-3 sm:col-span-2">
+            <PersonAvatar
+              personId={person?.id ?? 'new'}
+              name={form.name || '?'}
+              version={showsStored ? person?.photo_updated_at : null}
+              src={photo?.preview}
+              size="lg"
+            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <div>
+                <p className="text-[13px] font-medium text-ink-2">Photograph <span className="font-normal text-muted">(optional)</span></p>
+                <p className="text-xs text-muted">JPG, PNG or WEBP, up to {MAX_PHOTO_MB} MB. Location and camera details are removed when it is saved.</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  className="sr-only"
+                  id={`photo-${person?.id ?? 'new'}`}
+                  onChange={(e) => choose(e.target.files?.[0])}
+                />
+                <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>
+                  <ImagePlus /> {showsStored || photo ? 'Replace photo' : 'Upload photo'}
+                </Button>
+                {photo && (
+                  <Button type="button" size="sm" variant="ghost" onClick={clearPhoto}>
+                    <X /> Cancel new photo
+                  </Button>
+                )}
+                {showsStored && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setRemovePhoto(true)}>
+                    <Trash2 /> Remove photo
+                  </Button>
+                )}
+                {removePhoto && !photo && (
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setRemovePhoto(false)}>
+                    <Undo2 /> Keep photo
+                  </Button>
+                )}
+              </div>
+              {removePhoto && !photo && <p className="text-xs text-warn">The photograph will be removed when you save.</p>}
+              {photo && (
+                <label className="flex items-start gap-2 text-xs leading-relaxed text-ink-2">
+                  <input type="checkbox" required className="mt-0.5 accent-brand" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
+                  <span>I confirm I have permission or lawful authority to use this photograph of this person for this investigation.</span>
+                </label>
+              )}
+              {photoError && <p className="text-xs text-danger" role="alert">{photoError}</p>}
+            </div>
+          </div>
           <Field label="Name">
             <Input required value={form.name} onChange={set('name')} />
           </Field>
           <Field label="Role">
             <NativeSelect value={form.role} onChange={set('role')}>
-              <option value="subject">Subject</option>
-              <option value="complainant">Complainant</option>
-              <option value="witness">Witness</option>
-              <option value="other">Other</option>
+              {PERSON_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {PERSON_ROLE[r].label}
+                </option>
+              ))}
             </NativeSelect>
           </Field>
           <Field label="Phone numbers" hint="Comma-separated">
@@ -340,13 +456,11 @@ export function CaseOverviewTab() {
             <ul className="divide-y divide-line">
               {c.persons.map((p) => (
                 <li key={p.id} className="flex items-start gap-3 px-4 py-3">
-                  <div className="mt-0.5 rounded-full bg-subtle p-1.5 text-muted">
-                    <UserRound className="size-4" />
-                  </div>
+                  <PersonAvatar personId={p.id} name={p.name} version={p.photo_updated_at} size="md" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold text-ink">{p.name}</span>
-                      <Badge className={ROLE_TONE[p.role] ?? ROLE_TONE.other}>{p.role}</Badge>
+                      <Badge className={PERSON_ROLE[p.role]?.tone ?? PERSON_ROLE.other.tone}>{personRoleLabel(p.role)}</Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-muted">
                       {p.phone_numbers.length ? `Phone: ${p.phone_numbers.join(', ')}` : 'No phone'} · {p.device_ids.length ? `Device: ${p.device_ids.join(', ')}` : 'No device'}

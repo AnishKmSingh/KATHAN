@@ -17,6 +17,7 @@ from app.correlation.engine import latest_run
 from app.correlation.rules import distance_to, phone_key
 from app.core.timeutil import fmt_local
 from app.models import Case, Claim, EvidenceItem, EvidenceRecord, Finding, Location, Person, Statement
+from app.schemas.cases import role_label
 from app.schemas.misc import NetworkEdge, NetworkNode, NetworkOut
 from app.services.describe import describe_record
 
@@ -37,7 +38,11 @@ def build_network(db: Session, case: Case) -> NetworkOut:
     phone_owner: dict[str, str] = {}
     device_owner: dict[str, str] = {}
     for p in persons:
-        pid = node(f"person:{p.id}", "person", p.name, p.role.capitalize(), person_id=p.id)
+        pid = node(
+            f"person:{p.id}", "person", p.name, role_label(p.role), person_id=p.id, role=role_label(p.role),
+            photo_version=p.photo_updated_at.isoformat() if p.photo_updated_at else "",
+            notes=p.notes,
+        )
         for d in p.device_ids:
             did = node(f"device:{d.lower()}", "device", d, "Device")
             device_owner[d.lower()] = did

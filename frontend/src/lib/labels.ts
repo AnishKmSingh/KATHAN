@@ -99,3 +99,15 @@ export const DELETION_REASON: Record<string, string> = {
   mistake: 'Created by mistake',
   other: 'Other',
 }
+
+export const PERSON_ROLES = ['complainant', 'victim', 'witness', 'person_of_interest', 'other'] as const
+
+export const PERSON_ROLE: Record<string, { label: string; tone: string }> = {
+  complainant: { label: 'Complainant', tone: 'bg-brand-soft text-brand-strong' },
+  victim: { label: 'Victim', tone: 'bg-danger-soft text-danger' },
+  witness: { label: 'Witness', tone: 'bg-info-soft text-info' },
+  person_of_interest: { label: 'Person of interest', tone: 'bg-warn-soft text-warn' },
+  other: { label: 'Other', tone: 'bg-subtle text-ink-2' },
+}
+
+export const personRoleLabel = (role: string) => PERSON_ROLE[role]?.label ?? role.replaceAll('_', ' ')

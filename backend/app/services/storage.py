@@ -83,6 +83,19 @@ def save_bytes(data: bytes, relative_path: str) -> tuple[int, str]:
     return len(data), hashlib.sha256(data).hexdigest()
 
 
+def delete_file(relative_path: str) -> bool:
+    """Remove one stored file that is not evidence (e.g. a replaced profile photo). Returns False if it failed."""
+    root = (get_settings().storage_dir / "cases").resolve()
+    path = (root.parent / relative_path).resolve()
+    if root not in path.parents:
+        raise ValueError(f"Refusing to delete outside case storage: {relative_path!r}")
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def delete_case_files(case_id: str) -> None:
     """Permanently remove every stored file of one case. Only used when a case is erased."""
     root = (get_settings().storage_dir / "cases").resolve()

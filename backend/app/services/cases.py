@@ -21,7 +21,7 @@ from app.models import (
     User,
 )
 from app.schemas.cases import CaseCreate, CaseStats, CaseUpdate, LocationIn, PersonIn, PersonUpdate
-from app.services import access, audit
+from app.services import access, audit, storage
 
 
 def list_cases(db: Session, user: User, q: str | None = None, status: str | None = None) -> list[Case]:
@@ -204,8 +204,11 @@ def delete_person(db: Session, person: Person, user: User) -> None:
         entity_type="person",
         entity_id=person.id,
     )
+    photo = person.photo_path
     db.delete(person)
     db.commit()
+    if photo:
+        storage.delete_file(photo)
 
 
 # ---- locations -------------------------------------------------------------

@@ -13,18 +13,21 @@ import {
 } from '@xyflow/react'
 import { ExternalLink, FileText, Hash, ListChecks, MapPin, Network, Phone, Smartphone, UserRound, X, type LucideIcon } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { CategoryIcon, EmptyState, ErrorState, KeyValue, LoadingBlock } from '@/components/common'
+import { PersonAvatar } from '@/components/PersonAvatar'
 import { Button } from '@/components/ui/button'
 import { Badge, Card } from '@/components/ui/primitives'
 import { RecordSheet } from '@/features/evidence/components'
 import { useApi } from '@/hooks/useApi'
 import { api } from '@/lib/api'
-import { FINDING_STATUS } from '@/lib/labels'
+import { FINDING_STATUS, PERSON_ROLE } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { FindingStatus, NetworkData, NetworkEdge, NetworkNode } from '@/types/api'
 
 const COLUMNS: Record<NetworkNode['type'], number> = { person: 0, statement: 1, claim: 2, evidence: 3, device: 4, phone: 4, location: 5 }
 const COLUMN_TITLES = ['People', 'Statements', 'Claims', 'Evidence records', 'Devices & numbers', 'Places']
+const PERSON_ROLE_TONE = Object.fromEntries(Object.values(PERSON_ROLE).map((r) => [r.label, r.tone]))
 const COL_W = 238
 const NODE_W = 202
 const ROW_H = 84
@@ -73,9 +76,13 @@ function EntityNodeView({ data, selected }: NodeProps<EntityNode>) {
     >
       <Handle type="target" position={Position.Left} className="!size-1.5 !border-0 !bg-line-strong" />
       <div className="flex items-center gap-2">
-        <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-md', s.tone)}>
-          {Icon ? <Icon className="size-3.5" /> : <CategoryIcon category={n.data.category ?? 'other'} className="size-3.5" />}
-        </span>
+        {n.type === 'person' ? (
+          <PersonAvatar personId={n.data.person_id} name={n.label} version={n.data.photo_version} size="xs" />
+        ) : (
+          <span className={cn('flex size-6 shrink-0 items-center justify-center rounded-md', s.tone)}>
+            {Icon ? <Icon className="size-3.5" /> : <CategoryIcon category={n.data.category ?? 'other'} className="size-3.5" />}
+          </span>
+        )}
         <span className="truncate text-[12.5px] font-semibold text-ink">{n.label}</span>
       </div>
       {n.sublabel && <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted">{n.sublabel}</p>}
@@ -85,6 +92,55 @@ function EntityNodeView({ data, selected }: NodeProps<EntityNode>) {
 }
 
 const nodeTypes = { entity: EntityNodeView, heading: HeadingNodeView }
+
+/** Details of a person clicked on the map: photograph, role and everything linked to them. */
+function PersonProfile({ node, data, caseId }: { node: NetworkNode; data: NetworkData; caseId: string }) {
+  const byId = new Map(data.nodes.map((n) => [n.id, n]))
+  const linked = data.edges
+    .filter((e) => e.source === node.id || e.target === node.id)
+    .map((e) => ({ edge: e, other: byId.get(e.source === node.id ? e.target : e.source) }))
+    .filter((x): x is { edge: NetworkEdge; other: NetworkNode } => !!x.other)
+  const groups: [string, NetworkNode['type'][]][] = [
+    ['Statements', ['statement']],
+    ['Phone numbers and devices', ['phone', 'device']],
+    ['Places', ['location']],
+    ['Mentioned in claims', ['claim']],
+  ]
+  const role = node.data.role || node.sublabel || 'Person'
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3 pr-6">
+        <PersonAvatar personId={node.data.person_id} name={node.label} version={node.data.photo_version} size="lg" />
+        <div className="min-w-0">
+          <p className="truncate text-[15px] font-semibold text-ink">{node.label}</p>
+          <Badge className={PERSON_ROLE_TONE[role] ?? 'bg-subtle text-ink-2'}>{role}</Badge>
+        </div>
+      </div>
+      {node.data.notes && <p className="text-[13px] text-ink-2">{node.data.notes}</p>}
+      {groups.map(([title, types]) => {
+        const items = linked.filter((x) => types.includes(x.other.type))
+        if (items.length === 0) return null
+        return (
+          <div key={title}>
+            <p className="text-xs font-medium text-muted">{title}</p>
+            <ul className="mt-1 space-y-1">
+              {items.map(({ edge, other }) => (
+                <li key={edge.id} className="text-[13px] text-ink-2">
+                  <span className="font-medium text-ink">{other.label}</span>
+                  <span className="text-muted"> · {edge.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+      <p className="text-xs text-faint">Links to devices and numbers are investigator-entered associations, not proof of use.</p>
+      <Link to={`/cases/${caseId}`} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand hover:text-brand-strong">
+        <UserRound className="size-3.5" /> Open person details in case overview
+      </Link>
+    </div>
+  )
+}
 
 /** Start at the top-left with the six columns filling the width, never so small that labels cannot be read. */
 function startView(flow: ReactFlowInstance<MapNode, Edge>, width: number) {
@@ -227,7 +283,10 @@ export function NetworkView({ caseId, timezone }: { caseId: string; timezone: st
               <Button size="icon-sm" variant="ghost" className="absolute right-2 top-2" aria-label="Close details" onClick={() => setSelected(null)}>
                 <X />
               </Button>
-              {selected?.kind === 'node' && (
+              {selected?.kind === 'node' && selected.node.type === 'person' && (
+                <PersonProfile node={selected.node} data={data} caseId={caseId} />
+              )}
+              {selected?.kind === 'node' && selected.node.type !== 'person' && (
                 <div className="space-y-3">
                   <Badge className={TYPE_STYLE[selected.node.type].tone}>{TYPE_STYLE[selected.node.type].label}</Badge>
                   <p className="text-[15px] font-semibold text-ink">{selected.node.label}</p>

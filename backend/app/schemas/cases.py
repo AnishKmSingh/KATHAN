@@ -1,14 +1,25 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.schemas.common import ORMModel
 
 CaseStatus = Literal["active", "under_review", "closed"]
 CaseRole = Literal["viewer", "analyst", "editor", "owner"]
 AssignableRole = Literal["viewer", "analyst", "editor"]  # ownership cannot be given away through the API
-PersonRole = Literal["complainant", "subject", "witness", "other"]
+PersonRole = Literal["complainant", "victim", "witness", "person_of_interest", "other"]
+PERSON_ROLE_LABELS: dict[str, str] = {
+    "complainant": "Complainant",
+    "victim": "Victim",
+    "witness": "Witness",
+    "person_of_interest": "Person of interest",
+    "other": "Other",
+}
+
+
+def role_label(role: str) -> str:
+    return PERSON_ROLE_LABELS.get(role, role.replace("_", " ").capitalize())
 CASE_CATEGORIES = [
     "Assault",
     "Burglary",
@@ -26,6 +37,11 @@ def _clean_list(values: list[str]) -> list[str]:
     return [v.strip() for v in values if v and v.strip()]
 
 
+def _legacy_role(value: object) -> object:
+    """'subject' was renamed 'person_of_interest'; older clients may still send it."""
+    return "person_of_interest" if value == "subject" else value
+
+
 class PersonIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     role: PersonRole = "other"
@@ -35,6 +51,7 @@ class PersonIn(BaseModel):
     notes: str = ""
 
     _clean = field_validator("aliases", "phone_numbers", "device_ids")(_clean_list)
+    _role = field_validator("role", mode="before")(_legacy_role)
 
 
 class PersonUpdate(BaseModel):
@@ -44,6 +61,8 @@ class PersonUpdate(BaseModel):
     phone_numbers: list[str] | None = None
     device_ids: list[str] | None = None
     notes: str | None = None
+
+    _role = field_validator("role", mode="before")(_legacy_role)
 
 
 class PersonOut(ORMModel):
@@ -55,6 +74,13 @@ class PersonOut(ORMModel):
     phone_numbers: list[str]
     device_ids: list[str]
     notes: str
+    # The photograph itself is only available from GET /persons/{id}/photo, to signed-in case members.
+    photo_updated_at: datetime | None = None
+
+    @computed_field
+    @property
+    def has_photo(self) -> bool:
+        return self.photo_updated_at is not None
 
 
 class LocationIn(BaseModel):

@@ -22,6 +22,7 @@ from app.core.errors import ValidationFailed
 from app.core.timeutil import get_zone
 from app.db.base import utcnow
 from app.models import Case, Claim, Location, Person, Statement, User
+from app.schemas.cases import role_label
 from app.services import audit
 
 METHOD_LABELS = {
@@ -94,7 +95,7 @@ def _case_context(case: Case, persons: list[Person], locations: list[Location]) 
     lines = [f"Case: {case.case_number} — {case.title}"]
     for p in persons:
         alias = f" (also: {', '.join(p.aliases)})" if p.aliases else ""
-        lines.append(f"- Person: {p.name}{alias}, role: {p.role}")
+        lines.append(f"- Person: {p.name}{alias}, role: {role_label(p.role)}")
     for loc in locations:
         lines.append(f"- Place: {loc.name}")
     return "\n".join(lines)
