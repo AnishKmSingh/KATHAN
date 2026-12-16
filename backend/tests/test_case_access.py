@@ -62,6 +62,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases/{case_id}/reports"): "analyst",
     ("POST", "/api/cases/{case_id}/analysis/run"): "analyst",
     ("PATCH", "/api/cases/{case_id}"): "editor",
+    ("POST", "/api/cases/{case_id}/status"): "editor",
+    ("POST", "/api/cases/{case_id}/urgent"): "editor",
     ("POST", "/api/cases/{case_id}/persons"): "editor",
     ("PATCH", "/api/persons/{person_id}"): "editor",
     ("POST", "/api/persons/{person_id}/photo"): "editor",
@@ -89,6 +91,8 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/findings/{finding_id}/review"): {"json": {"action": "reviewed"}},
     ("POST", "/api/cases/{case_id}/analysis/run"): {"json": {}},
     ("PATCH", "/api/cases/{case_id}"): {"json": {"description": "Edited"}},
+    ("POST", "/api/cases/{case_id}/status"): {"json": {"status": "under_review"}},
+    ("POST", "/api/cases/{case_id}/urgent"): {"json": {"is_urgent": True}},
     ("POST", "/api/cases/{case_id}/persons"): {"json": {"name": "New", "role": "witness"}},
     ("PATCH", "/api/persons/{person_id}"): {"json": {"notes": "x"}},
     ("POST", "/api/cases/{case_id}/locations"): {"json": {"name": "Gate"}},
@@ -256,7 +260,7 @@ def test_lists_only_contain_the_users_cases(world: SimpleNamespace) -> None:
         assert len(world.viewer.get(url).json()) == 1, url
     d = world.stranger.get("/api/dashboard")
     assert not any(d.json()["metrics"].values()) and d.json()["recent_cases"] == []
-    assert "recent_activity" not in d.json()
+    assert d.json()["open_cases"] == [] and d.json()["recent_activity"] == [] and not any(d.json()["evidence_distribution"].values())
     assert world.viewer.get("/api/dashboard").json()["metrics"]["evidence_items"] == 1
 
     for url in ("/api/audit?limit=500", f"/api/audit?case_id={world.ids['case_id']}", "/api/audit?q=Confidential"):

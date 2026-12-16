@@ -20,7 +20,7 @@ from app.models import (
     Statement,
     User,
 )
-from app.schemas.cases import CaseCreate, CaseStats, CaseUpdate, LocationIn, PersonIn, PersonUpdate
+from app.schemas.cases import CaseCreate, CaseStats, CaseStatusChange, CaseUpdate, case_status_label, LocationIn, PersonIn, PersonUpdate
 from app.services import access, audit, storage
 
 
@@ -129,6 +129,57 @@ def update_case(db: Session, case: Case, data: CaseUpdate, user: User) -> Case:
         entity_type="case",
         entity_id=case.id,
         details={"before": before, "after": {k: str(v) for k, v in changes.items()}},
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def set_status(db: Session, case: Case, data: CaseStatusChange, user: User) -> Case:
+    """Change the case status. Only an investigator does this; the analysis never changes it."""
+    if data.status == case.status:
+        return case
+    if data.status == "solved" and not data.confirm_solved:
+        raise ValidationFailed(
+            "Confirm that the investigation is complete before marking the case as solved. "
+            "Findings and analysis results do not close a case on their own."
+        )
+    before = case.status
+    now = utcnow()
+    case.status = data.status
+    case.status_changed_at = now
+    case.status_changed_by_id = user.id
+    case.solved_at = now if data.status == "solved" else None
+    note = data.note.strip()
+    audit.record(
+        db,
+        action="case.status_changed",
+        summary=f"Changed the case status from {case_status_label(before)} to {case_status_label(data.status)}",
+        user=user,
+        case_id=case.id,
+        entity_type="case",
+        entity_id=case.id,
+        details={"before": before, "after": data.status, "note": note} if note else {"before": before, "after": data.status},
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def set_urgent(db: Session, case: Case, urgent: bool, user: User) -> Case:
+    """Urgent is only ever set by hand by an investigator."""
+    if case.is_urgent == urgent:
+        return case
+    case.is_urgent = urgent
+    audit.record(
+        db,
+        action="case.urgency_changed",
+        summary="Marked the case as urgent" if urgent else "Removed the urgent mark",
+        user=user,
+        case_id=case.id,
+        entity_type="case",
+        entity_id=case.id,
+        details={"is_urgent": urgent},
     )
     db.commit()
     db.refresh(case)

@@ -14,7 +14,9 @@ from app.schemas.cases import (
     CaseDetail,
     CaseEraseConfirm,
     CaseSummary,
+    CaseStatusChange,
     CaseUpdate,
+    CaseUrgency,
     DeletedCase,
     LocationIn,
     LocationOut,
@@ -38,6 +40,8 @@ def _detail(db, case, user: User) -> CaseDetail:  # noqa: ANN001
     detail.stats = svc.case_stats(db, case.id)
     detail.my_role = access.role_in(db, case.id, user)
     detail.created_by_name = creator.full_name if creator else None
+    changer = db.get(User, case.status_changed_by_id) if case.status_changed_by_id else None
+    detail.status_changed_by_name = changer.full_name if changer else None
     return detail
 
 
@@ -74,13 +78,13 @@ def deleted_cases(db: DB, user: CurrentUser) -> list[DeletedCase]:
 
 @router.post("/cases/{case_id}/delete/request-otp", response_model=OtpChallengeOut)
 def request_delete_code(case_id: str, data: CaseCodeRequest, db: DB, user: CurrentUser) -> OtpChallengeOut:
-    """Email the case owner a code that confirms the deletion of this closed case."""
+    """Email the case owner a code that confirms the deletion of this solved or on-hold case."""
     return challenge_out(deletion.request_delete_code(db, deletion.get_owned_case(db, case_id, user), user, data.case_number))
 
 
 @router.post("/cases/{case_id}/delete", response_model=Message)
 def delete_case(case_id: str, data: CaseDeleteConfirm, db: DB, user: CurrentUser) -> Message:
-    """Move a closed case to Deleted cases. It can be restored."""
+    """Move a solved or on-hold case to Deleted cases. It can be restored."""
     deletion.delete_case(db, deletion.get_owned_case(db, case_id, user, lock=True), user, data)
     return Message(message="Case moved to Deleted cases.")
 
@@ -122,6 +126,17 @@ def get_case(case: ViewCase, db: DB, user: CurrentUser) -> CaseDetail:
 @router.patch("/cases/{case_id}", response_model=CaseDetail)
 def update_case(case: EditorCase, data: CaseUpdate, db: DB, user: CurrentUser) -> CaseDetail:
     return _detail(db, svc.update_case(db, case, data, user), user)
+
+
+@router.post("/cases/{case_id}/status", response_model=CaseDetail)
+def change_status(case: EditorCase, data: CaseStatusChange, db: DB, user: CurrentUser) -> CaseDetail:
+    """Change the case status (recorded in the audit log). Solved needs confirm_solved=true."""
+    return _detail(db, svc.set_status(db, case, data, user), user)
+
+
+@router.post("/cases/{case_id}/urgent", response_model=CaseDetail)
+def change_urgency(case: EditorCase, data: CaseUrgency, db: DB, user: CurrentUser) -> CaseDetail:
+    return _detail(db, svc.set_urgent(db, case, data.is_urgent, user), user)
 
 
 @router.post("/cases/{case_id}/persons", response_model=PersonOut, status_code=status.HTTP_201_CREATED)

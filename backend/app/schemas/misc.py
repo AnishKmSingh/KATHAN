@@ -55,7 +55,18 @@ class DashboardMetrics(BaseModel):
 class DashboardOut(BaseModel):
     metrics: DashboardMetrics
     findings_by_status: dict[str, int]
+    # Counts per case status (active, under_review, solved, on_hold) and how many are marked urgent.
+    case_status: dict[str, int]
+    urgent_cases: int
+    # Evidence by kind: gps, cctv, wifi, call, device, document, audio_video (recorded statements), other.
+    evidence_distribution: dict[str, int]
+    # Latest-analysis findings by review state: awaiting, reviewed, further_investigation.
+    finding_review: dict[str, int]
     recent_cases: list[dict[str, Any]]
+    # Open cases (active / under review), urgent first, for "Continue investigation".
+    open_cases: list[dict[str, Any]]
+    # The latest key events (cases, statements, evidence, analysis, reviews, reports, status changes).
+    recent_activity: list[AuditLogOut]
 
 
 class TimelineEvent(BaseModel):

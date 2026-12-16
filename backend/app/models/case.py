@@ -16,7 +16,13 @@ class Case(IdMixin, CreatedAtMixin, Base):
     title: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String(80))
+    # active | under_review | solved | on_hold. Changed only by an investigator, never by the analysis.
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status_changed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    solved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set while status is "solved"
+    # Urgent is a separate flag an investigator sets by hand; nothing sets it automatically.
+    is_urgent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     incident_date: Mapped[date | None] = mapped_column(Date)
     location: Mapped[str | None] = mapped_column(String(255))
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")

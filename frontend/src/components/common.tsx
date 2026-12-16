@@ -6,7 +6,10 @@ import {
   Cctv,
   CircleCheck,
   CircleDashed,
+  CircleDot,
   CircleHelp,
+  CirclePause,
+  Clock,
   Cpu,
   FileText,
   FlaskConical,
@@ -14,6 +17,7 @@ import {
   MapPin,
   Phone,
   RefreshCw,
+  Siren,
   Smartphone,
   UserRound,
   Wifi,
@@ -25,9 +29,9 @@ import { KathanLettering, KathanMark } from '@/components/brand/KathanMark'
 import { Button } from '@/components/ui/button'
 import { Badge, Skeleton } from '@/components/ui/primitives'
 import { Tooltip } from '@/components/ui/menu'
-import { FINDING_STATUS, REVIEW_STATUS, methodInfo } from '@/lib/labels'
+import { CASE_STATUS, FINDING_STATUS, REVIEW_STATUS, methodInfo } from '@/lib/labels'
 import { cn } from '@/lib/utils'
-import type { FindingStatus, ReviewStatus } from '@/types/api'
+import type { CaseStatus, FindingStatus, ReviewStatus } from '@/types/api'
 
 export function PageHeader({
   title,
@@ -122,6 +126,38 @@ export function FindingStatusBadge({ status, className, size = 'md' }: { status:
     <Tooltip content={s.description}>
       <Badge className={cn('ring-1 ring-inset', s.tone, size === 'lg' && 'px-2 py-1 text-[13px] [&_svg]:size-3.5', className)}>
         <Icon /> {s.label}
+      </Badge>
+    </Tooltip>
+  )
+}
+
+const CASE_STATUS_ICON: Record<CaseStatus, LucideIcon> = {
+  active: CircleDot,
+  under_review: Clock,
+  solved: CircleCheck,
+  on_hold: CirclePause,
+}
+
+/** The case status, in the same colour and with the same icon everywhere. */
+export function CaseStatusBadge({ status, className }: { status: CaseStatus; className?: string }) {
+  const s = CASE_STATUS[status]
+  if (!s) return null
+  const Icon = CASE_STATUS_ICON[status]
+  return (
+    <Tooltip content={s.description}>
+      <Badge className={cn('ring-1 ring-inset', s.tone, className)}>
+        <Icon /> {s.label}
+      </Badge>
+    </Tooltip>
+  )
+}
+
+/** Shown only when an investigator has marked the case urgent. */
+export function UrgentBadge({ className }: { className?: string }) {
+  return (
+    <Tooltip content="Marked urgent by an investigator.">
+      <Badge className={cn('bg-danger-soft text-danger ring-1 ring-inset ring-danger/20', className)}>
+        <Siren /> Urgent
       </Badge>
     </Tooltip>
   )

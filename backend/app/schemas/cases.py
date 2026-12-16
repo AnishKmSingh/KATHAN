@@ -5,7 +5,17 @@ from pydantic import BaseModel, Field, computed_field, field_validator, model_va
 
 from app.schemas.common import ORMModel
 
-CaseStatus = Literal["active", "under_review", "closed"]
+CaseStatus = Literal["active", "under_review", "solved", "on_hold"]
+CASE_STATUS_LABELS: dict[str, str] = {
+    "active": "Active",
+    "under_review": "Under review",
+    "solved": "Solved",
+    "on_hold": "On hold",
+}
+
+
+def case_status_label(status: str) -> str:
+    return CASE_STATUS_LABELS.get(status, status.replace("_", " ").capitalize())
 CaseRole = Literal["viewer", "analyst", "editor", "owner"]
 AssignableRole = Literal["viewer", "analyst", "editor"]  # ownership cannot be given away through the API
 PersonRole = Literal["complainant", "victim", "witness", "person_of_interest", "other"]
@@ -128,13 +138,25 @@ class CaseCreate(BaseModel):
 
 
 class CaseUpdate(BaseModel):
+    """Case details. The status is changed through CaseStatusChange, so every change is confirmed and audited."""
+
     title: str | None = Field(default=None, min_length=3, max_length=255)
     description: str | None = Field(default=None, max_length=5000)
     category: str | None = None
-    status: CaseStatus | None = None
     incident_date: date | None = None
     location: str | None = None
     timezone: str | None = None
+
+
+class CaseStatusChange(BaseModel):
+    status: CaseStatus
+    # Marking a case solved closes the investigation: the investigator must confirm it explicitly.
+    confirm_solved: bool = False
+    note: str = Field(default="", max_length=500)
+
+
+class CaseUrgency(BaseModel):
+    is_urgent: bool
 
 
 class CaseStats(BaseModel):
@@ -156,6 +178,9 @@ class CaseSummary(ORMModel):
     title: str
     category: str
     status: str
+    status_changed_at: datetime | None = None
+    solved_at: datetime | None = None
+    is_urgent: bool = False
     incident_date: date | None
     location: str | None
     timezone: str
@@ -170,6 +195,7 @@ class CaseSummary(ORMModel):
 class CaseDetail(CaseSummary):
     description: str
     created_by_name: str | None = None
+    status_changed_by_name: str | None = None
     persons: list[PersonOut]
     locations: list[LocationOut]
 

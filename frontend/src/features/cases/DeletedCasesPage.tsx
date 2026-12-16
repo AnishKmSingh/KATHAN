@@ -39,7 +39,7 @@ export function DeletedCasesPage() {
       {loading && !data && <LoadingBlock rows={3} />}
       {data && data.length === 0 && (
         <EmptyState icon={Trash2} title="No deleted cases">
-          When you delete a closed case, it is kept here so that you can restore it.
+          When you delete a solved or on-hold case, it is kept here so that you can restore it.
         </EmptyState>
       )}
       {data && data.length > 0 && (

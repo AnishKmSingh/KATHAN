@@ -1,6 +1,6 @@
 """Deleting cases safely.
 
-1. A closed case can be moved to "Deleted cases" by its owner, after typing
+1. A solved or on-hold case can be moved to "Deleted cases" by its owner, after typing
    the Case ID, giving a reason and entering a code emailed to them. Nothing is erased yet.
 2. It can be restored for at least CASE_RETENTION_DAYS days.
 3. After that, the owner can erase it permanently, with a new code. Nothing is erased
@@ -22,6 +22,9 @@ from app.services import access, audit, otp, storage
 from app.services.cases import case_stats
 
 log = logging.getLogger(__name__)
+
+# An active or under-review case is still being worked on, so it cannot be deleted.
+DELETABLE_STATUSES = {"solved", "on_hold"}
 
 
 def erasable_from(case: Case) -> datetime:
@@ -53,8 +56,8 @@ def list_deleted(db: Session, user: User) -> list[Case]:
 def _check_can_delete(case: Case) -> None:
     if case.deleted_at:
         raise ConflictError("This case is already in Deleted cases.")
-    if case.status != "closed":
-        raise ConflictError("Close the case before deleting it.")
+    if case.status not in DELETABLE_STATUSES:
+        raise ConflictError("Mark the case as solved or on hold before deleting it.")
 
 
 def _check_can_erase(case: Case) -> None:

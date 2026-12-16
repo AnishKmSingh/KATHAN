@@ -1,4 +1,4 @@
-import type { FindingStatus, ReviewStatus } from '@/types/api'
+import type { CaseStatus, FindingStatus, ReviewStatus } from '@/types/api'
 
 export const FINDING_STATUS: Record<FindingStatus, { label: string; short: string; tone: string; dot: string; description: string }> = {
   potential_contradiction: {
@@ -87,11 +87,45 @@ export function methodInfo(method: string | null | undefined): { label: string; 
   return { label: method, kind: 'none' }
 }
 
-export const CASE_STATUS: Record<string, { label: string; tone: string }> = {
-  active: { label: 'Active', tone: 'bg-brand-soft text-brand-strong' },
-  under_review: { label: 'Under review', tone: 'bg-warn-soft text-warn' },
-  closed: { label: 'Closed', tone: 'bg-subtle text-muted' },
+/**
+ * One colour per case status, used everywhere a case appears.
+ * tone = badge, border = left accent on case cards, dot = charts and filters.
+ */
+export const CASE_STATUS: Record<CaseStatus, { label: string; tone: string; border: string; dot: string; description: string }> = {
+  active: {
+    label: 'Active',
+    tone: 'bg-brand-soft text-brand-strong ring-brand/20',
+    border: 'border-l-brand',
+    dot: 'bg-brand',
+    description: 'The investigation is ongoing.',
+  },
+  under_review: {
+    label: 'Under review',
+    tone: 'bg-warn-soft text-warn ring-warn/20',
+    border: 'border-l-warn',
+    dot: 'bg-warn',
+    description: 'Findings or case information need an investigator’s review.',
+  },
+  solved: {
+    label: 'Solved',
+    tone: 'bg-ok-soft text-ok ring-ok/20',
+    border: 'border-l-ok',
+    dot: 'bg-ok',
+    description: 'Formally closed by an authorised investigator.',
+  },
+  on_hold: {
+    label: 'On hold',
+    tone: 'bg-subtle text-ink-2 ring-ink/10',
+    border: 'border-l-faint',
+    dot: 'bg-faint',
+    description: 'The investigation is temporarily paused.',
+  },
 }
+
+export const CASE_STATUSES = Object.keys(CASE_STATUS) as CaseStatus[]
+
+/** Open cases are still being worked on, so they cannot be deleted. */
+export const isOpenStatus = (s: CaseStatus) => s === 'active' || s === 'under_review'
 
 export const DELETION_REASON: Record<string, string> = {
   completed: 'Investigation complete',

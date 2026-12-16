@@ -1,25 +1,32 @@
 import { FolderOpen, Plus, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge } from '@/components/common'
+import { CaseStatusBadge, EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge, UrgentBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
-import { Badge, Card, Input, NativeSelect } from '@/components/ui/primitives'
+import { Badge, Card, Input } from '@/components/ui/primitives'
 import { useApi } from '@/hooks/useApi'
 import { atLeast, ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
 import { count, formatDate, relativeTime } from '@/lib/format'
-import { CASE_STATUS } from '@/lib/labels'
-import type { CaseSummary } from '@/types/api'
+import { CASE_STATUS, CASE_STATUSES, isOpenStatus } from '@/lib/labels'
+import { cn } from '@/lib/utils'
+import type { CaseStatus, CaseSummary } from '@/types/api'
 import { DeleteCaseDialog } from './CaseDeletion'
 
 export function CasesPage() {
   const [q, setQ] = useState('')
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<CaseStatus | ''>('')
   const [deleting, setDeleting] = useState<CaseSummary | null>(null)
-  const { data, error, loading, reload } = useApi(
-    () => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined, status: status || undefined } }).then((r) => r.data),
-    [q, status],
+  // The status filter is applied here, so each filter can show how many cases it holds.
+  const { data: all, error, loading, reload } = useApi(
+    () => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined } }).then((r) => r.data),
+    [q],
   )
+  const data = all && (status ? all.filter((c) => c.status === status) : all)
+  const filters: { value: CaseStatus | ''; label: string; n: number; dot?: string }[] = [
+    { value: '', label: 'All cases', n: all?.length ?? 0 },
+    ...CASE_STATUSES.map((st) => ({ value: st, label: CASE_STATUS[st].label, n: all?.filter((c) => c.status === st).length ?? 0, dot: CASE_STATUS[st].dot })),
+  ]
 
   return (
     <>
@@ -39,22 +46,34 @@ export function CasesPage() {
           <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-faint" />
           <Input className="pl-9" placeholder="Search by case ID, title or category" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <NativeSelect className="w-44" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status filter">
-          <option value="">All statuses</option>
-          <option value="active">Active</option>
-          <option value="under_review">Under review</option>
-          <option value="closed">Closed</option>
-        </NativeSelect>
         <Button asChild variant="ghost" className="sm:ml-auto">
           <Link to="/cases/deleted">
             <Trash2 /> Deleted cases
           </Link>
         </Button>
       </div>
+      <div className="scroll-thin mb-4 flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filter by status">
+        {filters.map((f) => (
+          <button
+            key={f.value || 'all'}
+            type="button"
+            aria-pressed={status === f.value}
+            onClick={() => setStatus(f.value)}
+            className={cn(
+              'flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors',
+              status === f.value ? 'border-brand bg-brand-soft text-brand-strong' : 'border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink',
+            )}
+          >
+            {f.dot && <span className={cn('size-2 rounded-full', f.dot)} />}
+            {f.label}
+            <span className="tabular text-xs text-muted">{f.n}</span>
+          </button>
+        ))}
+      </div>
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock rows={5} />}
       {data && data.length === 0 && (
-        <EmptyState icon={FolderOpen} title={q || status ? 'No matching cases' : 'No cases yet'} action={<Button asChild size="sm"><Link to="/cases/new"><Plus /> Create a case</Link></Button>}>
+        <EmptyState icon={FolderOpen} title={q ? 'No matching cases' : status ? `No ${CASE_STATUS[status].label.toLowerCase()} cases` : 'No cases yet'} action={<Button asChild size="sm"><Link to="/cases/new"><Plus /> Create a case</Link></Button>}>
           Cases group statements, evidence and analysis for one investigation.
         </EmptyState>
       )}
@@ -74,16 +93,18 @@ export function CasesPage() {
             </thead>
             <tbody className="divide-y divide-line">
               {data.map((c) => (
-                <tr key={c.id} className="hover:bg-canvas">
+                <tr key={c.id} className={cn('border-l-4 hover:bg-canvas', CASE_STATUS[c.status]?.border)}>
                   <td className="px-4 py-3">
                     <Link to={`/cases/${c.id}`} className="block">
                       <div className="flex items-center gap-2">
                         <span className="whitespace-nowrap font-mono text-xs text-muted">{c.case_number}</span>
-                        <Badge className={CASE_STATUS[c.status]?.tone}>{CASE_STATUS[c.status]?.label}</Badge>
+                        <CaseStatusBadge status={c.status} />
+                        {c.is_urgent && <UrgentBadge />}
                         {c.is_synthetic && <SyntheticBadge />}
                         {c.my_role && c.my_role !== 'owner' && <Badge className={ROLE_INFO[c.my_role].tone}>{ROLE_INFO[c.my_role].label}</Badge>}
                       </div>
                       <div className="mt-0.5 font-semibold text-ink hover:text-brand">{c.title}</div>
+                      {c.status === 'solved' && c.solved_at && <div className="mt-0.5 text-xs text-muted">Solved {formatDate(c.solved_at, c.timezone)}</div>}
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-ink-2">{c.category}</td>
@@ -104,7 +125,7 @@ export function CasesPage() {
                   </td>
                   <td className="px-4 py-3 text-muted">{relativeTime(c.last_accessed_at)}</td>
                   <td className="py-3 pr-3 text-right">
-                    {atLeast(c, 'owner') && c.status === 'closed' && (
+                    {atLeast(c, 'owner') && !c.is_synthetic && !isOpenStatus(c.status) && (
                       <Button size="icon-sm" variant="ghost" title="Delete case" aria-label={`Delete ${c.case_number}`} onClick={() => setDeleting(c)}>
                         <Trash2 />
                       </Button>

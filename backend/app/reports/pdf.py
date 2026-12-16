@@ -42,7 +42,7 @@ from app.models import (
     Statement,
     User,
 )
-from app.schemas.cases import role_label
+from app.schemas.cases import case_status_label, role_label
 from app.services import analysis, photos
 from app.services.network import build_network
 from app.services.timeline import build_timeline
@@ -191,13 +191,18 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     details = [analysis.finding_detail(db, f) for f in findings]
     W = A4[0] - 36 * mm
     story: list = []
+    status_text = case_status_label(case.status)
+    if case.status == "solved" and case.solved_at:
+        status_text += f" (closed {fmt_local(case.solved_at, tz, seconds=False)})"
+    if case.is_urgent:
+        status_text += " · Urgent"
 
     # ---- cover / 1. overview -------------------------------------------------
     story += [
         Spacer(1, 6 * mm),
         Paragraph("Investigation Support Report", s["small"]),
         Paragraph(t(case.title), s["h1"]),
-        Paragraph(f"{t(case.case_number)} · {t(case.category)} · Status: {t(case.status.replace('_', ' '))}", s["body"]),
+        Paragraph(f"{t(case.case_number)} · {t(case.category)} · Status: {t(status_text)}", s["body"]),
         Spacer(1, 4 * mm),
         Paragraph(
             f"Generated {t(fmt_local(now, tz))} by {t(user.full_name if user else 'KATHAN system')}. "
@@ -246,7 +251,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     creator = db.get(User, case.created_by_id) if case.created_by_id else None
     meta = [
         ("Case ID", case.case_number), ("Title", case.title), ("Category", case.category),
-        ("Status", case.status.replace("_", " ")), ("Incident date", case.incident_date.isoformat() if case.incident_date else "—"),
+        ("Status", status_text), ("Incident date", case.incident_date.isoformat() if case.incident_date else "—"),
         ("Location", case.location or "—"), ("Timezone used", tz), ("Created", fmt_local(case.created_at, tz)),
         ("Created by", creator.full_name if creator else "—"),
         ("Analysis run", f"{run.engine_version}, {fmt_local(run.created_at, tz)}" if run else "No analysis run yet"),

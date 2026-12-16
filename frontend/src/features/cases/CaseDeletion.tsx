@@ -1,20 +1,18 @@
 import { Info, Mail, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
-import { Card, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction } from '@/hooks/useApi'
-import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { count } from '@/lib/format'
 import { DELETION_REASON } from '@/lib/labels'
-import type { CaseDetail, CaseSummary, OtpChallenge } from '@/types/api'
+import type { CaseSummary, OtpChallenge } from '@/types/api'
 
 /**
- * "delete" moves a closed case to Deleted cases (restorable).
+ * "delete" moves a solved or on-hold case to Deleted cases (restorable).
  * "erase" permanently removes a case that has been there long enough.
  * Both need the Case ID typed out and a code sent to the investigator's email.
  */
@@ -183,53 +181,5 @@ function DeleteCaseForm({ c, erase, onCancel, onDone }: { c: CaseSummary; erase:
         )}
       </DialogFooter>
     </form>
-  )
-}
-
-/** Shown on the case overview: close the finished case first, then delete it. */
-export function CloseAndDeleteCard({ c, onChanged }: { c: CaseDetail; onChanged: () => void }) {
-  const [open, setOpen] = useState(false)
-  const { busy, run } = useAction()
-  const navigate = useNavigate()
-  if (c.is_synthetic || !atLeast(c, 'editor')) return null
-  const owner = atLeast(c, 'owner')
-  const closed = c.status === 'closed'
-
-  const setStatus = (status: 'closed' | 'active') =>
-    run(async () => {
-      try {
-        await api.patch(`/cases/${c.id}`, { status })
-        toast.success(status === 'closed' ? 'Case closed' : 'Case reopened')
-        onChanged()
-      } catch (e) {
-        toast.error(errorMessage(e))
-      }
-    })
-
-  return (
-    <Card className="flex flex-wrap items-center justify-between gap-4 p-4">
-      <div className="min-w-0 max-w-2xl">
-        <h2 className="text-sm font-semibold text-ink">{closed ? 'This case is closed' : 'Finished with this case?'}</h2>
-        <p className="mt-1 text-[13px] leading-relaxed text-muted">
-          {closed ? 'Everything stays available to read.' : 'Close the case when the investigation is complete. You can reopen it at any time.'}{' '}
-          {owner
-            ? closed
-              ? 'You can also delete it, with a code sent to your email.'
-              : 'A case must be closed before it can be deleted.'
-            : 'Only the owner of the case can delete it.'}
-        </p>
-      </div>
-      <div className="flex gap-2">
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void setStatus(closed ? 'active' : 'closed')}>
-          {busy && <Spinner />} {closed ? 'Reopen case' : 'Close case'}
-        </Button>
-        {closed && owner && (
-          <Button size="sm" variant="danger" onClick={() => setOpen(true)}>
-            <Trash2 /> Delete case
-          </Button>
-        )}
-      </div>
-      <DeleteCaseDialog c={c} mode="delete" open={open} onOpenChange={setOpen} onDone={() => void navigate('/cases/deleted')} />
-    </Card>
   )
 }

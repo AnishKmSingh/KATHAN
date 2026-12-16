@@ -38,7 +38,7 @@ def _case(client: TestClient, number: str = "DEL-001", closed: bool = True) -> s
     case_id = r.json()["id"]
     assert r.json()["my_role"] == "owner"
     if closed:
-        assert client.patch(f"/api/cases/{case_id}", json={"status": "closed"}).status_code == 200
+        assert client.post(f"/api/cases/{case_id}/status", json={"status": "solved", "confirm_solved": True}).status_code == 200
     return case_id
 
 
@@ -82,11 +82,11 @@ def _wrong(code: str) -> str:
     return "111111" if code != "111111" else "222222"
 
 
-def test_only_a_closed_case_can_be_deleted_and_the_id_must_match(client: TestClient, outbox: list[dict]) -> None:
+def test_only_a_solved_case_can_be_deleted_and_the_id_must_match(client: TestClient, outbox: list[dict]) -> None:
     case_id = _case(client, closed=False)
     url = f"/api/cases/{case_id}/delete/request-otp"
     assert client.post(url, json={"case_number": "DEL-001"}).status_code == 409
-    client.patch(f"/api/cases/{case_id}", json={"status": "closed"})
+    client.post(f"/api/cases/{case_id}/status", json={"status": "solved", "confirm_solved": True})
     assert client.post(url, json={"case_number": "DEL-002"}).status_code == 422
     assert outbox == []
     assert client.post(url, json={"case_number": " del-001 "}).status_code == 200
@@ -94,7 +94,7 @@ def test_only_a_closed_case_can_be_deleted_and_the_id_must_match(client: TestCli
 
     # Reopened after the code was sent: the code no longer helps.
     ch = _request(client, case_id)
-    client.patch(f"/api/cases/{case_id}", json={"status": "active"})
+    client.post(f"/api/cases/{case_id}/status", json={"status": "active"})
     body = {"challenge_id": ch, "code": outbox[-1]["code"], "reason": "completed"}
     assert client.post(f"/api/cases/{case_id}/delete", json=body).status_code == 409
 
@@ -222,7 +222,7 @@ def test_permanent_deletion_waits_removes_files_and_keeps_the_audit_trail(client
         assert [e.case_id for e in db.scalars(select(EvidenceItem))] == [kept]
         assert {e.case_number for e in db.scalars(select(AuditLog).where(AuditLog.case_id == case_id))} == {"DEL-001"}
     items = client.get("/api/audit", params={"case_id": case_id}).json()["items"]
-    assert [i["action"] for i in items] == ["case.erased", "case.deleted", "evidence.uploaded", "case.updated", "case.created"]
+    assert [i["action"] for i in items] == ["case.erased", "case.deleted", "evidence.uploaded", "case.status_changed", "case.created"]
     assert items[0]["actor_name"] == "Test Investigator" and items[0]["case_number"] == "DEL-001"
     assert items[0]["details"]["reason"] == "completed"
     assert _case(client, "DEL-001")  # the Case ID is free again

@@ -1,12 +1,11 @@
 import { Suspense, useEffect, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
-import { ErrorState, LoadingBlock, PageHeader, SyntheticBanner } from '@/components/common'
+import { CaseStatusBadge, ErrorState, LoadingBlock, PageHeader, SyntheticBanner, UrgentBadge } from '@/components/common'
 import { Badge } from '@/components/ui/primitives'
 import { useApi } from '@/hooks/useApi'
 import { ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
 import { formatDate, tzAbbrev } from '@/lib/format'
-import { CASE_STATUS } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseDetail } from '@/types/api'
 
@@ -64,7 +63,8 @@ export function CaseLayout() {
         title={
           <span className="flex flex-wrap items-center gap-3">
             {data.title}
-            <Badge className={cn('text-xs', CASE_STATUS[data.status]?.tone)}>{CASE_STATUS[data.status]?.label}</Badge>
+            <CaseStatusBadge status={data.status} className="text-xs" />
+            {data.is_urgent && <UrgentBadge className="text-xs" />}
             {data.my_role && <Badge className={cn('text-xs', ROLE_INFO[data.my_role].tone)}>Your role: {ROLE_INFO[data.my_role].label}</Badge>}
           </span>
         }
@@ -72,6 +72,7 @@ export function CaseLayout() {
           <span className="tabular">
             <span className="font-mono">{data.case_number}</span> · {data.category} · Incident {formatDate(data.incident_date)} · Times shown in{' '}
             {data.timezone} ({tzAbbrev(data.timezone)})
+            {data.status === 'solved' && data.solved_at && <> · Solved {formatDate(data.solved_at, data.timezone)}</>}
           </span>
         }
       />

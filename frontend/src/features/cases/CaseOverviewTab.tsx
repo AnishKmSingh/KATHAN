@@ -14,19 +14,12 @@ import { formatDate, formatDateTime } from '@/lib/format'
 import { PERSON_ROLE, PERSON_ROLES, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseDetail, Person } from '@/types/api'
-import { CloseAndDeleteCard } from './CaseDeletion'
+import { workflowSteps } from '@/lib/workflow'
+import { CaseStatusCard } from './CaseStatusCard'
 import { useCase } from './CaseLayout'
 
 function WorkflowSteps({ c }: { c: CaseDetail }) {
-  const s = c.stats
-  const steps = [
-    { label: 'Add statements', done: s.statements > 0, to: 'statements', detail: `${s.statements} statement(s)` },
-    { label: 'Extract claims', done: s.claims > 0, to: 'claims', detail: `${s.claims} claim(s)` },
-    { label: 'Upload evidence', done: s.evidence_items > 0, to: 'evidence', detail: `${s.evidence_records} record(s)` },
-    { label: 'Run analysis', done: !!s.last_analysis_at, to: 'analysis', detail: s.last_analysis_at ? `${s.findings} finding(s)` : 'not run' },
-    { label: 'Review findings', done: !!s.last_analysis_at && s.findings_pending_review === 0, to: 'analysis', detail: `${s.findings_pending_review} pending` },
-    { label: 'Generate report', done: s.reports > 0, to: 'reports', detail: `${s.reports} report(s)` },
-  ]
+  const steps = workflowSteps(c.stats)
   const next = steps.findIndex((x) => !x.done)
   return (
     <Card>
@@ -60,7 +53,6 @@ function EditCaseDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
     title: c.title,
     description: c.description,
     category: c.category,
-    status: c.status,
     incident_date: c.incident_date ?? '',
     location: c.location ?? '',
   })
@@ -96,17 +88,10 @@ function EditCaseDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
               ))}
             </NativeSelect>
           </Field>
-          <Field label="Status">
-            <NativeSelect value={form.status} onChange={set('status')}>
-              <option value="active">Active</option>
-              <option value="under_review">Under review</option>
-              <option value="closed">Closed</option>
-            </NativeSelect>
-          </Field>
           <Field label="Incident date">
             <Input type="date" value={form.incident_date} onChange={set('incident_date')} />
           </Field>
-          <Field label="Location">
+          <Field label="Location" className="sm:col-span-2">
             <Input value={form.location} onChange={set('location')} />
           </Field>
           <Field label="Description" className="sm:col-span-2">
@@ -426,6 +411,7 @@ export function CaseOverviewTab() {
 
   return (
     <div className="space-y-6">
+      <CaseStatusCard c={c} onChanged={reloadCase} />
       <WorkflowSteps c={c} />
       <div className="grid gap-6 xl:grid-cols-[1fr_1.4fr]">
         <Card>
@@ -509,7 +495,6 @@ export function CaseOverviewTab() {
           </Card>
         </div>
       </div>
-      <CloseAndDeleteCard c={c} onChanged={reloadCase} />
     </div>
   )
 }

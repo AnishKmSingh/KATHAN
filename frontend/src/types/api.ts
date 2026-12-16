@@ -65,12 +65,20 @@ export interface CaseStats {
   last_analysis_at: string | null
 }
 
+export type CaseStatus = 'active' | 'under_review' | 'solved' | 'on_hold'
+
 export interface CaseSummary {
   id: string
   case_number: string
   title: string
   category: string
-  status: 'active' | 'under_review' | 'closed'
+  status: CaseStatus
+  /** When the status was last changed by an investigator. */
+  status_changed_at: string | null
+  /** Set while the case is solved: the closure date. */
+  solved_at: string | null
+  /** Marked urgent by hand by an investigator; never set automatically. */
+  is_urgent: boolean
   incident_date: string | null
   location: string | null
   timezone: string
@@ -121,6 +129,7 @@ export interface CaseLocation {
 export interface CaseDetail extends CaseSummary {
   description: string
   created_by_name: string | null
+  status_changed_by_name: string | null
   persons: Person[]
   locations: CaseLocation[]
 }
@@ -421,8 +430,24 @@ export interface Dashboard {
     findings_pending_review: number
   }
   findings_by_status: Partial<Record<FindingStatus, number>>
-  recent_cases: (Pick<CaseSummary, 'id' | 'case_number' | 'title' | 'status' | 'category' | 'is_synthetic' | 'last_accessed_at' | 'stats'>)[]
+  case_status: Record<CaseStatus, number>
+  /** Open cases an investigator marked urgent. */
+  urgent_cases: number
+  evidence_distribution: Record<EvidenceKind, number>
+  finding_review: { awaiting: number; reviewed: number; further_investigation: number }
+  recent_cases: DashboardCase[]
+  /** Active and under-review cases, urgent first. */
+  open_cases: DashboardCase[]
+  /** The latest key events (not the whole audit log). */
+  recent_activity: AuditEntry[]
 }
+
+export type EvidenceKind = 'gps' | 'cctv' | 'wifi' | 'call' | 'device' | 'document' | 'audio_video' | 'other'
+
+export type DashboardCase = Pick<
+  CaseSummary,
+  'id' | 'case_number' | 'title' | 'status' | 'is_urgent' | 'solved_at' | 'category' | 'is_synthetic' | 'last_accessed_at' | 'updated_at' | 'stats'
+>
 
 export interface SystemConfig {
   llm: { provider: string; configured: boolean; model: string | null; fallback: string }
