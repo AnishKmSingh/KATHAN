@@ -3,7 +3,6 @@ import { Link } from 'react-router'
 import { EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, Stat, SyntheticBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Badge, Card, CardHeader } from '@/components/ui/primitives'
-import { ActivityList } from '@/features/audit/AuditPage'
 import { useAuth } from '@/features/auth/AuthContext'
 import { useApi } from '@/hooks/useApi'
 import { api } from '@/lib/api'
@@ -181,11 +180,6 @@ export function DashboardPage() {
               )}
             </Card>
           </div>
-
-          <Card className="overflow-hidden">
-            <CardHeader title="Recent activity" action={<Link to="/audit" className="text-[13px] font-medium text-brand hover:underline">Audit log</Link>} />
-            <ActivityList entries={data.recent_activity} showCase />
-          </Card>
         </div>
       )}
     </>

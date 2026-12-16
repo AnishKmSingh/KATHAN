@@ -3,8 +3,8 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, Case, Claim, EvidenceItem, EvidenceRecord, Statement, User
-from app.schemas.misc import AuditLogOut, DashboardMetrics, DashboardOut
+from app.models import Case, Claim, EvidenceItem, EvidenceRecord, Statement, User
+from app.schemas.misc import DashboardMetrics, DashboardOut
 from app.services import access, analysis
 from app.services.cases import case_stats
 
@@ -59,12 +59,4 @@ def build_dashboard(db: Session, user: User) -> DashboardOut:
         }
         for c in recent
     ]
-    numbers = dict(db.execute(select(Case.id, Case.case_number)).all())
-    activity = []
-    for entry in db.scalars(select(AuditLog).where(access.visible_audit(user)).order_by(AuditLog.created_at.desc()).limit(12)):
-        out = AuditLogOut.model_validate(entry)
-        out.case_number = numbers.get(entry.case_id or "") or entry.case_number
-        activity.append(out)
-    return DashboardOut(
-        metrics=metrics, findings_by_status=findings_by_status, recent_cases=recent_cases, recent_activity=activity
-    )
+    return DashboardOut(metrics=metrics, findings_by_status=findings_by_status, recent_cases=recent_cases)

@@ -422,7 +422,6 @@ export interface Dashboard {
   }
   findings_by_status: Partial<Record<FindingStatus, number>>
   recent_cases: (Pick<CaseSummary, 'id' | 'case_number' | 'title' | 'status' | 'category' | 'is_synthetic' | 'last_accessed_at' | 'stats'>)[]
-  recent_activity: AuditEntry[]
 }
 
 export interface SystemConfig {

@@ -255,7 +255,8 @@ def test_lists_only_contain_the_users_cases(world: SimpleNamespace) -> None:
         assert world.stranger.get(url).json() == [], url
         assert len(world.viewer.get(url).json()) == 1, url
     d = world.stranger.get("/api/dashboard")
-    assert not any(d.json()["metrics"].values()) and d.json()["recent_cases"] == [] and d.json()["recent_activity"] == []
+    assert not any(d.json()["metrics"].values()) and d.json()["recent_cases"] == []
+    assert "recent_activity" not in d.json()
     assert world.viewer.get("/api/dashboard").json()["metrics"]["evidence_items"] == 1
 
     for url in ("/api/audit?limit=500", f"/api/audit?case_id={world.ids['case_id']}", "/api/audit?q=Confidential"):

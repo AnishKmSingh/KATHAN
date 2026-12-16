@@ -56,7 +56,6 @@ class DashboardOut(BaseModel):
     metrics: DashboardMetrics
     findings_by_status: dict[str, int]
     recent_cases: list[dict[str, Any]]
-    recent_activity: list[AuditLogOut]
 
 
 class TimelineEvent(BaseModel):
