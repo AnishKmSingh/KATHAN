@@ -21,6 +21,7 @@ def _message(to: str, name: str, code: str, purpose: str, minutes: int, case_num
     s = get_settings()
     action = {
         "signup": "create your KATHAN investigator account",
+        "pw_reset": "choose a new KATHAN password",
         "login": "sign in to KATHAN",
         "case_del": f"move case {case_number} to Deleted cases",
         "case_wipe": f"PERMANENTLY delete case {case_number} and its evidence files",

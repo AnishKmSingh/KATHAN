@@ -23,7 +23,7 @@ def anon(db_ready: None, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN201
 
 
 def _signup(c: TestClient, email: str = "Asha.Rao@Example.org", inv: str = "diu-2041") -> dict:
-    r = c.post("/api/auth/signup/request-otp", json={"investigator_id": inv, "full_name": "  Asha   Rao ", "email": email})
+    r = c.post("/api/auth/signup/request-otp", json={"investigator_id": inv, "full_name": "  Asha   Rao ", "email": email, "password": "Teal-Lantern-42"})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -47,8 +47,8 @@ def test_signup_then_login_with_email_code(anon: TestClient, monkeypatch: pytest
     assert again.status_code == 400
 
     # Duplicate sign-up is refused, by email or by Investigator ID.
-    assert anon.post("/api/auth/signup/request-otp", json={"investigator_id": "X-9", "full_name": "B", "email": "asha.rao@example.org"}).status_code in (409, 422)
-    assert anon.post("/api/auth/signup/request-otp", json={"investigator_id": "DIU-2041", "full_name": "Ben", "email": "ben@example.org"}).status_code == 409
+    assert anon.post("/api/auth/signup/request-otp", json={"investigator_id": "X-9", "full_name": "B", "email": "asha.rao@example.org", "password": "Teal-Lantern-42"}).status_code in (409, 422)
+    assert anon.post("/api/auth/signup/request-otp", json={"investigator_id": "DIU-2041", "full_name": "Ben", "email": "ben@example.org", "password": "Teal-Lantern-42"}).status_code == 409
 
     # Sign in by Investigator ID (case-insensitive).
     r = anon.post("/api/auth/login/request-otp", json={"identifier": "diu-2041"})
@@ -70,7 +70,7 @@ def test_wrong_code_attempts_and_cooldown(anon: TestClient) -> None:
     assert r.status_code == 400 and "4 attempts left" in r.json()["detail"]
 
     # Re-sending immediately is rate limited.
-    r = anon.post("/api/auth/signup/request-otp", json={"investigator_id": "DIU-7", "full_name": "Kiran", "email": "kiran@example.org"})
+    r = anon.post("/api/auth/signup/request-otp", json={"investigator_id": "DIU-7", "full_name": "Kiran", "email": "kiran@example.org", "password": "Teal-Lantern-42"})
     assert r.status_code == 429
 
     for _ in range(4):
@@ -82,7 +82,8 @@ def test_wrong_code_attempts_and_cooldown(anon: TestClient) -> None:
 def test_unknown_account_and_removed_logins(anon: TestClient) -> None:
     assert anon.post("/api/auth/login/request-otp", json={"identifier": "nobody@example.org"}).status_code == 404
     assert anon.post("/api/auth/demo").status_code in (404, 405)
-    assert anon.post("/api/auth/login", json={"email": "a@b.c", "password": "x"}).status_code in (404, 405)
+    r = anon.post("/api/auth/login", json={"identifier": "nobody@example.org", "password": "Teal-Lantern-42"})
+    assert r.status_code == 401 and r.json()["detail"] == "Incorrect email / Investigator ID or password."
 
 
 def test_seed_account_cannot_sign_in(anon: TestClient) -> None:
@@ -137,5 +138,5 @@ def test_sign_up_can_be_limited_to_official_domains(anon: TestClient, monkeypatc
     _signup(anon, "old@gmail.com", "old-1")
     monkeypatch.setattr(get_settings(), "allowed_email_domains", "police.gov.in, @agency.gov.in")
     for email, status in [("a@gmail.com", 403), ("a@fakepolice.gov.in", 403), ("a@police.gov.in.evil.com", 403), ("A@Police.gov.in", 200), ("b@agency.gov.in", 200)]:
-        body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": email}
+        body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": email, "password": "Teal-Lantern-42"}
         assert anon.post("/api/auth/signup/request-otp", json=body).status_code == status, email

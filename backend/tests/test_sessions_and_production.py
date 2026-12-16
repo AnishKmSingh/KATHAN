@@ -90,7 +90,7 @@ def test_individual_addresses_can_be_allowed(client: TestClient, monkeypatch: py
 
     monkeypatch.setattr(get_settings(), "allowed_email_domains", "asha@gmail.com, police.gov.in")
     for email, status in [("stranger@gmail.com", 403), ("xasha@gmail.com", 403), ("Asha@gmail.com", 200), ("x@police.gov.in", 200)]:
-        r = client.post("/api/auth/signup/request-otp", json={"investigator_id": "NEW-1", "full_name": "New Person", "email": email})
+        r = client.post("/api/auth/signup/request-otp", json={"investigator_id": "NEW-1", "full_name": "New Person", "email": email, "password": "Teal-Lantern-42"})
         assert r.status_code == status, email
         if status == 403:
             assert "asha" not in r.json()["detail"].lower()  # does not reveal who is allowed
@@ -106,7 +106,7 @@ def test_one_network_cannot_request_endless_codes(client: TestClient, monkeypatc
     monkeypatch.setattr(get_settings(), "otp_requests_per_address_hour", 3)
 
     def request(i: int) -> int:
-        body = {"investigator_id": f"ID-{i}", "full_name": "New Person", "email": f"p{i}@example.org"}
+        body = {"investigator_id": f"ID-{i}", "full_name": "New Person", "email": f"p{i}@example.org", "password": "Teal-Lantern-42"}
         return client.post("/api/auth/signup/request-otp", json=body).status_code
 
     assert [request(i) for i in range(5)] == [200] * 5  # not limited in development

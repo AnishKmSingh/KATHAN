@@ -1,4 +1,4 @@
-"""Limit how many sign-in / sign-up codes one internet address can request (production only).
+"""Limit how many sign-in / sign-up codes, and password attempts, one internet address can make (production only).
 
 Each email address already has its own limit. This one stops a stranger from making KATHAN send
 emails to many different addresses. Counts are kept in memory, so the production server runs a
@@ -20,11 +20,10 @@ _lock = threading.Lock()
 _requests: dict[str, deque[float]] = defaultdict(deque)
 
 
-def limit_code_requests(request: Request) -> None:
-    settings = get_settings()
-    if not settings.is_production:
+def _limit(request: Request, bucket: str, per_hour: int, message: str) -> None:
+    if not get_settings().is_production:
         return
-    address = request.client.host if request.client else "unknown"
+    key = f"{bucket}:{request.client.host if request.client else 'unknown'}"
     now = time.monotonic()
     with _lock:
         for known in list(_requests):  # forget addresses that have been quiet for an hour
@@ -32,6 +31,17 @@ def limit_code_requests(request: Request) -> None:
                 _requests[known].popleft()
             if not _requests[known]:
                 del _requests[known]
-        if len(_requests[address]) >= settings.otp_requests_per_address_hour:
-            raise TooManyRequests("Too many codes were requested from this network. Try again in an hour.")
-        _requests[address].append(now)
+        if len(_requests[key]) >= per_hour:
+            raise TooManyRequests(message)
+        _requests[key].append(now)
+
+
+def limit_code_requests(request: Request) -> None:
+    _limit(request, "code", get_settings().otp_requests_per_address_hour,
+           "Too many codes were requested from this network. Try again in an hour.")
+
+
+def limit_password_attempts(request: Request) -> None:
+    """Stops one network from trying passwords against many accounts."""
+    _limit(request, "password", get_settings().login_attempts_per_address_hour,
+           "Too many sign-in attempts from this network. Try again in an hour.")

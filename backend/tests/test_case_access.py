@@ -18,6 +18,10 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/auth/signup/request-otp"): None,
     ("POST", "/api/auth/login/request-otp"): None,
     ("POST", "/api/auth/verify-otp"): None,
+    ("POST", "/api/auth/login"): None,
+    ("POST", "/api/auth/password/request-reset"): None,
+    ("POST", "/api/auth/password/reset"): None,
+    ("POST", "/api/auth/password"): None,
     ("GET", "/api/auth/me"): None,
     ("POST", "/api/auth/logout"): None,
     ("GET", "/api/health"): None,
@@ -51,6 +55,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/evidence/{item_id}/file"): "viewer",
     ("GET", "/api/records/{record_id}"): "viewer",
     ("GET", "/api/findings/{finding_id}"): "viewer",
+    ("GET", "/api/persons/{person_id}/photo"): "viewer",
     ("GET", "/api/reports/{report_id}/download"): "viewer",
     ("POST", "/api/cases/{case_id}/evidence"): "analyst",
     ("POST", "/api/findings/{finding_id}/review"): "analyst",
@@ -59,6 +64,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("PATCH", "/api/cases/{case_id}"): "editor",
     ("POST", "/api/cases/{case_id}/persons"): "editor",
     ("PATCH", "/api/persons/{person_id}"): "editor",
+    ("POST", "/api/persons/{person_id}/photo"): "editor",
+    ("DELETE", "/api/persons/{person_id}/photo"): "editor",  # before the person itself is deleted
     ("DELETE", "/api/persons/{person_id}"): "editor",
     ("POST", "/api/cases/{case_id}/locations"): "editor",
     ("DELETE", "/api/locations/{location_id}"): "editor",
@@ -124,8 +131,22 @@ def _csv() -> dict:
     return {"data": {"category": "call"}, "files": {"file": ("cdr.csv", (SAMPLE / "calls/arjun_cdr.csv").read_bytes(), "text/csv")}}
 
 
+def _photo() -> dict:
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 50), "teal").save(buf, format="PNG")
+    return {"data": {"permission_confirmed": "true"}, "files": {"file": ("face.png", buf.getvalue(), "image/png")}}
+
+
 def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: ANN202
-    kwargs = _csv() if (method, path) == ("POST", "/api/cases/{case_id}/evidence") else BODIES.get((method, path), {})
+    kwargs = (
+        _csv() if (method, path) == ("POST", "/api/cases/{case_id}/evidence")
+        else _photo() if (method, path) == ("POST", "/api/persons/{person_id}/photo")
+        else BODIES.get((method, path), {})
+    )
     return c.request(method, path.format(**ids), **kwargs)
 
 
@@ -140,6 +161,7 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
     ).json()
     cid = case["id"]
     person = next(p["id"] for p in case["persons"] if p["name"] == "Arjun")
+    assert owner.post(f"/api/persons/{person}/photo", **_photo()).status_code == 200
     st = owner.post(
         f"/api/cases/{cid}/statements", data={"title": "Statement", "person_id": person},
         files={"file": ("s.txt", b"I reached home at approximately 11:00 PM.", "text/plain")},
@@ -358,7 +380,7 @@ def test_the_demo_case_is_shared_but_does_not_list_other_investigators(client: T
     assert demo["is_synthetic"] and demo["my_role"] == "editor"  # investigators who already existed
     codes: list[str] = []
     monkeypatch.setattr(mailer, "send_otp", lambda to, name, code, purpose, case_number=None: codes.append(code) or "email")
-    body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": "new@test.local"}
+    body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": "new@test.local", "password": "Teal-Lantern-42"}
     ch = client.post("/api/auth/signup/request-otp", json=body).json()["challenge_id"]
     token = client.post("/api/auth/verify-otp", json={"challenge_id": ch, "code": codes[0]}).json()["access_token"]
     new = {"Authorization": f"Bearer {token}"}

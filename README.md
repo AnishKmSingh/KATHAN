@@ -17,17 +17,18 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 
 | Area | What it does |
 |---|---|
-| **Sign-up / sign-in** | Investigators register with Investigator ID, name and email, then sign in with a 6-digit code sent by email (no passwords). Signing out ends the session on the server |
+| **Sign-up / sign-in** | Investigators register with Investigator ID, name, email and a password, and confirm the email once with a 6-digit code. After that they sign in with their email or Investigator ID and password. An emailed code is still available to reset a forgotten password, or to sign in instead. Signing out ends the session on the server |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
 | **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Map, Reports, Activity |
 | **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, delete). Enforced by the server on every request and recorded in the audit log |
 | **Deleting a case** | The owner can delete a closed case after typing its Case ID, giving a reason and entering a code sent by email. It stays in **Deleted cases** and can be restored; after 30 days it can be permanently deleted with a new code. The audit log is always kept |
+| **People** | Each person in a case has a role (Complainant, Victim, Witness, Person of interest, Other) and an optional photograph (JPG, PNG or WEBP, up to 5 MB). The uploader must confirm permission to use it. KATHAN keeps a cleaned copy: turned upright, location and camera details removed, at most 1024 px. Photographs are shown only to members of the case, never through a public link, and appear in the case overview, the Evidence Map and the PDF report; without one, initials are shown |
 | **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. When speech-to-text is configured, recordings are sent to OpenAI and the transcript is marked "not checked yet" until an investigator compares it with the recording. Otherwise the transcript is entered manually. Transcription is never faked |
 | **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
 | **Evidence Vault** | Upload CSV/JSON records (calls, GPS, Wi-Fi, device activity, CCTV, other). Records are parsed into normalised rows; originals are kept and hashed |
 | **Analysis** | A deterministic rules engine (`rules-1.1`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
 | **Timeline** | Claimed and recorded events on one axis, in the case timezone |
-| **Evidence Map** | An interactive graph. Every line shows its basis: recorded, investigator-confirmed, system-derived or AI-suggested |
+| **Evidence Map** | An interactive graph. Every line shows its basis: recorded, investigator-confirmed, system-derived or AI-suggested. People appear with their photograph or initials; click one to see their profile and links |
 | **Reports** | A 13-section PDF snapshot, hashed and labelled "investigation-support, not certified forensic" |
 | **Audit Log** | An append-only log of every upload, extraction, edit, analysis run, review and report |
 
@@ -47,7 +48,9 @@ cp .env.example .env          # first time only. Then edit .env:
 docker compose up -d --build  # db + backend + frontend
 ```
 
-Open **http://localhost:5173**, choose **Create New Account**, and enter an Investigator ID, your name and your email. Type the 6-digit code you receive to finish. Next time, enter your email or Investigator ID and choose **Send Verification Code**.
+Open **http://localhost:5173**, choose **Create New Account**, and enter an Investigator ID, your name, your email and a password. Type the 6-digit code you receive to finish. Next time, sign in with your email or Investigator ID and password.
+
+Accounts created before passwords were added have none yet: choose **Sign in with an email code instead**, then set a password in **Settings**.
 
 > Email not set up yet? In development, KATHAN prints the code to the backend log instead of sending it, and says so on screen:
 > `docker compose logs backend | grep "EMAIL NOT CONFIGURED"`
@@ -63,7 +66,7 @@ docker compose down -v            # stop AND delete the database + frontend pack
 
 ## Email sign-in codes (Gmail)
 
-Investigators sign in with a one-time code sent by email. To send real emails with a Gmail account:
+Emailed one-time codes confirm a new account, reset a forgotten password, and let investigators sign in without a password. To send real emails with a Gmail account:
 
 1. Turn on **2-Step Verification** for the Google account.
 2. Create an **App Password** at https://myaccount.google.com/apppasswords (16 characters).
@@ -78,6 +81,8 @@ Investigators sign in with a one-time code sent by email. To send real emails wi
 4. Run `docker compose up -d --force-recreate backend`.
 
 Codes expire after 5 minutes and work only once. After 5 wrong tries the code is locked, a new code can be requested after 60 seconds, and only a keyed hash of each code is stored. Every sign-up and sign-in appears in the Audit Log. When `APP_ENV=production`, the server refuses to fall back to the log.
+
+Passwords must have at least 10 characters and must not contain the investigator's name, email or ID. Only a salted hash is stored (PBKDF2-SHA256, 600,000 rounds). After 5 wrong passwords in a row, password sign-in for that account pauses for 15 minutes (an emailed code still works), and online one network can make at most 60 password attempts an hour. Changing or resetting a password signs the account out on every other device.
 
 ## Configuring AI services (optional)
 
@@ -159,7 +164,7 @@ docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (111 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (141 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 
@@ -199,6 +204,7 @@ KATHAN/
 - Wi-Fi records give no coordinates, so they support claims only through the investigator-named network (e.g. "home").
 - Without an LLM key, claim extraction uses simple sentence patterns. Review the claims before running analysis.
 - Only claims about the speaker are compared automatically. Claims about other people or objects, and negated arrivals, departures and phone on/off events, are marked Unverifiable for manual review.
+- A person's photograph is a reference picture, not evidence: only the cleaned copy is kept. Put photographs that are evidence in the Evidence Vault, where originals are preserved and hashed.
 - The synthetic demonstration case is shared with every investigator (as Editor). All other cases are private to their members.
 - Case IDs are unique across the whole system, so trying to reuse one shows that it is taken (but nothing about the case).
 - Anyone with an email address can create an account unless `ALLOWED_EMAIL_DOMAINS` is set in `.env`.

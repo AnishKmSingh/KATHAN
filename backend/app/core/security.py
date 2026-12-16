@@ -1,8 +1,8 @@
 """Password hashing and signed session tokens.
 
 Passwords use PBKDF2-HMAC-SHA256 from the Python standard library.
-Sessions are short-lived JWTs signed with SECRET_KEY. This is deliberately
-simple for the hackathon MVP; it can be replaced by an identity provider later.
+(OWASP's recommended 600,000 iterations; older hashes keep their own count).
+Sessions are short-lived JWTs signed with SECRET_KEY.
 """
 
 import base64
@@ -18,7 +18,8 @@ import jwt
 from app.core.config import get_settings
 
 _ALGORITHM = "HS256"
-_PBKDF2_ITERATIONS = 390_000
+_PBKDF2_ITERATIONS = 600_000
+NO_PASSWORD = "!"  # stored instead of a hash: the account has no password
 
 
 class TokenError(Exception):
@@ -30,6 +31,7 @@ class SessionToken:
     user_id: str
     session_id: str
     expires_at: datetime
+    version: int = 0  # the account's session_version when the token was made (0 in older tokens)
 
 
 def hash_password(password: str) -> str:
@@ -38,6 +40,10 @@ def hash_password(password: str) -> str:
     return "pbkdf2_sha256${}${}${}".format(
         _PBKDF2_ITERATIONS, base64.b64encode(salt).decode(), base64.b64encode(digest).decode()
     )
+
+
+def has_password(stored: str | None) -> bool:
+    return bool(stored) and stored.startswith("pbkdf2_sha256$")
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -58,10 +64,10 @@ def _secret() -> str:
     return secret
 
 
-def create_access_token(user_id: str) -> tuple[str, datetime]:
+def create_access_token(user_id: str, version: int = 0) -> tuple[str, datetime]:
     settings = get_settings()
     expires = datetime.now(UTC) + timedelta(minutes=settings.access_token_minutes)
-    token = jwt.encode({"sub": user_id, "jti": str(uuid.uuid4()), "exp": expires}, _secret(), algorithm=_ALGORITHM)
+    token = jwt.encode({"sub": user_id, "jti": str(uuid.uuid4()), "ver": version, "exp": expires}, _secret(), algorithm=_ALGORITHM)
     return token, expires
 
 
@@ -70,4 +76,5 @@ def decode_access_token(token: str) -> SessionToken:
         payload = jwt.decode(token, _secret(), algorithms=[_ALGORITHM], options={"require": ["sub", "jti", "exp"]})
     except jwt.PyJWTError as exc:
         raise TokenError(str(exc)) from exc
-    return SessionToken(payload["sub"], payload["jti"], datetime.fromtimestamp(payload["exp"], UTC))
+    version = payload.get("ver", 0)
+    return SessionToken(payload["sub"], payload["jti"], datetime.fromtimestamp(payload["exp"], UTC), version if isinstance(version, int) else -1)

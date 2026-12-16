@@ -1,6 +1,8 @@
-"""Email one-time codes: sign-up, sign-in and confirming that a case may be deleted.
+"""Email one-time codes: sign-up, sign-in, password reset and confirming that a case may be deleted.
 
 Flow: request (sign-up details or an ID/email) -> a 6-digit code is emailed -> verify -> session.
+After sign-up investigators normally use their password (services/passwords.py); a code is still
+how they confirm their email once, sign in without a password, and reset a forgotten one.
 Security: only an HMAC of the code is stored; codes expire, are single-use, allow a limited number
 of attempts, and can only be re-sent after a cool-down. Every sign-up and sign-in is audited.
 """
@@ -24,6 +26,7 @@ HOURLY_LIMIT = 10
 # Purposes of codes that confirm a deletion. They never sign anyone in.
 CASE_DELETE = "case_del"
 CASE_ERASE = "case_wipe"
+PASSWORD_RESET = "pw_reset"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -96,7 +99,7 @@ def _issue(db: Session, *, purpose: str, email: str, name: str, case_number: str
     return challenge
 
 
-def request_signup(db: Session, investigator_id: str, full_name: str, email: str) -> OtpChallenge:
+def request_signup(db: Session, investigator_id: str, full_name: str, email: str, password_hash: str | None = None) -> OtpChallenge:
     email = normalize_email(email)
     investigator_id = normalize_investigator_id(investigator_id)
     full_name = " ".join(full_name.split())
@@ -110,10 +113,13 @@ def request_signup(db: Session, investigator_id: str, full_name: str, email: str
         raise ConflictError("An investigator account already uses this email. Sign in instead.")
     if db.scalar(select(User.id).where(func.upper(User.badge_id) == investigator_id)):
         raise ConflictError("This Investigator ID is already registered. Sign in instead.")
-    return _issue(db, purpose="signup", email=email, name=full_name, investigator_id=investigator_id, full_name=full_name)
+    return _issue(
+        db, purpose="signup", email=email, name=full_name, investigator_id=investigator_id, full_name=full_name, password_hash=password_hash
+    )
 
 
-def request_login(db: Session, identifier: str) -> OtpChallenge:
+def request_login(db: Session, identifier: str, purpose: str = "login") -> OtpChallenge:
+    """A code to sign in, or (purpose=pw_reset) to choose a new password."""
     ident = identifier.strip()
     if "@" in ident:
         user = db.scalar(select(User).where(User.email == normalize_email(ident)))
@@ -123,7 +129,7 @@ def request_login(db: Session, identifier: str) -> OtpChallenge:
         raise NotFoundError("No investigator account matches that ID or email. Create an account first.")
     if user.is_demo or not user.is_active:
         raise OtpError("This account cannot sign in.")
-    return _issue(db, purpose="login", email=user.email, name=user.full_name, user_id=user.id)
+    return _issue(db, purpose=purpose, email=user.email, name=user.full_name, user_id=user.id)
 
 
 def request_case_code(db: Session, user: User, case: Case, purpose: str) -> OtpChallenge:
@@ -157,10 +163,19 @@ def _check_code(db: Session, ch: OtpChallenge, code: str) -> None:
     ch.consumed_at = utcnow()
 
 
-def verify(db: Session, challenge_id: str, code: str) -> User:
-    """Check a sign-up or sign-in code and return the investigator."""
+def challenge_user(db: Session, challenge_id: str, purpose: str) -> User | None:
+    """The investigator an unused code was sent to, without checking or using up the code."""
     ch = db.get(OtpChallenge, challenge_id)
-    if ch is None or ch.purpose not in ("signup", "login"):
+    if ch is None or ch.purpose != purpose or ch.consumed_at is not None or not ch.user_id:
+        return None
+    return db.get(User, ch.user_id)
+
+
+def verify(db: Session, challenge_id: str, code: str, purpose: str | None = None) -> User:
+    """Check a sign-up or sign-in code (or, with purpose=pw_reset, a reset code) and return the investigator."""
+    ch = db.get(OtpChallenge, challenge_id)
+    allowed = (purpose,) if purpose else ("signup", "login")
+    if ch is None or ch.purpose not in allowed:
         raise OtpError("This code has expired or was already used. Request a new code.")
     _check_code(db, ch, code)
 
@@ -168,7 +183,11 @@ def verify(db: Session, challenge_id: str, code: str) -> User:
         if db.scalar(select(User.id).where((User.email == ch.email) | (func.upper(User.badge_id) == ch.investigator_id))):
             db.commit()
             raise ConflictError("This email or Investigator ID was registered meanwhile. Sign in instead.")
-        user = User(email=ch.email, full_name=ch.full_name or ch.email, badge_id=ch.investigator_id, role="Investigator")
+        user = User(
+            email=ch.email, full_name=ch.full_name or ch.email, badge_id=ch.investigator_id, role="Investigator",
+            password_hash=ch.password_hash or "!",
+        )
+        ch.password_hash = None
         db.add(user)
         db.flush()
         access.share_demo_case(db, user)

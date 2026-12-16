@@ -10,11 +10,13 @@ export interface User {
   is_demo: boolean
   last_login_at: string | null
   created_at: string
+  /** False for accounts that still sign in only with an email code. */
+  has_password: boolean
 }
 
 export interface OtpChallenge {
   challenge_id: string
-  purpose: 'signup' | 'login' | 'case_del' | 'case_wipe'
+  purpose: 'signup' | 'login' | 'pw_reset' | 'case_del' | 'case_wipe'
   email_masked: string
   expires_at: string
   resend_after_seconds: number
@@ -26,6 +28,7 @@ export interface SignupDetails {
   investigator_id: string
   full_name: string
   email: string
+  password: string
 }
 
 export interface TokenResponse {
@@ -97,6 +100,9 @@ export interface Person {
   phone_numbers: string[]
   device_ids: string[]
   notes: string
+  /** Set when a photograph exists; fetch it from GET /persons/{id}/photo (signed in). */
+  photo_updated_at: string | null
+  has_photo: boolean
 }
 
 export interface CaseLocation {

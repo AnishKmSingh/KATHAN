@@ -37,6 +37,8 @@ def get_current_user(db: DB, token: CurrentSession) -> User:
     user = db.get(User, token.user_id)
     if not user or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account not found or disabled.")
+    if token.version != user.session_version:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your password was changed. Please sign in again.")
     return user
 
 

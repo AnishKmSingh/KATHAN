@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     secret_key: SecretStr = SecretStr("")  # REQUIRED outside tests: signs session tokens
     access_token_minutes: int = 12 * 60
 
-    # ---- Email one-time codes (sign-up / sign-in) ----
+    # ---- Email one-time codes (confirm sign-up, reset a password, sign in without one) ----
     # Any SMTP server works; for Gmail use smtp.gmail.com, port 587, and a Google "App Password".
     smtp_host: str = ""
     smtp_port: int = 587
@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     otp_max_attempts: int = 5
     otp_resend_seconds: int = 60
     otp_requests_per_address_hour: int = 30  # per internet address, production only
+    # ---- Passwords (after the first sign-up, which is confirmed by email) ----
+    password_min_length: int = 10
+    login_max_failures: int = 5  # wrong passwords in a row before password sign-in pauses
+    login_lock_minutes: int = 15
+    login_attempts_per_address_hour: int = 60  # per internet address, production only
 
     # ---- Case deletion: days a deleted case stays restorable before it can be erased ----
     case_retention_days: int = Field(default=30, ge=0)
@@ -64,6 +69,7 @@ class Settings(BaseSettings):
     storage_dir: Path = PROJECT_ROOT / "storage"
     sample_data_dir: Path = PROJECT_ROOT / "sample_data"
     max_upload_mb: int = 25
+    max_photo_mb: int = 5  # person profile photographs
 
     # ---- AI claim extraction ----
     llm_provider: Literal["none", "openai", "gemini"] = "none"

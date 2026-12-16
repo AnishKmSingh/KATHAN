@@ -16,7 +16,7 @@ def start_session(db: Session, user: User, method: str) -> tuple[str, object]:
     user.last_login_at = utcnow()
     audit.record(db, action="user.login", summary=f"{user.full_name} signed in ({method})", user=user)
     db.commit()
-    return create_access_token(user.id)
+    return create_access_token(user.id, user.session_version)
 
 
 def end_session(db: Session, user: User, token: SessionToken) -> None:
