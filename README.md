@@ -45,6 +45,7 @@ You only need **Docker Desktop**.
 ```bash
 cp .env.example .env          # first time only. Then edit .env:
                               #   SECRET_KEY, POSTGRES_PASSWORD (and SMTP_* for email codes)
+docker volume create kathan_pgdata   # first time only: the database's protected storage
 docker compose up -d --build  # db + backend + frontend
 ```
 
@@ -61,8 +62,10 @@ When the backend starts, it runs the database migrations and seeds the synthetic
 docker compose ps                 # all three services should be running
 docker compose logs -f backend    # follow backend logs
 docker compose down               # stop (data is kept)
-docker compose down -v            # stop AND delete the database + frontend packages
+docker compose down -v            # same, and also deletes the frontend packages. The database is protected and kept
 ```
+
+The database lives in the Docker volume `kathan_pgdata`, marked *external* so that no `docker compose` command can delete it by accident. To erase all KATHAN data on purpose (this cannot be undone): `docker compose down && docker volume rm kathan_pgdata`.
 
 ## Email sign-in codes (Gmail)
 

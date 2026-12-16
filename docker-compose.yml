@@ -5,7 +5,12 @@
 #   Open the app:       http://localhost:5173
 #   Follow logs:        docker compose logs -f backend frontend
 #   Stop:               docker compose down        (data is kept in the "kathan_pgdata" volume)
-#   Reset database:     docker compose down -v     (DELETES all database data)
+#
+# The database volume is "external": Docker Compose never deletes it, not even with
+# `docker compose down -v`. On a new computer, create it once before the first start:
+#   docker volume create kathan_pgdata
+# To really erase all KATHAN data (cannot be undone):
+#   docker compose down && docker volume rm kathan_pgdata
 
 services:
   db:
@@ -61,4 +66,6 @@ services:
 
 volumes:
   pgdata:
+    name: kathan_pgdata
+    external: true # protected: `docker compose down -v` leaves it alone
   frontend_node_modules:
