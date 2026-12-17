@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Download, FileAudio, FileText, FileUp, FileVideo, Mic, Pencil, Plus, Sparkles, Type } from 'lucide-react'
+import { AlertTriangle, Check, Download, FileAudio, FileText, FileUp, FileVideo, Mic, Pencil, Plus, Settings2, Sparkles, Type } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -20,7 +20,7 @@ import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage, TRANSCRIPTION_TIMEOUT } from '@/lib/api'
-import { formatBytes, formatDate, formatDateTime, formatTime } from '@/lib/format'
+import { formatBytes, formatDate, formatDateTime, formatTime, isoToLocalInput, localInputToIso, tzAbbrev } from '@/lib/format'
 import { EVENT_TYPE_LABEL, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { ExtractionResult, StatementDetail, StatementSummary, SystemConfig } from '@/types/api'
@@ -33,7 +33,7 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
   const { caseData: c } = useCase()
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<'text' | 'file'>('text')
-  const [form, setForm] = useState({ title: '', person_id: '', text: '', reference_date: c.incident_date ?? '', language: 'en' })
+  const [form, setForm] = useState({ title: '', person_id: '', text: '', statement_date: '', reference_date: c.incident_date ?? '', language: 'en' })
   const [file, setFile] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const { busy, run } = useAction()
@@ -49,6 +49,8 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
       body.append('title', form.title)
       if (form.person_id) body.append('person_id', form.person_id)
       if (form.reference_date) body.append('reference_date', form.reference_date)
+      const recorded = localInputToIso(form.statement_date, c.timezone)
+      if (recorded) body.append('statement_date', recorded)
       if (form.language) body.append('language', form.language)
       if (mode === 'text') body.append('text', form.text)
       else if (file) body.append('file', file)
@@ -117,6 +119,9 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
             <Field label="Date the described events happened" hint="Used to place clock times like “11 PM” on a date. Marked as inferred.">
               <Input type="date" value={form.reference_date} onChange={set('reference_date')} />
             </Field>
+            <Field label={`Statement recorded on (optional, ${tzAbbrev(c.timezone)})`} hint="When the person gave this statement.">
+              <Input type="datetime-local" value={form.statement_date} onChange={set('statement_date')} />
+            </Field>
             <Field label="Language">
               <NativeSelect value={form.language} onChange={set('language')}>
                 <option value="en">English</option>
@@ -169,6 +174,116 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
               {busy && <Spinner />} Add statement
             </Button>
           </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Correct a statement's details. The text and the preserved original file are not changed here. */
+function EditStatementDialog({ st, onSaved }: { st: StatementDetail; onSaved: (data: StatementDetail, claimsAffected: boolean) => void }) {
+  const { caseData: c } = useCase()
+  const [open, setOpen] = useState(false)
+  const initial = () => ({
+    title: st.title,
+    person_id: st.person_id ?? '',
+    statement_date: isoToLocalInput(st.statement_date, c.timezone),
+    reference_date: st.reference_date ?? '',
+    language: st.language ?? '',
+  })
+  const [form, setForm] = useState(initial)
+  const { busy, run } = useAction()
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const was = initial()
+  // Claims carry the speaker and dates worked out at extraction, so these two changes need a re-extraction.
+  const claimsAffected = st.claims.length > 0 && (form.reference_date !== was.reference_date || form.person_id !== was.person_id)
+  const unchanged = (Object.keys(form) as (keyof typeof form)[]).every((k) => form[k] === was[k])
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void run(async () => {
+      try {
+        const { data } = await api.patch<StatementDetail>(`/statements/${st.id}`, {
+          title: form.title,
+          person_id: form.person_id || null,
+          statement_date: localInputToIso(form.statement_date, c.timezone),
+          reference_date: form.reference_date || null,
+          language: form.language || null,
+        })
+        setOpen(false)
+        onSaved(data, claimsAffected)
+      } catch (err) {
+        toast.error(errorMessage(err))
+      }
+    })
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) setForm(initial())
+        setOpen(o)
+      }}
+    >
+      <Button
+        size="sm"
+        variant="secondary"
+        onClick={() => {
+          setForm(initial())
+          setOpen(true)
+        }}
+      >
+        <Settings2 /> Edit details
+      </Button>
+      <DialogContent title="Edit statement details" description="Correct the title, who gave it, its dates or language. Each change is recorded in the audit log with its old and new value.">
+        <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+          <Field label="Title" className="sm:col-span-2">
+            <Input required maxLength={255} value={form.title} onChange={set('title')} />
+          </Field>
+          <Field label="Statement given by" className="sm:col-span-2">
+            <NativeSelect value={form.person_id} onChange={set('person_id')}>
+              <option value="">Not attributed</option>
+              {c.persons.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({personRoleLabel(p.role)})
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          <Field label="Date the described events happened" hint="Places clock times like “11 PM” on a date.">
+            <Input type="date" value={form.reference_date} onChange={set('reference_date')} />
+          </Field>
+          <Field label={`Statement recorded on (${tzAbbrev(c.timezone)})`} hint="When the person gave this statement.">
+            <Input type="datetime-local" value={form.statement_date} onChange={set('statement_date')} />
+          </Field>
+          <Field label="Language">
+            <NativeSelect value={form.language} onChange={set('language')}>
+              <option value="">Not set</option>
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+              {form.language && !['en', 'hi'].includes(form.language) && <option value={form.language}>{form.language}</option>}
+            </NativeSelect>
+          </Field>
+          {claimsAffected && (
+            <p className="flex gap-2 rounded-md bg-warn-soft px-3 py-2.5 text-[13px] leading-relaxed text-warn sm:col-span-2">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <span>
+                This statement already has {st.claims.length} claim(s), worked out with the old {form.person_id !== was.person_id ? 'speaker' : 'date'}. After saving, re-extract the claims so
+                they use the corrected details. Claims you have already reviewed are kept.
+              </span>
+            </p>
+          )}
+          <div className="sm:col-span-2">
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy || unchanged}>
+                {busy && <Spinner />} Save changes
+              </Button>
+            </DialogFooter>
+          </div>
         </form>
       </DialogContent>
     </Dialog>
@@ -270,7 +385,23 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
               </p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {canEdit && (
+              <EditStatementDialog
+                st={st}
+                onSaved={(data, claimsAffected) => {
+                  setData(data)
+                  onChanged()
+                  if (claimsAffected) {
+                    toast.success('Statement details saved', {
+                      description: 'Re-extract the claims so they use the corrected details.',
+                      action: { label: 'Re-extract', onClick: () => void runExtraction() },
+                      duration: 15000,
+                    })
+                  } else toast.success('Statement details saved')
+                }}
+              />
+            )}
             {st.original_filename && (
               <Button size="sm" variant="secondary" onClick={() => void downloadFile(`/statements/${st.id}/file`, st.original_filename ?? 'statement')}>
                 <Download /> Original

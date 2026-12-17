@@ -20,12 +20,15 @@ TimePrecision = Literal["exact", "approximate", "after", "before", "range", "uns
 
 
 class StatementUpdate(BaseModel):
+    """Fields an editor may correct. Sending null clears person_id, statement_date or reference_date."""
+
     title: str | None = Field(default=None, min_length=1, max_length=255)
     person_id: str | None = None
     text: str | None = Field(default=None, max_length=100_000)
     text_reviewed: bool | None = None
-    reference_date: date | None = None
-    language: str | None = None
+    statement_date: datetime | None = None  # when the statement was given / recorded
+    reference_date: date | None = None  # the day the described events happened
+    language: str | None = Field(default=None, max_length=20)
 
 
 class ClaimOut(ORMModel):

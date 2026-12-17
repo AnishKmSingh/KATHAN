@@ -4,8 +4,8 @@ The original file is preserved as uploaded; extracted text is stored separately
 and can be reviewed/corrected by the investigator without touching the original.
 """
 
-from datetime import date, datetime
-from typing import BinaryIO
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, BinaryIO
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -16,6 +16,7 @@ from app.ai import transcription
 from app.core.config import get_settings
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.core.timeutil import get_zone
+from app.db.base import utcnow
 from app.models import Case, Claim, Location, Person, Statement, User
 from app.schemas.statements import ClaimReview, ClaimUpdate, StatementUpdate
 from app.services import access, audit, storage
@@ -101,6 +102,7 @@ def create_statement(
         )
     if language and len(language) > 20:
         raise ValidationFailed("Language must be a short code such as 'en' or 'hi'.")
+    statement_date = _check_dates(statement_date, reference_date)
     statement = Statement(
         case_id=case.id,
         person_id=person_id,
@@ -212,11 +214,59 @@ def retry_transcription(db: Session, statement: Statement, user: User) -> Statem
     return statement
 
 
+def _check_dates(statement_date: datetime | None, reference_date: date | None) -> datetime | None:
+    """Dates cannot lie in the future. A date-time without a zone is taken as UTC."""
+    now = utcnow()
+    if statement_date is not None:
+        if statement_date.tzinfo is None:
+            statement_date = statement_date.replace(tzinfo=timezone.utc)
+        if statement_date > now + timedelta(minutes=5):
+            raise ValidationFailed("The date the statement was recorded cannot be in the future.")
+    if reference_date is not None and reference_date > (now + timedelta(days=1)).date():
+        raise ValidationFailed("The date of the events cannot be in the future.")
+    if statement_date and reference_date and reference_date > (statement_date + timedelta(days=1)).date():
+        raise ValidationFailed("The events cannot be after the date the statement was recorded.")
+    return statement_date
+
+
+# Fields whose old and new values are kept in the audit log when corrected.
+_AUDITED_FIELDS = ("title", "person_id", "statement_date", "reference_date", "language")
+
+
+def _audit_value(db: Session, key: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if key == "person_id":
+        person = db.get(Person, value)
+        return person.name if person else value
+    return value.isoformat() if isinstance(value, date | datetime) else value
+
+
 def update_statement(db: Session, statement: Statement, data: StatementUpdate, user: User) -> Statement:
     changes = data.model_dump(exclude_unset=True)
     case = db.get(Case, statement.case_id)
+    if "title" in changes:
+        if changes["title"] is None or not changes["title"].strip():
+            raise ValidationFailed("A statement title is required.")
+        changes["title"] = changes["title"].strip()
     if "person_id" in changes and case:
         _check_person(db, case, changes["person_id"])
+    if "statement_date" in changes or "reference_date" in changes:
+        changes["statement_date"] = _check_dates(
+            changes.get("statement_date", statement.statement_date),
+            changes.get("reference_date", statement.reference_date),
+        )
+        if "statement_date" not in data.model_fields_set:
+            changes.pop("statement_date")
+    # Keep only fields that really change, with their old and new values for the audit log.
+    corrected = {
+        k: {"before": _audit_value(db, k, getattr(statement, k)), "after": _audit_value(db, k, changes[k])}
+        for k in _AUDITED_FIELDS
+        if k in changes and changes[k] != getattr(statement, k)
+    }
+    for k in _AUDITED_FIELDS:
+        if k in changes and k not in corrected:
+            changes.pop(k)
     if "text" in changes and changes["text"] is not None and changes["text"].strip() != statement.text:
         statement.text = changes.pop("text").strip()
         if statement.text_status in {"pending", "failed"}:
@@ -236,6 +286,7 @@ def update_statement(db: Session, statement: Statement, data: StatementUpdate, u
         case_id=statement.case_id,
         entity_type="statement",
         entity_id=statement.id,
+        details={"changes": corrected} if corrected else None,
     )
     db.commit()
     db.refresh(statement)
