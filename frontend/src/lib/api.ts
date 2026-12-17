@@ -7,6 +7,9 @@ export const api = axios.create({
   timeout: 120_000,
 })
 
+/** A 200 MB video can take a long time to upload on a slow connection. */
+export const VIDEO_UPLOAD_TIMEOUT = 30 * 60_000
+
 /** Transcribing a long recording can take minutes; the server itself gives up after five. */
 export const TRANSCRIPTION_TIMEOUT = 330_000
 

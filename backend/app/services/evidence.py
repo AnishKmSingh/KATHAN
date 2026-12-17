@@ -4,27 +4,42 @@ Original files are stored once (hashed) and parsed into EvidenceRecord rows.
 Parsing never modifies the stored file. Records are imported data, not AI output.
 """
 
-from typing import BinaryIO
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import PurePath
+from typing import Any, BinaryIO
 
 from pypdf import PdfReader
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import NotFoundError, ValidationFailed
 from app.evidence.parsers import EvidenceParseError, load_rows, parse_rows
 from app.models import Case, EvidenceItem, EvidenceRecord, User
 from app.services import access, audit, storage
 
-EVIDENCE_EXT = {"csv", "json", "txt", "pdf"}
-CATEGORIES = {"gps", "call", "wifi", "device", "cctv", "other"}
+RECORD_EXT = {"csv", "json", "txt", "pdf"}
+VIDEO_EXT = {"mp4"}
+EVIDENCE_EXT = RECORD_EXT | VIDEO_EXT
+CATEGORIES = {"gps", "call", "wifi", "device", "cctv", "video", "other"}
 CATEGORY_LABELS = {
     "gps": "GPS / location records",
     "call": "Call detail records (CDR)",
     "wifi": "Wi-Fi connection logs",
     "device": "Device activity logs",
     "cctv": "CCTV metadata",
+    "video": "CCTV / video",
     "other": "Other records",
 }
+
+
+def _looks_like_mp4(stream: BinaryIO) -> bool:
+    """An MP4 file starts with an 'ftyp' box: 4 bytes of size, then b'ftyp'. Reads, then rewinds."""
+    head = stream.read(12)
+    stream.seek(0)
+    return len(head) >= 12 and head[4:8] == b"ftyp"
 
 
 def get_item(db: Session, item_id: str, user: User, role: str = "viewer") -> EvidenceItem:
@@ -104,12 +119,38 @@ def upload_evidence(
     title: str | None,
     source_description: str,
     is_synthetic: bool = False,
+    camera_id: str | None = None,
+    camera_location: str | None = None,
+    recording_started_at: datetime | None = None,
 ) -> EvidenceItem:
     if category not in CATEGORIES:
         raise ValidationFailed(f"Unknown evidence category '{category}'.")
     if title and len(title.strip()) > 255:
         raise ValidationFailed(f"The evidence title is too long ({len(title.strip())} characters; maximum 255).")
-    stored = storage.save_upload(file, filename, case.id, "evidence", EVIDENCE_EXT)
+    is_video = storage.file_extension(filename) in VIDEO_EXT
+    if is_video != (category == "video"):
+        raise ValidationFailed(
+            "Upload MP4 video files under 'CCTV / video'."
+            if is_video
+            else "'CCTV / video' accepts MP4 files only. Upload CCTV event lists (CSV or JSON) under 'CCTV metadata'."
+        )
+    if is_video and not _looks_like_mp4(file):
+        raise ValidationFailed("This file is not a valid MP4 video, although its name ends in .mp4.")
+    if camera_id and len(camera_id.strip()) > 100:
+        raise ValidationFailed("The camera ID is too long (maximum 100 characters).")
+    if camera_location and len(camera_location.strip()) > 255:
+        raise ValidationFailed("The camera location is too long (maximum 255 characters).")
+    if recording_started_at and recording_started_at.tzinfo is None:
+        recording_started_at = recording_started_at.replace(tzinfo=timezone.utc)
+    settings = get_settings()
+    stored = storage.save_upload(
+        file,
+        filename,
+        case.id,
+        "evidence",
+        VIDEO_EXT if is_video else RECORD_EXT,
+        max_mb=settings.max_video_mb if is_video else settings.max_upload_mb,
+    )
     duplicate = db.scalar(
         select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.sha256 == stored.sha256)
     )
@@ -122,7 +163,10 @@ def upload_evidence(
         original_filename=stored.original_filename,
         stored_path=stored.relative_path,
         file_type=stored.extension,
-        mime_type=mime_type,
+        mime_type="video/mp4" if is_video else mime_type,
+        camera_id=(camera_id or "").strip() or None,
+        camera_location=(camera_location or "").strip() or None,
+        recording_started_at=recording_started_at,
         file_size=stored.size,
         sha256=stored.sha256,
         is_synthetic=is_synthetic,
@@ -161,6 +205,15 @@ def upload_evidence(
 def _process(db: Session, item: EvidenceItem, case: Case) -> None:
     path = storage.absolute_path(item.stored_path)
     notes = list(item.processing_notes)
+    if item.file_type in VIDEO_EXT:
+        # Video is kept exactly as uploaded. KATHAN does not analyse what the video shows.
+        notes.append(
+            "Video stored unchanged for viewing. Its content is not analysed. CCTV event records whose "
+            "video_filename matches this file name are linked to it."
+        )
+        item.processing_status = "stored_only"
+        item.processing_notes = notes
+        return
     if item.file_type in {"txt", "pdf"}:
         try:
             if item.file_type == "txt":
@@ -214,3 +267,83 @@ def _process(db: Session, item: EvidenceItem, case: Case) -> None:
     else:
         item.processing_status = "processed"
     item.processing_notes = notes
+
+
+# ---- video ↔ CCTV event records ------------------------------------------------
+# A CCTV metadata row names its recording in a `video_filename` column. It is linked to the
+# video evidence with the same original file name in the same case. The link is worked out
+# when it is needed, so it works whichever file was uploaded first.
+
+
+def _norm_key(key: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(key).strip().lower()).strip("_")
+
+
+def raw_value(record: EvidenceRecord, name: str) -> Any:
+    for key, value in (record.raw or {}).items():
+        if _norm_key(key) == name and value not in (None, "", "nan"):
+            return value
+    return None
+
+
+def _file_key(name: Any) -> str | None:
+    if name is None:
+        return None
+    base = PurePath(str(name).strip().replace("\\", "/")).name.strip().lower()
+    return base or None
+
+
+def _offset(record: EvidenceRecord, video: EvidenceItem) -> float | None:
+    """Seconds into the video: the row's offset_seconds, else its time minus the recording start."""
+    value = raw_value(record, "offset_seconds")
+    try:
+        if value is not None:
+            seconds = float(value)
+            return seconds if seconds >= 0 else None
+    except (TypeError, ValueError):
+        pass
+    if video.recording_started_at and record.timestamp:
+        seconds = (record.timestamp - video.recording_started_at).total_seconds()
+        return seconds if seconds >= 0 else None
+    return None
+
+
+@dataclass
+class VideoLink:
+    video: EvidenceItem
+    offset_seconds: float | None
+
+
+def video_links(db: Session, case_id: str) -> dict[str, VideoLink]:
+    """record id -> the video it points to, for every linked CCTV record of the case."""
+    videos: dict[str, EvidenceItem] = {}
+    for v in db.scalars(
+        select(EvidenceItem)
+        .where(EvidenceItem.case_id == case_id, EvidenceItem.category == "video")
+        .order_by(EvidenceItem.created_at)
+    ):
+        key = _file_key(v.original_filename)
+        if key:
+            videos[key] = v  # if the same name was uploaded twice, the latest upload wins
+    if not videos:
+        return {}
+    links: dict[str, VideoLink] = {}
+    for r in db.scalars(
+        select(EvidenceRecord).where(EvidenceRecord.case_id == case_id, EvidenceRecord.record_type == "cctv")
+    ):
+        video = videos.get(_file_key(raw_value(r, "video_filename")) or "")
+        if video:
+            links[r.id] = VideoLink(video, _offset(r, video))
+    return links
+
+
+def linked_events(db: Session, video: EvidenceItem) -> list[tuple[EvidenceRecord, float | None]]:
+    """The CCTV event records that point to this video, in time order."""
+    links = video_links(db, video.case_id)
+    ids = [rid for rid, link in links.items() if link.video.id == video.id]
+    if not ids:
+        return []
+    records = db.scalars(select(EvidenceRecord).where(EvidenceRecord.id.in_(ids)))
+    out = [(r, links[r.id].offset_seconds) for r in records]
+    out.sort(key=lambda x: (x[1] is None, x[1] or 0, x[0].timestamp or datetime.min.replace(tzinfo=timezone.utc)))
+    return out

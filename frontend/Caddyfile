@@ -15,9 +15,10 @@
 	header @https Strict-Transport-Security "max-age=31536000"
 
 	handle /api/* {
-		# A little above MAX_UPLOAD_MB (25 MB); the backend enforces the exact limit.
+		# A little above MAX_VIDEO_MB (200 MB, MP4 video evidence); the backend enforces
+		# the exact limits (25 MB for other files).
 		request_body {
-			max_size 30MB
+			max_size 210MB
 		}
 		header Cache-Control no-store
 		reverse_proxy backend:8000

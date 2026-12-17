@@ -13,6 +13,7 @@ from app.correlation.engine import latest_run
 from app.models import Case, Claim, EvidenceItem, EvidenceRecord, Finding, FindingEvidence, Statement
 from app.schemas.misc import TimelineEvent, TimelineOut
 from app.services.describe import RECORD_TYPE_LABELS, describe_record
+from app.services.evidence import video_links
 
 
 def build_timeline(db: Session, case: Case) -> TimelineOut:
@@ -59,10 +60,15 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
         )
 
     items = {i.id: i for i in db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id))}
+    videos = video_links(db, case.id)
     for r in db.scalars(
         select(EvidenceRecord).where(EvidenceRecord.case_id == case.id, EvidenceRecord.timestamp.is_not(None))
     ):
         item = items[r.evidence_item_id]
+        source_ref: dict = {"evidence_item_id": item.id, "record_id": r.id, "row_index": r.row_index}
+        if link := videos.get(r.id):
+            # A CCTV event whose video_filename names an uploaded video: open it at this moment.
+            source_ref |= {"video_item_id": link.video.id, "video_offset_seconds": link.offset_seconds}
         events.append(
             TimelineEvent(
                 id=r.id,
@@ -76,7 +82,7 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
                 label=describe_record(r),
                 detail=RECORD_TYPE_LABELS.get(r.record_type, "Record"),
                 source_label=f"{item.evidence_code} · {item.original_filename} · row {r.row_index}",
-                source_ref={"evidence_item_id": item.id, "record_id": r.id, "row_index": r.row_index},
+                source_ref=source_ref,
                 finding_statuses=record_status.get(r.id, []),
                 is_synthetic=item.is_synthetic,
             )

@@ -1,14 +1,14 @@
-import { ExternalLink, GanttChart, Maximize2, ZoomIn, ZoomOut } from 'lucide-react'
+import { ExternalLink, GanttChart, Maximize2, Play, ZoomIn, ZoomOut } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { CategoryIcon, EmptyState, ErrorState, LoadingBlock, MethodBadge, ProvenanceBadge, SyntheticBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/menu'
 import { Badge, Card, Input } from '@/components/ui/primitives'
-import { RecordSheet } from '@/features/evidence/components'
+import { EvidenceSheet, RecordSheet } from '@/features/evidence/components'
 import { useApi } from '@/hooks/useApi'
 import { api } from '@/lib/api'
-import { formatDate, formatDateTime, formatTime, localInputToIso } from '@/lib/format'
+import { formatDate, formatDateTime, formatTime, localInputToIso, videoTime } from '@/lib/format'
 import { CATEGORY_LABEL, FINDING_STATUS, PRECISION_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { FindingStatus, TimelineData, TimelineEvent } from '@/types/api'
@@ -46,6 +46,16 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
   const [to, setTo] = useState('')
   const [selected, setSelected] = useState<TimelineEvent | null>(null)
   const [recordId, setRecordId] = useState<string | null>(null)
+  const [video, setVideo] = useState<{ id: string; at?: number } | null>(null)
+
+  // A CCTV event linked to an uploaded video opens that video at the event's moment.
+  const videoOf = (e: TimelineEvent) =>
+    e.source_ref.video_item_id ? { id: String(e.source_ref.video_item_id), at: typeof e.source_ref.video_offset_seconds === 'number' ? e.source_ref.video_offset_seconds : undefined } : null
+  const select = (e: TimelineEvent) => {
+    setSelected(e)
+    const v = videoOf(e)
+    if (v) setVideo(v)
+  }
 
   const events = useMemo(() => {
     if (!data) return []
@@ -212,7 +222,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
                         return (
                           <Tooltip key={e.id} content={<span><b>{formatTime(e.start, timezone, true)}</b> · {e.label}</span>}>
                             <button
-                              onClick={() => setSelected(e)}
+                              onClick={() => select(e)}
                               className={cn('absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-brand transition-transform hover:scale-125', st && RING[st], isSel && 'scale-150')}
                               style={{ left }}
                               aria-label={e.label}
@@ -238,7 +248,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
                       return (
                         <Tooltip key={e.id} content={<span><b>{PRECISION_LABEL[e.precision]}</b> · {e.label}{e.time_inferred ? ' (time inferred)' : ''}</span>}>
                           <button
-                            onClick={() => setSelected(e)}
+                            onClick={() => select(e)}
                             className={cn(
                               'absolute top-1/2 flex h-6 -translate-y-1/2 items-center overflow-hidden rounded px-1.5 text-left text-[10.5px] font-semibold',
                               e.time_inferred ? 'border border-dashed border-ai bg-ai-soft text-ai' : 'border border-ink/25 bg-ink/[0.07] text-ink',
@@ -286,9 +296,16 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
               </p>
             </div>
             {selected.kind === 'record' ? (
-              <Button size="sm" variant="secondary" onClick={() => setRecordId(String(selected.source_ref.record_id))}>
-                <ExternalLink /> Inspect source record
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {videoOf(selected) && (
+                  <Button size="sm" onClick={() => setVideo(videoOf(selected))}>
+                    <Play /> Play video{videoOf(selected)?.at !== undefined && ` at ${videoTime(videoOf(selected)?.at ?? 0)}`}
+                  </Button>
+                )}
+                <Button size="sm" variant="secondary" onClick={() => setRecordId(String(selected.source_ref.record_id))}>
+                  <ExternalLink /> Inspect source record
+                </Button>
+              </div>
             ) : (
               <Button size="sm" variant="secondary" asChild>
                 <Link to={`/cases/${caseId}/statements?id=${selected.source_ref.statement_id}`}>
@@ -308,7 +325,7 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
             const st = statusOf(e)
             return (
               <li key={e.id}>
-                <button onClick={() => setSelected(e)} className={cn('flex w-full items-start gap-4 px-4 py-2.5 text-left hover:bg-canvas', selected?.id === e.id && 'bg-brand-soft/40')}>
+                <button onClick={() => select(e)} className={cn('flex w-full items-start gap-4 px-4 py-2.5 text-left hover:bg-canvas', selected?.id === e.id && 'bg-brand-soft/40')}>
                   <span className={cn('w-36 shrink-0 tabular text-[13px]', e.time_inferred ? 'text-ai' : 'text-ink')}>
                     {e.kind === 'claim' && e.precision !== 'exact' ? (e.precision === 'approximate' ? '≈ ' : `${e.precision} `) : ''}
                     {formatDateTime(e.start, timezone, { seconds: e.kind === 'record' })}
@@ -331,6 +348,8 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
         </p>
       )}
       <RecordSheet recordId={recordId} tz={timezone} onClose={() => setRecordId(null)} />
+      {/* key: reopening the same video at another event starts the player again at that moment */}
+      <EvidenceSheet key={video ? `${video.id}@${video.at ?? ''}` : 'none'} itemId={video?.id ?? null} startAt={video?.at} tz={timezone} onClose={() => setVideo(null)} />
     </div>
   )
 }

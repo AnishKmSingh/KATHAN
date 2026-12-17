@@ -76,5 +76,40 @@ def decode_access_token(token: str) -> SessionToken:
         payload = jwt.decode(token, _secret(), algorithms=[_ALGORITHM], options={"require": ["sub", "jti", "exp"]})
     except jwt.PyJWTError as exc:
         raise TokenError(str(exc)) from exc
+    if "typ" in payload:  # a media link is not a sign-in token
+        raise TokenError("Not a session token.")
     version = payload.get("ver", 0)
     return SessionToken(payload["sub"], payload["jti"], datetime.fromtimestamp(payload["exp"], UTC), version if isinstance(version, int) else -1)
+
+
+# ---- video playback links ----------------------------------------------------
+# A <video> element cannot send the Authorization header, so the player gets a short-lived
+# link token instead. It names one evidence item, one investigator and their sign-in session;
+# the server still checks case access, sign-out and password changes on every request.
+
+
+@dataclass(frozen=True)
+class MediaToken:
+    user_id: str
+    item_id: str
+    session_id: str
+    version: int
+
+
+def create_media_token(user_id: str, item_id: str, session_id: str, version: int) -> tuple[str, datetime]:
+    expires = datetime.now(UTC) + timedelta(minutes=get_settings().media_link_minutes)
+    payload = {"typ": "media", "sub": user_id, "item": item_id, "sid": session_id, "ver": version, "exp": expires}
+    return jwt.encode(payload, _secret(), algorithm=_ALGORITHM), expires
+
+
+def decode_media_token(token: str, item_id: str) -> MediaToken:
+    try:
+        payload = jwt.decode(
+            token, _secret(), algorithms=[_ALGORITHM], options={"require": ["typ", "sub", "item", "sid", "exp"]}
+        )
+    except jwt.PyJWTError as exc:
+        raise TokenError(str(exc)) from exc
+    if payload["typ"] != "media" or payload["item"] != item_id:
+        raise TokenError("This link is for another file.")
+    version = payload.get("ver", 0)
+    return MediaToken(payload["sub"], payload["item"], payload["sid"], version if isinstance(version, int) else -1)

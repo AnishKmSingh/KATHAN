@@ -31,7 +31,7 @@ CATEGORY_RECORD_TYPE = {
 ALIASES: dict[str, list[str]] = {
     "timestamp": ["timestamp", "datetime", "date_time", "event_time", "time_stamp", "recorded_at", "start_time",
                   "call_start", "start", "time_utc", "time"],
-    "date": ["date", "call_date", "event_date"],
+    "date": ["date", "call_date", "event_date", "recording_date"],
     "device_id": ["device_id", "device", "imei", "handset_id", "device_identifier", "msisdn_device"],
     "latitude": ["latitude", "lat"],
     "longitude": ["longitude", "lon", "lng", "long"],
@@ -43,7 +43,7 @@ ALIASES: dict[str, list[str]] = {
     "duration_seconds": ["duration_seconds", "duration_s", "duration", "call_duration"],
     "kind": ["record_type", "service", "type", "event_type"],
     "event": ["event", "action", "activity", "detection", "connection_event"],
-    "description": ["description", "detail", "details", "notes", "remarks", "summary"],
+    "description": ["description", "event_description", "detail", "details", "notes", "remarks", "summary"],
     "ssid": ["ssid", "network_name", "wifi_ssid"],
     "bssid": ["bssid", "mac", "access_point"],
     "camera_id": ["camera_id", "camera", "cam_id"],

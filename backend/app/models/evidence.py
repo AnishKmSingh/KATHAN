@@ -14,13 +14,13 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
 
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     evidence_code: Mapped[str] = mapped_column(String(20))  # e.g. EV-001 (unique within case)
-    category: Mapped[str] = mapped_column(String(30), index=True)  # gps | call | wifi | device | cctv | other
+    category: Mapped[str] = mapped_column(String(30), index=True)  # gps | call | wifi | device | cctv | video | other
     title: Mapped[str] = mapped_column(String(255))
     source_description: Mapped[str] = mapped_column(Text, default="")
 
     original_filename: Mapped[str] = mapped_column(String(255))
     stored_path: Mapped[str] = mapped_column(String(500))
-    file_type: Mapped[str] = mapped_column(String(20))  # csv | json | txt | pdf
+    file_type: Mapped[str] = mapped_column(String(20))  # csv | json | txt | pdf | mp4
     mime_type: Mapped[str | None] = mapped_column(String(120))
     file_size: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
@@ -33,6 +33,11 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
     earliest_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     latest_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     text_preview: Mapped[str | None] = mapped_column(Text)
+
+    # Optional details of a video recording, as entered by the investigator.
+    camera_id: Mapped[str | None] = mapped_column(String(100))
+    camera_location: Mapped[str | None] = mapped_column(String(255))
+    recording_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
     uploaded_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

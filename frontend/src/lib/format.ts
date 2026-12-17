@@ -113,3 +113,12 @@ export function isoToLocalInput(iso: string | null | undefined, tz: string): str
 export function count(n: number, noun: string) {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
+
+/** "mm:ss" or "h:mm:ss" for a position in a video. */
+export function videoTime(seconds: number) {
+  const s = Math.floor(seconds)
+  const h = Math.floor(s / 3600)
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')
+  const ss = String(s % 60).padStart(2, '0')
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
+}

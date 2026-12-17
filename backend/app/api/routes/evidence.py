@@ -1,9 +1,22 @@
-from fastapi import APIRouter, File, Form, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from datetime import datetime
 
-from app.api.deps import DB, AnalystCase, CurrentUser, ViewCase
-from app.models import Case, User
-from app.schemas.evidence import EvidenceItemDetail, EvidenceItemOut, EvidenceRecordOut, EvidenceRecordPage, RecordWithSource
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+
+from app.api.deps import DB, AnalystCase, CurrentSession, CurrentUser, ViewCase
+from app.core.errors import NotFoundError
+from app.core.security import TokenError, create_media_token, decode_media_token
+from app.models import Case, EvidenceItem, RevokedSession, User
+from app.schemas.evidence import (
+    EvidenceItemDetail,
+    EvidenceItemOut,
+    EvidenceRecordOut,
+    EvidenceRecordPage,
+    MediaLink,
+    RecordWithSource,
+    VideoEvent,
+)
 from app.services import analysis
 from app.services import evidence as svc
 from app.services import storage
@@ -47,6 +60,9 @@ def upload_evidence(
     category: str = Form(...),
     title: str | None = Form(None),
     source_description: str = Form(""),
+    camera_id: str | None = Form(None),
+    camera_location: str | None = Form(None),
+    recording_started_at: datetime | None = Form(None),
 ) -> EvidenceItemDetail:
     item = svc.upload_evidence(
         db,
@@ -58,6 +74,9 @@ def upload_evidence(
         category=category,
         title=title,
         source_description=source_description,
+        camera_id=camera_id,
+        camera_location=camera_location,
+        recording_started_at=recording_started_at,
     )
     return _out(db, item, detail=True)
 
@@ -84,6 +103,74 @@ def get_records(
 def download_evidence(item_id: str, db: DB, user: CurrentUser) -> FileResponse:
     item = svc.get_item(db, item_id, user)
     return FileResponse(storage.absolute_path(item.stored_path), filename=item.original_filename, media_type=item.mime_type)
+
+
+# ---- video playback -------------------------------------------------------------
+
+
+def _video(db, item_id: str, user: User) -> EvidenceItem:  # noqa: ANN001
+    item = svc.get_item(db, item_id, user)
+    if item.category != "video":
+        raise NotFoundError("This evidence item is not a video.")
+    return item
+
+
+@router.post("/evidence/{item_id}/media-link", response_model=MediaLink)
+def media_link(item_id: str, db: DB, user: CurrentUser, session: CurrentSession) -> MediaLink:
+    """A short-lived link for the video player, which cannot send the sign-in header."""
+    item = _video(db, item_id, user)
+    token, expires = create_media_token(user.id, item.id, session.session_id, user.session_version)
+    return MediaLink(token=token, expires_at=expires)
+
+
+@router.get("/evidence/{item_id}/media", include_in_schema=False)
+def stream_video(item_id: str, token: str, db: DB) -> FileResponse:
+    """Serve the stored video with HTTP range support, so the player can seek.
+
+    The link token is checked like a sign-in: signed out, password changed or case access
+    removed means no video, even before the link expires.
+    """
+    unauthorised = HTTPException(status.HTTP_401_UNAUTHORIZED, "This video link is not valid. Reopen the video.")
+    try:
+        media = decode_media_token(token, item_id)
+    except TokenError as exc:
+        raise unauthorised from exc
+    user = db.get(User, media.user_id)
+    if not user or not user.is_active or media.version != user.session_version or db.get(RevokedSession, media.session_id):
+        raise unauthorised
+    item = _video(db, item_id, user)
+    return FileResponse(
+        storage.absolute_path(item.stored_path),
+        media_type="video/mp4",
+        content_disposition_type="inline",
+        filename=item.original_filename,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/evidence/{item_id}/video-events", response_model=list[VideoEvent])
+def video_events(item_id: str, db: DB, user: CurrentUser) -> list[VideoEvent]:
+    """CCTV event records whose video_filename names this video."""
+    item = _video(db, item_id, user)
+    sources = dict(db.execute(select(EvidenceItem.id, EvidenceItem.evidence_code).where(EvidenceItem.case_id == item.case_id)).all())
+    out = []
+    for r, offset in svc.linked_events(db, item):
+        event_id = svc.raw_value(r, "event_id")
+        out.append(
+            VideoEvent(
+                record_id=r.id,
+                evidence_item_id=r.evidence_item_id,
+                evidence_code=sources.get(r.evidence_item_id, ""),
+                row_index=r.row_index,
+                timestamp=r.timestamp,
+                offset_seconds=offset,
+                event_id=str(event_id) if event_id is not None else None,
+                camera_id=r.device_id,
+                location=r.location_label,
+                description=r.description or r.event,
+            )
+        )
+    return out
 
 
 @router.get("/records/{record_id}", response_model=RecordWithSource)

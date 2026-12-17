@@ -1,5 +1,5 @@
-import { Download, FileUp, Search, ShieldCheck, Upload } from 'lucide-react'
-import { Fragment, useState, type FormEvent } from 'react'
+import { Download, FileUp, Play, Search, ShieldCheck, Upload } from 'lucide-react'
+import { Fragment, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { CategoryIcon, ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -7,43 +7,66 @@ import { Dialog, DialogContent, DialogFooter, SheetContent } from '@/components/
 import { Badge, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
-import { api, downloadFile, errorMessage } from '@/lib/api'
-import { formatBytes, formatDateTime } from '@/lib/format'
+import { api, downloadFile, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api'
+import { formatBytes, formatDateTime, localInputToIso, tzAbbrev, videoTime } from '@/lib/format'
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
-import type { CaseSummary, EvidenceItem, EvidenceRecord, RecordWithSource } from '@/types/api'
+import type { CaseSummary, EvidenceItem, EvidenceRecord, RecordWithSource, VideoEvent } from '@/types/api'
 
-export const CATEGORIES = ['gps', 'call', 'wifi', 'device', 'cctv', 'other'] as const
+export const CATEGORIES = ['gps', 'call', 'wifi', 'device', 'cctv', 'video', 'other'] as const
 
-export function UploadEvidenceDialog({ caseId, onUploaded }: { caseId?: string; onUploaded: () => void }) {
+const MB = 1024 * 1024
+const MAX_RECORD_MB = 25
+const MAX_VIDEO_MB = 200
+
+export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: string; tz?: string; onUploaded: () => void }) {
   const [open, setOpen] = useState(false)
   const cases = useApi(() => (caseId ? Promise.resolve([] as CaseSummary[]) : api.get<CaseSummary[]>('/cases').then((r) => r.data)), [caseId])
-  const [form, setForm] = useState({ case_id: caseId ?? '', category: 'gps', title: '', source_description: '' })
+  const [form, setForm] = useState({ case_id: caseId ?? '', category: 'gps', title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' })
   const [file, setFile] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const { busy, run } = useAction()
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const video = form.category === 'video'
+  const zone = tz ?? cases.data?.find((c) => c.id === form.case_id)?.timezone ?? 'Asia/Kolkata'
+  const maxMb = video ? MAX_VIDEO_MB : MAX_RECORD_MB
+  const tooBig = !!file && file.size > maxMb * MB
+
+  const pick = (f: File | null) => {
+    setFile(f)
+    // An MP4 can only be video evidence; choosing one selects the category.
+    if (f && /\.mp4$/i.test(f.name)) setForm((x) => ({ ...x, category: 'video' }))
+    else if (f && video) setForm((x) => ({ ...x, category: 'gps' }))
+  }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!file) return
+    if (!file || tooBig) return
     void run(async () => {
       const body = new FormData()
       body.append('file', file)
       body.append('category', form.category)
       if (form.title) body.append('title', form.title)
       body.append('source_description', form.source_description)
+      if (video) {
+        if (form.camera_id) body.append('camera_id', form.camera_id)
+        if (form.camera_location) body.append('camera_location', form.camera_location)
+        const started = localInputToIso(form.recording_started_at, zone)
+        if (started) body.append('recording_started_at', started)
+      }
       try {
         setProgress(0)
         const { data } = await api.post<EvidenceItem>(`/cases/${form.case_id || caseId}/evidence`, body, {
+          timeout: video ? VIDEO_UPLOAD_TIMEOUT : undefined,
           onUploadProgress: (p) => setProgress(p.total ? Math.round((p.loaded / p.total) * 100) : null),
         })
         const status = PROCESSING_LABEL[data.processing_status]?.label ?? data.processing_status
         if (data.processing_status === 'failed') toast.error(`${data.evidence_code}: ${status}. ${data.processing_notes.join(' ')}`)
+        else if (data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
         else toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
         setOpen(false)
         setFile(null)
-        setForm((f) => ({ ...f, title: '', source_description: '' }))
+        setForm((f) => ({ ...f, title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' }))
         onUploaded()
       } catch (err) {
         toast.error(errorMessage(err))
@@ -58,7 +81,7 @@ export function UploadEvidenceDialog({ caseId, onUploaded }: { caseId?: string; 
       <Button onClick={() => setOpen(true)}>
         <Upload /> Upload evidence
       </Button>
-      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records.">
+      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; MP4 videos are stored for viewing.">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
           {!caseId && (
             <Field label="Case" className="sm:col-span-2">
@@ -89,11 +112,36 @@ export function UploadEvidenceDialog({ caseId, onUploaded }: { caseId?: string; 
           <Field label="Source description" className="sm:col-span-2" hint="Where did this file come from? (e.g. operator CDR extract received on …)">
             <Textarea rows={2} value={form.source_description} onChange={set('source_description')} />
           </Field>
+          {video && (
+            <>
+              <Field label="Camera ID (optional)">
+                <Input maxLength={100} value={form.camera_id} onChange={set('camera_id')} placeholder="e.g. CAM-12" />
+              </Field>
+              <Field label="Camera location (optional)">
+                <Input maxLength={255} value={form.camera_location} onChange={set('camera_location')} placeholder="e.g. Main gate" />
+              </Field>
+              <Field
+                label={`Recording started at (optional, ${tzAbbrev(zone)})`}
+                className="sm:col-span-2"
+                hint="Used to place CCTV events in the video when their rows have no offset_seconds."
+              >
+                <Input type="datetime-local" step={1} value={form.recording_started_at} onChange={set('recording_started_at')} />
+              </Field>
+            </>
+          )}
           <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-canvas px-4 py-7 text-center hover:border-brand sm:col-span-2">
             <FileUp className="size-6 text-muted" />
-            <span className="text-sm font-medium text-ink">{file ? file.name : 'Choose a CSV, JSON, TXT or PDF file'}</span>
-            <span className="text-xs text-muted">{file ? formatBytes(file.size) : 'Up to 25 MB. Column names such as timestamp, device_id, latitude, caller, callee are detected automatically.'}</span>
-            <input type="file" className="sr-only" required accept=".csv,.json,.txt,.pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose an MP4 video' : 'Choose a CSV, JSON, TXT, PDF or MP4 file'}</span>
+            <span className={cn('text-xs', tooBig ? 'text-danger' : 'text-muted')}>
+              {file
+                ? tooBig
+                  ? `${formatBytes(file.size)} — larger than the ${maxMb} MB limit.`
+                  : formatBytes(file.size)
+                : video
+                  ? 'Up to 200 MB. CCTV events whose video_filename matches this file name are linked to it.'
+                  : 'Up to 25 MB (MP4 video up to 200 MB). Column names such as timestamp, device_id, latitude, caller, callee are detected automatically.'}
+            </span>
+            <input type="file" className="sr-only" required accept={video ? '.mp4,video/mp4' : '.csv,.json,.txt,.pdf,.mp4'} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
           </label>
           {progress !== null && (
             <div className="h-1.5 overflow-hidden rounded-full bg-subtle sm:col-span-2">
@@ -102,8 +150,8 @@ export function UploadEvidenceDialog({ caseId, onUploaded }: { caseId?: string; 
           )}
           <div className="sm:col-span-2">
             <DialogFooter>
-              <Button type="submit" disabled={busy || !file}>
-                {busy && <Spinner />} Upload and parse
+              <Button type="submit" disabled={busy || !file || tooBig}>
+                {busy && <Spinner />} {video ? 'Upload video' : 'Upload and parse'}
               </Button>
             </DialogFooter>
           </div>
@@ -155,7 +203,7 @@ export function EvidenceTable({
               </span>
             </td>
             <td className="px-3 py-3 tabular text-ink-2">
-              {item.record_count}
+              {item.category === 'video' ? '—' : item.record_count}
               {item.rejected_row_count > 0 && <span className="ml-1 text-xs text-warn">({item.rejected_row_count} rejected)</span>}
             </td>
             <td className="px-3 py-3 tabular text-xs text-ink-2">
@@ -200,7 +248,93 @@ export function RawRecord({ raw }: { raw: Record<string, unknown> }) {
   )
 }
 
-export function EvidenceSheet({ itemId, tz, onClose }: { itemId: string | null; tz: string; onClose: () => void }) {
+/** The stored video with its linked CCTV events. Clicking an event plays the video from that moment. */
+function VideoPlayer({ item, tz, startAt }: { item: EvidenceItem; tz: string; startAt?: number }) {
+  // The player cannot send the sign-in header, so it gets a short-lived link for this one video.
+  const link = useApi(() => api.post<{ token: string }>(`/evidence/${item.id}/media-link`).then((r) => r.data), [item.id])
+  const events = useApi(() => api.get<VideoEvent[]>(`/evidence/${item.id}/video-events`).then((r) => r.data), [item.id])
+  const ref = useRef<HTMLVideoElement>(null)
+  const [failed, setFailed] = useState(false)
+  const src = link.data ? `${api.defaults.baseURL}/evidence/${item.id}/media?token=${encodeURIComponent(link.data.token)}` : null
+
+  const seek = (seconds: number) => {
+    const v = ref.current
+    if (!v) return
+    v.currentTime = seconds
+    void v.play().catch(() => undefined) // the browser may refuse autoplay; the position is still set
+  }
+
+  return (
+    <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_15rem]">
+      <div>
+        {link.error || failed ? (
+          <ErrorState
+            message={link.error ?? 'The video could not be played. The link may have expired.'}
+            onRetry={() => {
+              setFailed(false)
+              void link.reload()
+            }}
+          />
+        ) : src ? (
+          <video
+            ref={ref}
+            key={src}
+            src={src}
+            controls
+            preload="metadata"
+            playsInline
+            className="aspect-video w-full rounded-md bg-ink"
+            onLoadedMetadata={() => startAt !== undefined && seek(startAt)}
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <div className="aspect-video w-full animate-pulse rounded-md bg-subtle" />
+        )}
+        <p className="mt-2 text-xs text-muted">Shown as stored. KATHAN does not analyse or identify anyone in video.</p>
+      </div>
+      <div className="min-w-0">
+        <h4 className="mb-2 text-[13px] font-semibold text-ink">Linked CCTV events</h4>
+        {events.loading && !events.data ? (
+          <LoadingBlock rows={3} />
+        ) : !events.data?.length ? (
+          <p className="rounded-md bg-canvas px-3 py-3 text-xs leading-relaxed text-muted">
+            None yet. Upload CCTV metadata with a <span className="font-mono">video_filename</span> of <span className="font-mono break-all">{item.original_filename}</span> to link its events here.
+          </p>
+        ) : (
+          <ol className="scroll-thin max-h-80 space-y-1 overflow-y-auto">
+            {events.data.map((e) => {
+              const at = e.offset_seconds
+              return (
+                <li key={e.record_id}>
+                  <button
+                    type="button"
+                    disabled={at === null}
+                    onClick={() => at !== null && seek(at)}
+                    title={at === null ? 'No offset_seconds and no recording start time, so the moment in the video is unknown.' : `Play from ${videoTime(at)}`}
+                    className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-canvas disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
+                  >
+                    <span className="mt-0.5 flex shrink-0 items-center gap-1 rounded bg-brand-soft px-1.5 py-0.5 font-mono text-[11px] tabular text-brand-strong">
+                      <Play className="size-2.5" /> {at === null ? '—' : videoTime(at)}
+                    </span>
+                    <span className="min-w-0 text-xs">
+                      <span className="block text-ink">{e.description ?? 'CCTV event'}</span>
+                      <span className="block text-muted">
+                        {e.event_id && <span className="font-mono">{e.event_id} · </span>}
+                        {formatDateTime(e.timestamp, tz, { seconds: true })} · {e.evidence_code} row {e.row_index}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string | null; tz: string; onClose: () => void; startAt?: number }) {
   const item = useApi(() => (itemId ? api.get<EvidenceItem>(`/evidence/${itemId}`).then((r) => r.data) : Promise.resolve(null)), [itemId])
   const [q, setQ] = useState('')
   const [page, setPage] = useState(0)
@@ -216,9 +350,15 @@ export function EvidenceSheet({ itemId, tz, onClose }: { itemId: string | null; 
   return (
     <Dialog open={!!itemId} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
-        className="max-w-3xl"
+        className={it?.category === 'video' ? 'max-w-5xl' : 'max-w-3xl'}
         title={it ? `${it.evidence_code} · ${it.title}` : 'Evidence'}
-        description={it ? <span className="flex items-center gap-2"><ProvenanceBadge kind="source" /> Imported data — shown exactly as parsed from the original file.</span> : undefined}
+        description={
+          it ? (
+            <span className="flex items-center gap-2">
+              <ProvenanceBadge kind="source" /> {it.category === 'video' ? 'Original video, stored unchanged.' : 'Imported data — shown exactly as parsed from the original file.'}
+            </span>
+          ) : undefined
+        }
       >
         {item.error && <ErrorState message={item.error} />}
         {!it ? (
@@ -231,9 +371,16 @@ export function EvidenceSheet({ itemId, tz, onClose }: { itemId: string | null; 
               </Button>
               {it.is_synthetic && <SyntheticBadge />}
             </div>
+            {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[
                 ['Category', CATEGORY_LABEL[it.category]],
+                ...(it.category === 'video'
+                  ? ([
+                      ['Camera', [it.camera_id, it.camera_location].filter(Boolean).join(' · ') || '—'],
+                      ['Recording started', it.recording_started_at ? `${formatDateTime(it.recording_started_at, tz, { seconds: true })} (${tz})` : '—'],
+                    ] as [string, string][])
+                  : []),
                 ['Source', it.source_description || '—'],
                 ['Original file', `${it.original_filename} (${it.file_type.toUpperCase()}, ${formatBytes(it.file_size)})`],
                 [
@@ -244,8 +391,15 @@ export function EvidenceSheet({ itemId, tz, onClose }: { itemId: string | null; 
                   </span>,
                 ],
                 ['Uploaded', `${formatDateTime(it.created_at, tz)} by ${it.uploaded_by_name ?? '—'}`],
-                ['Processing', `${PROCESSING_LABEL[it.processing_status]?.label} · ${it.record_count} records · ${it.rejected_row_count} rejected rows`],
-                ['Source period', it.earliest_timestamp ? `${formatDateTime(it.earliest_timestamp, tz, { seconds: true })} → ${formatDateTime(it.latest_timestamp, tz, { seconds: true })}` : '—'],
+                [
+                  'Processing',
+                  it.category === 'video'
+                    ? (PROCESSING_LABEL[it.processing_status]?.label ?? it.processing_status)
+                    : `${PROCESSING_LABEL[it.processing_status]?.label} · ${it.record_count} records · ${it.rejected_row_count} rejected rows`,
+                ],
+                ...(it.category === 'video'
+                  ? []
+                  : ([['Source period', it.earliest_timestamp ? `${formatDateTime(it.earliest_timestamp, tz, { seconds: true })} → ${formatDateTime(it.latest_timestamp, tz, { seconds: true })}` : '—']] as [string, string][])),
               ]}
             />
             <p className="text-xs text-muted">A hash shows whether the stored copy has changed since upload. It does not by itself establish authenticity or chain of custody.</p>

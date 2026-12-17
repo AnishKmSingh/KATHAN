@@ -58,10 +58,15 @@ def _evidence_distribution(db: Session, case_ids) -> dict[str, int]:  # noqa: AN
         .group_by(EvidenceItem.category, EvidenceItem.processing_status)
     )
     for category, processing, n in rows:
-        # Documents (PDF / text) are stored for reading rather than parsed into timed records.
-        kind = "document" if processing == "stored_only" else category if category in out else "other"
+        # Video files count as audio/video; documents (PDF / text) are stored for reading, not parsed.
+        if category == "video":
+            kind = "audio_video"
+        elif processing == "stored_only":
+            kind = "document"
+        else:
+            kind = category if category in out else "other"
         out[kind] += n
-    out["audio_video"] = (
+    out["audio_video"] += (
         db.scalar(
             select(func.count(Statement.id)).where(
                 Statement.case_id.in_(case_ids), Statement.source_type.in_(("audio", "video"))

@@ -87,6 +87,7 @@ export function EvidenceTab() {
         {atLeast(c, 'analyst') && (
           <UploadEvidenceDialog
             caseId={c.id}
+            tz={c.timezone}
             onUploaded={() => {
               void reload()
               void reloadCase()

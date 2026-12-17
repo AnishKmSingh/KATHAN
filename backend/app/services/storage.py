@@ -42,15 +42,21 @@ def file_extension(name: str) -> str:
 
 
 def save_upload(
-    stream: BinaryIO, original_filename: str, case_id: str, area: str, allowed_extensions: set[str]
+    stream: BinaryIO,
+    original_filename: str,
+    case_id: str,
+    area: str,
+    allowed_extensions: set[str],
+    max_mb: int | None = None,
 ) -> StoredFile:
     settings = get_settings()
+    limit_mb = max_mb or settings.max_upload_mb
     ext = file_extension(original_filename)
     if ext not in allowed_extensions:
         raise ValidationFailed(
             f"File type '.{ext or '?'}' is not supported here. Allowed: {', '.join(sorted(allowed_extensions))}."
         )
-    max_bytes = settings.max_upload_mb * 1024 * 1024
+    max_bytes = limit_mb * 1024 * 1024
     relative = Path("cases") / case_id / area / f"{uuid.uuid4().hex}_{safe_filename(original_filename)}"
     target = settings.storage_dir / relative
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +69,7 @@ def save_upload(
             while chunk := stream.read(_CHUNK):
                 size += len(chunk)
                 if size > max_bytes:
-                    raise ValidationFailed(f"File is larger than the {settings.max_upload_mb} MB limit.")
+                    raise ValidationFailed(f"File is larger than the {limit_mb} MB limit.")
                 digest.update(chunk)
                 out.write(chunk)
     except Exception:

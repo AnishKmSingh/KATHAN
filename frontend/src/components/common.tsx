@@ -20,6 +20,7 @@ import {
   Siren,
   Smartphone,
   UserRound,
+  Video,
   Wifi,
   type LucideIcon,
 } from 'lucide-react'
@@ -222,6 +223,7 @@ export const CATEGORY_ICON: Record<string, LucideIcon> = {
   device: Smartphone,
   device_event: Smartphone,
   cctv: Cctv,
+  video: Video,
   other: FileText,
   statement: FileText,
 }

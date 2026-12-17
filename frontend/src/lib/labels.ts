@@ -66,6 +66,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   wifi: 'Wi-Fi logs',
   device: 'Device activity',
   cctv: 'CCTV metadata',
+  video: 'CCTV / video',
   other: 'Other',
   statement: 'Statement claims',
 }
@@ -73,7 +74,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
 export const PROCESSING_LABEL: Record<string, { label: string; tone: string }> = {
   processed: { label: 'Parsed', tone: 'bg-ok-soft text-ok' },
   partially_processed: { label: 'Partially parsed', tone: 'bg-warn-soft text-warn' },
-  stored_only: { label: 'Stored (document)', tone: 'bg-subtle text-ink-2' },
+  stored_only: { label: 'Stored', tone: 'bg-subtle text-ink-2' },
   failed: { label: 'Parsing failed', tone: 'bg-danger-soft text-danger' },
   pending: { label: 'Pending', tone: 'bg-subtle text-muted' },
 }

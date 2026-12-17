@@ -58,7 +58,7 @@ class DashboardOut(BaseModel):
     # Counts per case status (active, under_review, solved, on_hold) and how many are marked urgent.
     case_status: dict[str, int]
     urgent_cases: int
-    # Evidence by kind: gps, cctv, wifi, call, device, document, audio_video (recorded statements), other.
+    # Evidence by kind: gps, cctv, wifi, call, device, document, audio_video (videos and recorded statements), other.
     evidence_distribution: dict[str, int]
     # Latest-analysis findings by review state: awaiting, reviewed, further_investigation.
     finding_review: dict[str, int]

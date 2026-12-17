@@ -53,6 +53,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/evidence/{item_id}"): "viewer",
     ("GET", "/api/evidence/{item_id}/records"): "viewer",
     ("GET", "/api/evidence/{item_id}/file"): "viewer",
+    ("POST", "/api/evidence/{item_id}/media-link"): "viewer",
+    ("GET", "/api/evidence/{item_id}/video-events"): "viewer",
     ("GET", "/api/records/{record_id}"): "viewer",
     ("GET", "/api/findings/{finding_id}"): "viewer",
     ("GET", "/api/persons/{person_id}/photo"): "viewer",
@@ -145,12 +147,18 @@ def _photo() -> dict:
     return {"data": {"permission_confirmed": "true"}, "files": {"file": ("face.png", buf.getvalue(), "image/png")}}
 
 
+# The smallest thing that passes the MP4 check: a file starting with an 'ftyp' box.
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x00" * 4096
+
+
 def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: ANN202
     kwargs = (
         _csv() if (method, path) == ("POST", "/api/cases/{case_id}/evidence")
         else _photo() if (method, path) == ("POST", "/api/persons/{person_id}/photo")
         else BODIES.get((method, path), {})
     )
+    if path.endswith(("/media-link", "/video-events")):  # video routes address the case's video
+        ids = ids | {"item_id": ids["video_id"]}
     return c.request(method, path.format(**ids), **kwargs)
 
 
@@ -172,6 +180,10 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
     ).json()["id"]
     claim = owner.post(f"/api/statements/{st}/extract-claims").json()["claims"][0]["id"]
     ev = owner.post(f"/api/cases/{cid}/evidence", **_csv()).json()["id"]
+    video = owner.post(
+        f"/api/cases/{cid}/evidence", data={"category": "video"}, files={"file": ("gate.mp4", MP4, "video/mp4")}
+    )
+    assert video.status_code == 201, video.text
     overview = owner.post(f"/api/cases/{cid}/analysis/run", json={})
     assert overview.status_code == 200, overview.text
     return {
@@ -181,6 +193,7 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
         "statement_id": st,
         "claim_id": claim,
         "item_id": ev,
+        "video_id": video.json()["id"],
         "record_id": owner.get(f"/api/evidence/{ev}/records").json()["items"][0]["id"],
         "finding_id": overview.json()["findings"][0]["id"],
         "report_id": owner.post(f"/api/cases/{cid}/reports").json()["id"],
@@ -257,11 +270,11 @@ def test_the_owner_is_never_refused(world: SimpleNamespace) -> None:
 def test_lists_only_contain_the_users_cases(world: SimpleNamespace) -> None:
     for url in ("/api/cases", "/api/evidence", "/api/findings", "/api/reports", "/api/cases?q=SECRET", f"/api/evidence?case_id={world.ids['case_id']}"):
         assert world.stranger.get(url).json() == [], url
-        assert len(world.viewer.get(url).json()) == 1, url
+        assert len(world.viewer.get(url).json()) == (2 if "evidence" in url else 1), url  # evidence: CSV + video
     d = world.stranger.get("/api/dashboard")
     assert not any(d.json()["metrics"].values()) and d.json()["recent_cases"] == []
     assert d.json()["open_cases"] == [] and d.json()["recent_activity"] == [] and not any(d.json()["evidence_distribution"].values())
-    assert world.viewer.get("/api/dashboard").json()["metrics"]["evidence_items"] == 1
+    assert world.viewer.get("/api/dashboard").json()["metrics"]["evidence_items"] == 2
 
     for url in ("/api/audit?limit=500", f"/api/audit?case_id={world.ids['case_id']}", "/api/audit?q=Confidential"):
         assert world.stranger.get(url).json() == {"total": 0, "items": []}, url

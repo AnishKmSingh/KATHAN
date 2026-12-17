@@ -305,7 +305,7 @@ function EvidenceDistribution({ data }: { data: Dashboard['evidence_distribution
   const max = Math.max(0, ...kinds.map((k) => data[k] ?? 0))
   return (
     <Card className="p-5">
-      <ChartTitle title="Evidence distribution" note="Audio / video counts recorded statements." />
+      <ChartTitle title="Evidence distribution" note="Audio / video counts video files and recorded statements." />
       {max === 0 ? (
         <ChartEmpty text="No evidence uploaded yet. Add digital records to a case to see them here." />
       ) : (

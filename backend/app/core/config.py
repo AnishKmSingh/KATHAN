@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     sample_data_dir: Path = PROJECT_ROOT / "sample_data"
     max_upload_mb: int = 25
     max_photo_mb: int = 5  # person profile photographs
+    max_video_mb: int = 200  # MP4 video evidence (CCTV recordings)
+    media_link_minutes: int = 120  # how long a video playback link works
 
     # ---- AI claim extraction ----
     llm_provider: Literal["none", "openai", "gemini"] = "none"

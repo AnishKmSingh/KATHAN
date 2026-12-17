@@ -233,6 +233,25 @@ export interface EvidenceItem {
   created_at: string
   uploaded_by_name: string | null
   text_preview?: string | null
+  /** Optional details of a video recording. */
+  camera_id: string | null
+  camera_location: string | null
+  recording_started_at: string | null
+}
+
+/** A CCTV event record linked to a video through its video_filename column. */
+export interface VideoEvent {
+  record_id: string
+  evidence_item_id: string
+  evidence_code: string
+  row_index: number
+  timestamp: string | null
+  /** Seconds into the video; null when neither offset_seconds nor the recording start is known. */
+  offset_seconds: number | null
+  event_id: string | null
+  camera_id: string | null
+  location: string | null
+  description: string | null
 }
 
 export interface EvidenceRecord {
