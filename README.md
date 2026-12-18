@@ -169,7 +169,7 @@ docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (169 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (163 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 

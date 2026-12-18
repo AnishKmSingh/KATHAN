@@ -16,42 +16,6 @@ from app.services.describe import RECORD_TYPE_LABELS, describe_record
 from app.services.evidence import video_links
 
 
-CLAIM_TITLES = {
-    "arrival": "Arrival",
-    "departure": "Departure",
-    "presence": "Presence",
-    "absence": "Absence",
-    "device_off": "Device switched off",
-    "device_on": "Device switched on",
-    "communication": "Communication",
-    "no_communication": "No communication",
-}
-
-
-def claim_title(c: Claim) -> str:
-    # "Did not arrive" must not be titled "Arrival": a negated claim gets a neutral title.
-    negative_type = c.event_type in {"absence", "no_communication"}
-    if c.event_type in CLAIM_TITLES and (negative_type or c.polarity != "negated"):
-        return CLAIM_TITLES[c.event_type]
-    return f"Statement by {c.speaker}"
-
-
-def record_title(r: EvidenceRecord) -> str:
-    event = (r.event or "").replace("_", " ").strip()
-    if r.record_type == "location":
-        return "Location recorded"
-    if r.record_type in {"call", "sms"}:
-        kind = "call" if r.record_type == "call" else "SMS"
-        return f"{r.direction.capitalize()} {kind}" if r.direction else f"{kind[0].upper()}{kind[1:]}"
-    if r.record_type == "wifi":
-        return f"Wi-Fi {event or 'event'}"
-    if r.record_type == "cctv":
-        return "CCTV observation"
-    if event:
-        return f"{event[0].upper()}{event[1:]}"
-    return "Device activity" if r.record_type == "device_event" else "Recorded event"
-
-
 def build_timeline(db: Session, case: Case) -> TimelineOut:
     run = latest_run(db, case.id)
     claim_status: dict[str, list[str]] = defaultdict(list)
@@ -85,9 +49,6 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
                 end=c.time_end,
                 precision=c.time_precision,
                 time_inferred="time_start" in (c.inferred_fields or []),
-                date_inferred=bool({"date", "date_rollover"} & set(c.inferred_fields or [])),
-                title=claim_title(c),
-                summary=c.normalized_claim,
                 label=f"{c.claim_code} · {c.normalized_claim}",
                 detail=f"“{c.original_sentence}” — {c.speaker}",
                 source_label=f"Statement: {st.title if st else '?'}",
@@ -118,8 +79,6 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
                 end=None,
                 precision="exact",
                 time_inferred=False,
-                title=record_title(r),
-                summary=describe_record(r),
                 label=describe_record(r),
                 detail=RECORD_TYPE_LABELS.get(r.record_type, "Record"),
                 source_label=f"{item.evidence_code} · {item.original_filename} · row {r.row_index}",
