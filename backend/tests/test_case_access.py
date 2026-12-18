@@ -32,7 +32,6 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases"): None,
     # Lists across cases: tested in test_lists_only_contain_the_users_cases
     ("GET", "/api/cases"): None,
-    ("GET", "/api/cases/deleted"): None,
     ("GET", "/api/evidence"): None,
     ("GET", "/api/findings"): None,
     ("GET", "/api/reports"): None,
@@ -82,13 +81,18 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases/{case_id}/members"): "owner",
     ("PATCH", "/api/cases/{case_id}/members/{member_id}"): "owner",
     ("DELETE", "/api/cases/{case_id}/members/{member_id}"): "owner",
-    ("POST", "/api/cases/{case_id}/delete/request-otp"): "owner",
-    ("POST", "/api/cases/{case_id}/delete"): "owner",
-    ("POST", "/api/cases/{case_id}/restore"): "owner",
-    ("POST", "/api/cases/{case_id}/erase/request-otp"): "owner",
-    ("POST", "/api/cases/{case_id}/erase"): "owner",
+    ("POST", "/api/cases/{case_id}/archive"): "editor",
+    ("POST", "/api/cases/{case_id}/restore"): "editor",
+    ("POST", "/api/cases/{case_id}/hold"): "editor",
+    ("POST", "/api/cases/{case_id}/hold/release"): "owner",
+    ("POST", "/api/cases/{case_id}/case-number"): "owner",
+    ("POST", "/api/cases/{case_id}/owner"): "owner",
+    ("GET", "/api/cases/{case_id}/deletion"): "owner",
+    ("POST", "/api/cases/{case_id}/deletion/verify"): "owner",
+    ("POST", "/api/cases/{case_id}/deletion/confirm"): "owner",
 }
-_CODE = {"challenge_id": "x", "code": "123456"}
+# Allowed for the role, but the case in these tests is not solved or archived: refused with 409.
+NEEDS_OTHER_STATUS = ("/archive", "/restore")
 BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/findings/{finding_id}/review"): {"json": {"action": "reviewed"}},
     ("POST", "/api/cases/{case_id}/analysis/run"): {"json": {}},
@@ -104,10 +108,13 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/claims/{claim_id}/review"): {"json": {"decision": "accept"}},
     ("POST", "/api/cases/{case_id}/members"): {"json": {"identifier": "NOBODY-1", "role": "viewer"}},
     ("PATCH", "/api/cases/{case_id}/members/{member_id}"): {"json": {"role": "viewer"}},
-    ("POST", "/api/cases/{case_id}/delete/request-otp"): {"json": {"case_number": "SECRET-1"}},
-    ("POST", "/api/cases/{case_id}/delete"): {"json": _CODE | {"reason": "completed"}},
-    ("POST", "/api/cases/{case_id}/erase/request-otp"): {"json": {"case_number": "SECRET-1"}},
-    ("POST", "/api/cases/{case_id}/erase"): {"json": _CODE},
+    ("POST", "/api/cases/{case_id}/archive"): {"json": {"confirm": True}},
+    ("POST", "/api/cases/{case_id}/hold"): {"json": {"type": "legal", "reason": "Court order"}},
+    ("POST", "/api/cases/{case_id}/hold/release"): {"json": {"password": "x"}},
+    ("POST", "/api/cases/{case_id}/case-number"): {"json": {"case_number": "SECRET-2", "password": "x"}},
+    ("POST", "/api/cases/{case_id}/owner"): {"json": {"member_id": "x", "password": "x"}},
+    ("POST", "/api/cases/{case_id}/deletion/verify"): {"json": {"password": "x"}},
+    ("POST", "/api/cases/{case_id}/deletion/confirm"): {"json": {"verification_token": "x", "case_number": "SECRET-1", "confirm": True}},
 }
 CASE_ENDPOINTS = {k: v for k, v in ENDPOINTS.items() if v}
 
@@ -252,7 +259,9 @@ def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: s
     # Deletions last, so that earlier requests still find what they need.
     for (method, path), needed in sorted(CASE_ENDPOINTS.items(), key=lambda e: e[0][0] == "DELETE"):
         r = _send(c, method, path, world.ids)
-        if ROLES.index(role) >= ROLES.index(needed):
+        if path.endswith(NEEDS_OTHER_STATUS) and ROLES.index(role) >= ROLES.index(needed):
+            assert r.status_code == 409, f"{role} {method} {path}: {r.status_code} {r.text}"
+        elif ROLES.index(role) >= ROLES.index(needed):
             # Transcribing a text statement is refused with 422: allowed for the role, not applicable to the file.
             assert r.status_code < 300 or (path.endswith("transcribe") and r.status_code == 422), f"{role} {method} {path}: {r.status_code} {r.text}"
         else:
@@ -260,6 +269,12 @@ def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: s
 
 
 def test_the_owner_is_never_refused(world: SimpleNamespace) -> None:
+    from app.core.security import hash_password
+    from app.models import User
+
+    with _session() as db:
+        db.scalar(select(User).where(User.badge_id == "TEST-001")).password_hash = hash_password("x")
+        db.commit()
     for (method, path) in sorted(CASE_ENDPOINTS, key=lambda e: e[0] == "DELETE"):
         assert _send(world.owner, method, path, world.ids).status_code not in (401, 403), f"{method} {path}"
 

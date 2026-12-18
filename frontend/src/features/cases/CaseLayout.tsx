@@ -59,7 +59,7 @@ export function CaseLayout() {
         </div>
       )}
       <PageHeader
-        crumbs={[{ label: 'Cases', to: '/cases' }, { label: data.case_number }]}
+        crumbs={[{ label: 'Cases', to: '/cases' }, ...(data.status === 'archived' ? [{ label: 'Archived cases', to: '/cases/archived' }] : []), { label: data.case_number }]}
         title={
           <span className="flex flex-wrap items-center gap-3">
             {data.title}
@@ -72,7 +72,7 @@ export function CaseLayout() {
           <span className="tabular">
             <span className="font-mono">{data.case_number}</span> · {data.category} · Incident {formatDate(data.incident_date)} · Times shown in{' '}
             {data.timezone} ({tzAbbrev(data.timezone)})
-            {data.status === 'solved' && data.solved_at && <> · Solved {formatDate(data.solved_at, data.timezone)}</>}
+            {(data.status === 'solved' || data.status === 'archived') && data.solved_at && <> · Solved {formatDate(data.solved_at, data.timezone)}</>}
           </span>
         }
       />

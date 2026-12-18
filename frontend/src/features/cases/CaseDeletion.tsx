@@ -1,184 +1,119 @@
-import { Info, Mail, Trash2, TriangleAlert } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { Trash2, TriangleAlert } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { Spinner } from '@/components/common'
+import { CaseStatusBadge, KeyValue, Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
-import { Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { Field, Input } from '@/components/ui/primitives'
 import { useAction } from '@/hooks/useApi'
 import { api, errorMessage } from '@/lib/api'
-import { count } from '@/lib/format'
-import { DELETION_REASON } from '@/lib/labels'
-import type { CaseSummary, OtpChallenge } from '@/types/api'
+import type { CaseDetail, DeletionVerified } from '@/types/api'
+import { PasswordConfirmForm } from './PasswordConfirmDialog'
 
 /**
- * "delete" moves a solved or on-hold case to Deleted cases (restorable).
- * "erase" permanently removes a case that has been there long enough.
- * Both need the Case ID typed out and a code sent to the investigator's email.
+ * Permanent deletion in two separate screens: the account password first, then the final confirmation.
+ * The server checks every rule at both steps; the password alone deletes nothing.
  */
-export function DeleteCaseDialog({ c, mode, open, onOpenChange, onDone }: { c: CaseSummary; mode: 'delete' | 'erase'; open: boolean; onOpenChange: (open: boolean) => void; onDone: () => void }) {
-  const erase = mode === 'erase'
+export function DeleteCaseDialog({ c, open, onOpenChange, onDone }: { c: CaseDetail; open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void }) {
+  const [verified, setVerified] = useState<DeletionVerified | null>(null)
+  const change = (o: boolean) => {
+    if (!o) setVerified(null) // closing always starts again from the password
+    onOpenChange(o)
+  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title={erase ? `Permanently delete ${c.case_number}?` : `Delete ${c.case_number}?`} description={c.title}>
-        {/* Mounted only while open, so every attempt starts from the beginning. */}
-        <DeleteCaseForm c={c} erase={erase} onCancel={() => onOpenChange(false)} onDone={onDone} />
+    <Dialog open={open} onOpenChange={change}>
+      <DialogContent
+        title={verified ? 'Final confirmation' : 'Confirm that it is you'}
+        description={verified ? 'Step 2 of 2. Nothing has been deleted yet.' : 'Step 1 of 2. This step does not delete anything.'}
+      >
+        {open && !verified && (
+          <PasswordConfirmForm
+            confirmLabel="Verify and continue"
+            onCancel={() => change(false)}
+            onConfirm={async (password) => setVerified((await api.post<DeletionVerified>(`/cases/${c.id}/deletion/verify`, { password })).data)}
+          >
+            <p className="text-[13.5px] leading-relaxed text-ink-2">
+              You are asking to permanently delete <b className="font-semibold text-ink">{c.title}</b> (<span className="font-mono text-[13px]">{c.case_number}</span>). Enter your password to continue to the final confirmation.
+            </p>
+          </PasswordConfirmForm>
+        )}
+        {open && verified && <FinalConfirmation c={c} v={verified} onCancel={() => change(false)} onRestart={() => setVerified(null)} onDone={onDone} />}
       </DialogContent>
     </Dialog>
   )
 }
 
-function DeleteCaseForm({ c, erase, onCancel, onDone }: { c: CaseSummary; erase: boolean; onCancel: () => void; onDone: () => void }) {
+function FinalConfirmation({ c, v, onCancel, onRestart, onDone }: { c: CaseDetail; v: DeletionVerified; onCancel: () => void; onRestart: () => void; onDone: () => void }) {
   const [typed, setTyped] = useState('')
-  const [reason, setReason] = useState('')
-  const [note, setNote] = useState('')
-  const [challenge, setChallenge] = useState<OtpChallenge | null>(null)
-  const [code, setCode] = useState('')
+  const [sure, setSure] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [resendAt, setResendAt] = useState(0)
-  const [now, setNow] = useState(() => Date.now())
   const { busy, run } = useAction()
-
-  useEffect(() => {
-    if (!challenge) return
-    const t = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(t)
-  }, [challenge])
-
-  const base = `/cases/${c.id}/${erase ? 'erase' : 'delete'}`
-  const attempt = (fn: () => Promise<void>) =>
-    run(async () => {
-      setError(null)
-      try {
-        await fn()
-      } catch (e) {
-        setError(errorMessage(e))
-      }
-    })
-
-  const sendCode = () =>
-    attempt(async () => {
-      const ch = (await api.post<OtpChallenge>(`${base}/request-otp`, { case_number: typed })).data
-      setChallenge(ch)
-      setCode('')
-      setNow(Date.now())
-      setResendAt(Date.now() + ch.resend_after_seconds * 1000)
-    })
-
-  const confirm = () =>
-    attempt(async () => {
-      const body = { challenge_id: challenge?.challenge_id, code, ...(erase ? {} : { reason, note }) }
-      const { message } = (await api.post<{ message: string }>(base, body)).data
-      toast.success(message)
-      onDone()
-    })
+  const matches = typed.trim().toUpperCase() === v.case_number.toUpperCase()
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    void (challenge ? confirm() : sendCode())
+    void run(async () => {
+      setError(null)
+      try {
+        const body = { verification_token: v.verification_token, case_number: typed, confirm: sure }
+        const { message } = (await api.post<{ message: string }>(`/cases/${c.id}/deletion/confirm`, body)).data
+        toast.success(message)
+        onDone()
+      } catch (err) {
+        setError(errorMessage(err))
+      }
+    })
   }
-
-  const idMatches = typed.trim().toUpperCase() === c.case_number.toUpperCase()
-  const ready = idMatches && (erase || (reason && (reason !== 'other' || note.trim())))
-  const wait = Math.max(0, Math.ceil((resendAt - now) / 1000))
-  const s = c.stats
-  const contents = [count(s.statements, 'statement'), count(s.claims, 'claim'), count(s.evidence_items, 'evidence item'), count(s.reports, 'report')].join(', ')
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      {challenge ? (
-        <>
-          <div className="flex gap-3 text-[13.5px] leading-relaxed text-ink-2">
-            <Mail className="mt-0.5 size-4 shrink-0 text-brand" />
-            {challenge.delivery === 'email' ? (
-              <p>
-                We sent a 6-digit code to <strong className="font-medium text-ink">{challenge.email_masked}</strong>. Enter it to confirm that it is you. It expires in 5 minutes.
-              </p>
-            ) : (
-              <p>
-                Development mode: email is not configured, so <strong>no email was sent</strong>. The code is in the backend log (<code className="font-mono">docker compose logs backend</code>).
-              </p>
-            )}
-          </div>
-          <Field label="Verification code">
-            <Input
-              autoFocus
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="000000"
-              className="h-12 pl-[calc(0.75rem+0.4em)] text-center font-mono text-xl tracking-[0.4em]"
-            />
-          </Field>
-          <p className="text-[13px] text-muted">
-            Didn’t get it? Check spam, or{' '}
-            {wait > 0 ? (
-              <span className="tabular">resend in {wait}s</span>
-            ) : (
-              <button type="button" onClick={() => void sendCode()} disabled={busy} className="font-medium text-brand hover:underline">
-                resend the code
-              </button>
-            )}
-          </p>
-        </>
-      ) : (
-        <>
-          <div className={erase ? 'flex gap-3 rounded-md bg-danger-soft px-3.5 py-3 text-[13.5px] leading-relaxed text-danger' : 'flex gap-3 rounded-md bg-warn-soft px-3.5 py-3 text-[13.5px] leading-relaxed text-warn'}>
-            <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-            <div>
-              <p className="font-medium">
-                {erase ? 'This erases the case and its original files. It cannot be undone.' : 'Are you sure you want to delete this case?'}
-              </p>
-              <p className="mt-1">Contains {contents}.</p>
-            </div>
-          </div>
-          {!erase && (
-            <>
-              <p className="flex gap-2 text-[13px] leading-relaxed text-muted">
-                <Info className="mt-0.5 size-4 shrink-0" />
-                You can restore it from Deleted cases for at least 30 days. {s.reports === 0 && 'No report has been generated yet: consider saving a PDF report first.'}
-              </p>
-              <Field label="Reason">
-                <NativeSelect value={reason} onChange={(e) => setReason(e.target.value)} required>
-                  <option value="" disabled>
-                    Choose a reason
-                  </option>
-                  {Object.entries(DELETION_REASON).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
-              <Field label={reason === 'other' ? 'Note' : 'Note (optional)'} hint="Kept in the audit log.">
-                <Textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} required={reason === 'other'} />
-              </Field>
-            </>
-          )}
-          <Field label={`Type ${c.case_number} to confirm`}>
-            <Input className="font-mono" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
-          </Field>
-        </>
-      )}
+      <div className="flex gap-3 rounded-md bg-danger-soft px-3.5 py-3 text-[13.5px] font-medium leading-relaxed text-danger">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+        <p>{v.warning}</p>
+      </div>
+      <KeyValue
+        items={[
+          ['Case name', v.title],
+          ['Case ID', <span key="id" className="font-mono">{v.case_number}</span>],
+          ['Current status', <CaseStatusBadge key="st" status={v.status} />],
+          ['Statements', v.statements],
+          ['Evidence records', v.evidence_items],
+        ]}
+      />
+      <div>
+        <p className="text-[13px] font-medium text-ink">Data that will be deleted</p>
+        <ul className="mt-2 grid gap-x-6 gap-y-1 text-[13px] text-ink-2 sm:grid-cols-2">
+          {v.affected.map((a) => (
+            <li key={a.label} className="flex justify-between gap-3 border-b border-line py-1">
+              {a.label}
+              <span className="tabular text-muted">{a.count ?? 'Included'}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-2 text-xs text-muted">The audit log is kept, including the record of this deletion.</p>
+      </div>
+      <Field label={`Type ${v.case_number} to confirm`}>
+        <Input className="font-mono" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+      </Field>
+      <label className="flex items-start gap-2 text-[13px] leading-relaxed text-ink-2">
+        <input type="checkbox" required className="mt-0.5 accent-danger" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+        <span>I am authorised to delete this case, and I understand that it cannot be recovered.</span>
+      </label>
       {error && (
         <p role="alert" className="rounded-md bg-danger-soft px-3.5 py-2.5 text-[13px] leading-relaxed text-danger">
-          {error}
+          {error}{' '}
+          <button type="button" className="font-medium underline" onClick={onRestart}>
+            Enter password again
+          </button>
         </p>
       )}
       <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Cancel
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          Cancel, keep the case
         </Button>
-        {challenge ? (
-          <Button type="submit" variant="danger" disabled={busy || code.length !== 6}>
-            {busy ? <Spinner /> : <Trash2 />} {erase ? 'Delete permanently' : 'Delete case'}
-          </Button>
-        ) : (
-          <Button type="submit" disabled={busy || !ready}>
-            {busy && <Spinner />} Send code to my email
-          </Button>
-        )}
+        <Button type="submit" variant="danger" disabled={busy || !sure || !matches}>
+          {busy ? <Spinner /> : <Trash2 />} Permanently delete
+        </Button>
       </DialogFooter>
     </form>
   )

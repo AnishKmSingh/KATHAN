@@ -1,35 +1,38 @@
-from fastapi import APIRouter, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from fastapi.responses import FileResponse
 
-from app.api.deps import DB, CurrentUser, EditorCase, OwnedCase, ViewCase
-from app.api.routes.auth import challenge_out
+from app.api.deps import DB, ArchivableCase, CurrentSession, CurrentUser, EditorCase, OwnedCase, ViewCase
 from app.core.errors import NotFoundError
+from app.core.ratelimit import limit_password_attempts
 from app.models import User
-from app.schemas.auth import OtpChallengeOut
 from app.schemas.cases import (
     CASE_CATEGORIES,
-    CaseCodeRequest,
+    CaseArchive,
     CaseCreate,
-    CaseDeleteConfirm,
     CaseDetail,
-    CaseEraseConfirm,
+    CaseNumberChange,
     CaseSummary,
     CaseStatusChange,
     CaseUpdate,
     CaseUrgency,
-    DeletedCase,
+    DeletionCheck,
+    DeletionConfirm,
+    DeletionVerified,
+    HoldIn,
     LocationIn,
     LocationOut,
     MemberAdd,
     MemberOut,
     MemberRoleUpdate,
+    OwnerTransfer,
+    PasswordConfirm,
     PersonIn,
     PersonOut,
     PersonUpdate,
 )
 from app.schemas.common import Message
 from app.services import cases as svc
-from app.services import access, deletion, photos, storage
+from app.services import access, deletion, passwords, photos, storage
 
 router = APIRouter(tags=["cases"])
 
@@ -42,6 +45,8 @@ def _detail(db, case, user: User) -> CaseDetail:  # noqa: ANN001
     detail.created_by_name = creator.full_name if creator else None
     changer = db.get(User, case.status_changed_by_id) if case.status_changed_by_id else None
     detail.status_changed_by_name = changer.full_name if changer else None
+    holder = db.get(User, case.hold_placed_by_id) if case.hold_placed_by_id else None
+    detail.hold_placed_by_name = holder.full_name if holder else None
     return detail
 
 
@@ -59,54 +64,6 @@ def list_cases(db: DB, user: CurrentUser, q: str | None = None, status_: str | N
         summary.my_role = access.role_in(db, case.id, user)
         out.append(summary)
     return out
-
-
-# ---- deletion (must come before /cases/{case_id}) ---------------------------
-
-
-@router.get("/cases/deleted", response_model=list[DeletedCase])
-def deleted_cases(db: DB, user: CurrentUser) -> list[DeletedCase]:
-    """The signed-in investigator's own deleted cases."""
-    out = []
-    for case in deletion.list_deleted(db, user):
-        fields = {k: getattr(case, k) for k in DeletedCase.model_fields if hasattr(case, k)}
-        out.append(
-            DeletedCase(**fields, stats=svc.case_stats(db, case.id), my_role="owner", erasable_from=deletion.erasable_from(case))
-        )
-    return out
-
-
-@router.post("/cases/{case_id}/delete/request-otp", response_model=OtpChallengeOut)
-def request_delete_code(case_id: str, data: CaseCodeRequest, db: DB, user: CurrentUser) -> OtpChallengeOut:
-    """Email the case owner a code that confirms the deletion of this solved or on-hold case."""
-    return challenge_out(deletion.request_delete_code(db, deletion.get_owned_case(db, case_id, user), user, data.case_number))
-
-
-@router.post("/cases/{case_id}/delete", response_model=Message)
-def delete_case(case_id: str, data: CaseDeleteConfirm, db: DB, user: CurrentUser) -> Message:
-    """Move a solved or on-hold case to Deleted cases. It can be restored."""
-    deletion.delete_case(db, deletion.get_owned_case(db, case_id, user, lock=True), user, data)
-    return Message(message="Case moved to Deleted cases.")
-
-
-@router.post("/cases/{case_id}/restore", response_model=Message)
-def restore_case(case_id: str, db: DB, user: CurrentUser) -> Message:
-    deletion.restore_case(db, deletion.get_owned_case(db, case_id, user, lock=True), user)
-    return Message(message="Case restored.")
-
-
-@router.post("/cases/{case_id}/erase/request-otp", response_model=OtpChallengeOut)
-def request_erase_code(case_id: str, data: CaseCodeRequest, db: DB, user: CurrentUser) -> OtpChallengeOut:
-    return challenge_out(deletion.request_erase_code(db, deletion.get_owned_case(db, case_id, user), user, data.case_number))
-
-
-@router.post("/cases/{case_id}/erase", response_model=Message)
-def erase_case(case_id: str, data: CaseEraseConfirm, db: DB, user: CurrentUser) -> Message:
-    """Permanently delete the case and its files, after the retention period. Cannot be undone."""
-    case = deletion.get_owned_case(db, case_id, user, lock=True)
-    if deletion.erase_case(db, case, user, data.challenge_id, data.code):
-        return Message(message="Case permanently deleted.")
-    return Message(message="Case permanently deleted, but some stored files could not be removed. Check the server log.")
 
 
 # ---- one case ---------------------------------------------------------------
@@ -132,6 +89,34 @@ def update_case(case: EditorCase, data: CaseUpdate, db: DB, user: CurrentUser) -
 def change_status(case: EditorCase, data: CaseStatusChange, db: DB, user: CurrentUser) -> CaseDetail:
     """Change the case status (recorded in the audit log). Solved needs confirm_solved=true."""
     return _detail(db, svc.set_status(db, case, data, user), user)
+
+
+@router.post("/cases/{case_id}/archive", response_model=CaseDetail)
+def archive_case(case: ArchivableCase, data: CaseArchive, db: DB, user: CurrentUser) -> CaseDetail:
+    """Move a solved case to Archived cases. Every record is kept; the case becomes read-only."""
+    return _detail(db, svc.archive_case(db, case, user, data.confirm), user)
+
+
+@router.post("/cases/{case_id}/restore", response_model=CaseDetail)
+def restore_case(case: ArchivableCase, db: DB, user: CurrentUser) -> CaseDetail:
+    """Bring an archived case back to Cases, as a solved case."""
+    return _detail(db, svc.restore_case(db, case, user), user)
+
+
+@router.post("/cases/{case_id}/hold", response_model=CaseDetail)
+def place_hold(case: ArchivableCase, data: HoldIn, db: DB, user: CurrentUser) -> CaseDetail:
+    """Place a legal or investigation hold, which forbids permanent deletion."""
+    return _detail(db, svc.place_hold(db, case, data, user), user)
+
+
+@router.post("/cases/{case_id}/hold/release", response_model=CaseDetail, dependencies=[Depends(limit_password_attempts)])
+def release_hold(case: OwnedCase, data: PasswordConfirm, db: DB, user: CurrentUser) -> CaseDetail:
+    return _detail(db, svc.release_hold(db, case, data.password.get_secret_value(), user), user)
+
+
+@router.post("/cases/{case_id}/case-number", response_model=CaseDetail, dependencies=[Depends(limit_password_attempts)])
+def change_case_number(case: OwnedCase, data: CaseNumberChange, db: DB, user: CurrentUser) -> CaseDetail:
+    return _detail(db, svc.change_case_number(db, case, data.case_number, data.password.get_secret_value(), user), user)
 
 
 @router.post("/cases/{case_id}/urgent", response_model=CaseDetail)
@@ -199,6 +184,31 @@ def delete_location(location_id: str, db: DB, user: CurrentUser) -> Message:
     return Message(message="Location removed.")
 
 
+# ---- permanent deletion -----------------------------------------------------
+
+
+@router.get("/cases/{case_id}/deletion", response_model=DeletionCheck)
+def deletion_check(case: OwnedCase, db: DB, user: CurrentUser) -> DeletionCheck:
+    """Whether the case may be permanently deleted now and, if not, every reason why."""
+    return deletion.check(db, case, user)
+
+
+@router.post(
+    "/cases/{case_id}/deletion/verify", response_model=DeletionVerified, dependencies=[Depends(limit_password_attempts)]
+)
+def verify_deletion(case_id: str, data: PasswordConfirm, db: DB, user: CurrentUser, session: CurrentSession) -> DeletionVerified:
+    """Check the owner's password. Deletes nothing: returns what the final confirmation must show."""
+    return deletion.verify_identity(db, case_id, user, session, data.password.get_secret_value())
+
+
+@router.post("/cases/{case_id}/deletion/confirm", response_model=Message)
+def confirm_deletion(case_id: str, data: DeletionConfirm, db: DB, user: CurrentUser, session: CurrentSession) -> Message:
+    """The final confirmation. Permanently deletes the case, its records and its files. Cannot be undone."""
+    if deletion.delete_case(db, case_id, user, session, data):
+        return Message(message="Case permanently deleted.")
+    return Message(message="Case permanently deleted, but some stored files could not be removed. Check the server log.")
+
+
 # ---- access -----------------------------------------------------------------
 
 
@@ -233,6 +243,17 @@ def add_member(case: OwnedCase, data: MemberAdd, db: DB, user: CurrentUser) -> M
 @router.patch("/cases/{case_id}/members/{member_id}", response_model=MemberOut)
 def change_member_role(case: OwnedCase, member_id: str, data: MemberRoleUpdate, db: DB, user: CurrentUser) -> MemberOut:
     return _member_out(db, *access.change_role(db, case, user, member_id, data.role), viewer_is_owner=True)
+
+
+@router.post("/cases/{case_id}/owner", response_model=Message, dependencies=[Depends(limit_password_attempts)])
+def transfer_owner(case: OwnedCase, data: OwnerTransfer, db: DB, user: CurrentUser) -> Message:
+    """Hand the case over to someone who already has access. Needs the owner's password."""
+    access.get_member(db, case, data.member_id)  # before asking for the password
+    passwords.reauthenticate(
+        db, user, data.password.get_secret_value(), case_id=case.id, purpose=f"transfer ownership of case {case.case_number}"
+    )
+    new = access.transfer_owner(db, case, user, data.member_id)
+    return Message(message=f"{new.full_name} is now the owner. You keep Editor access.")
 
 
 @router.delete("/cases/{case_id}/members/{member_id}", response_model=Message)

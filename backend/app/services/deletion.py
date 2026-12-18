@@ -1,156 +1,181 @@
-"""Deleting cases safely.
+"""Permanent deletion of a case. Archiving (services/cases.py) is the normal way to put a case away.
 
-1. A solved or on-hold case can be moved to "Deleted cases" by its owner, after typing
-   the Case ID, giving a reason and entering a code emailed to them. Nothing is erased yet.
-2. It can be restored for at least CASE_RETENTION_DAYS days.
-3. After that, the owner can erase it permanently, with a new code. Nothing is erased
-   automatically. Audit entries are always kept, including who deleted the case, when and why.
+A case is only deleted after three separate steps, all decided on the server:
+1. every rule allows it: solved or archived, owner, no hold, retention period over (`blockers`);
+2. the owner proves who they are with their account password (`verify_identity`), which returns a
+   short-lived token for this case and this session, and deletes nothing;
+3. the owner confirms on a second screen (`delete_case`). All rules are checked again under a lock.
+
+Refused attempts are recorded too. Audit entries are never deleted.
 """
 
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import ConflictError, ForbiddenError, ValidationFailed
+from app.core.security import SessionToken, TokenError, check_deletion_token, create_deletion_token, has_password
 from app.db.base import utcnow
-from app.models import AuditLog, Case, CaseMember, OtpChallenge, User
-from app.schemas.cases import DELETION_REASONS, CaseDeleteConfirm
-from app.services import access, audit, otp, storage
-from app.services.cases import case_stats
+from app.models import AuditLog, Case, CorrelationRun, EvidenceItem, EvidenceRecord, Finding, Person, Report, Statement, User
+from app.schemas.cases import HOLD_LABELS, AffectedData, DeletionCheck, DeletionConfirm, DeletionVerified, case_status_label
+from app.services import access, audit, passwords, storage
+from app.services.cases import lock_case
 
 log = logging.getLogger(__name__)
 
-# An active or under-review case is still being worked on, so it cannot be deleted.
-DELETABLE_STATUSES = {"solved", "on_hold"}
+DELETABLE_STATUSES = ("solved", "archived")
+WARNING = "Permanently deleting this case may remove its associated investigation records. This action cannot be undone."
 
 
-def erasable_from(case: Case) -> datetime:
-    assert case.deleted_at
-    return case.deleted_at + timedelta(days=get_settings().case_retention_days)
+def retention_ends(case: Case) -> datetime | None:
+    """Records are kept for CASE_RETENTION_DAYS after the case was solved. None while it is open."""
+    if case.status not in DELETABLE_STATUSES:
+        return None
+    closed = case.solved_at or case.status_changed_at or case.updated_at
+    return closed + timedelta(days=get_settings().case_retention_days)
 
 
-def get_owned_case(db: Session, case_id: str, user: User, lock: bool = False) -> Case:
-    """The case, deleted or not, if `user` owns it. With lock=True, two requests cannot change it at once."""
-    case = access.require(db, user, case_id, "owner", allow_deleted=True)
+def blockers(case: Case) -> list[str]:
+    """Every reason why this case cannot be permanently deleted now. Empty = allowed."""
+    out = []
     if case.is_synthetic:
-        raise ForbiddenError("The demonstration case cannot be deleted.")
-    if lock:
-        db.refresh(case, with_for_update=True)
+        out.append("The demonstration case cannot be deleted.")
+    if case.status not in DELETABLE_STATUSES:
+        out.append(f"The case is {case_status_label(case.status)}. Only a solved or archived case can be permanently deleted.")
+    if case.hold_type:
+        out.append(f"{HOLD_LABELS[case.hold_type]} in place: {case.hold_reason}. The records must be kept until it is released.")
+    ends = retention_ends(case)
+    if ends and ends > utcnow():
+        days = get_settings().case_retention_days
+        out.append(
+            f"Retention policy: records are kept for {days} days after a case is solved. "
+            f"This case can be permanently deleted from {ends:%d %b %Y}. Until then, keep it archived."
+        )
+    return out
+
+
+def affected_data(db: Session, case: Case) -> list[AffectedData]:
+    def count(model, *where) -> int:  # noqa: ANN001, ANN002
+        return db.scalar(select(func.count(model.id)).where(model.case_id == case.id, *where)) or 0
+
+    def records(category: str) -> int:
+        stmt = select(func.count(EvidenceRecord.id)).join(EvidenceItem, EvidenceItem.id == EvidenceRecord.evidence_item_id)
+        return db.scalar(stmt.where(EvidenceRecord.case_id == case.id, EvidenceItem.category == category)) or 0
+
+    rows = [
+        ("Statements", count(Statement)),
+        ("Evidence files", count(EvidenceItem)),
+        ("GPS records", records("gps")),
+        ("Call records", records("call")),
+        ("Wi-Fi logs", records("wifi")),
+        ("CCTV metadata", records("cctv")),
+        ("Analysis runs", count(CorrelationRun)),
+        ("Findings", count(Finding)),
+        ("People and photographs", count(Person)),
+        ("Generated reports", count(Report)),
+        ("Timeline", None),
+        ("Evidence Map", None),
+    ]
+    return [AffectedData(label=label, count=n) for label, n in rows]
+
+
+def check(db: Session, case: Case, user: User) -> DeletionCheck:
+    """What the investigator sees before starting: whether deletion is possible and, if not, why."""
+    reasons = blockers(case)
+    return DeletionCheck(
+        can_delete=not reasons,
+        reasons=reasons,
+        deletable_from=retention_ends(case),
+        retention_days=get_settings().case_retention_days,
+        has_password=has_password(user.password_hash),
+    )
+
+
+def _record(db: Session, case: Case, user: User, action: str, summary: str, result: str, **details: object) -> None:
+    audit.record(
+        db, action=action, summary=summary, user=user, case_id=case.id, entity_type="case", entity_id=case.id,
+        details={"result": result, **details},
+    )
+
+
+def _reject(db: Session, case: Case, user: User, reasons: list[str], error: type[ConflictError] | type[ForbiddenError]) -> None:
+    _record(
+        db, case, user, "case.deletion_rejected", f"Permanent deletion of case {case.case_number} was refused",
+        "rejected", reasons=reasons,
+    )
+    db.commit()  # kept although the request itself fails
+    raise error(" ".join(reasons))
+
+
+def _authorised(db: Session, case_id: str, user: User) -> Case:
+    """The case, locked, if `user` may delete it now. Otherwise the refusal is recorded and raised."""
+    case = access.require(db, user, case_id)
+    if access.role_in(db, case.id, user) != "owner":
+        _reject(db, case, user, ["Only the owner of this case can permanently delete it."], ForbiddenError)
+    case = lock_case(db, case)
+    if reasons := blockers(case):
+        _reject(db, case, user, reasons, ConflictError)
     return case
 
 
-def list_deleted(db: Session, user: User) -> list[Case]:
-    owned = access.member_case_ids(user).where(CaseMember.role == "owner")
-    return list(
-        db.scalars(
-            select(Case)
-            .where(Case.deleted_at.is_not(None), Case.id.in_(owned))
-            .order_by(Case.deleted_at.desc())
-        )
+def verify_identity(db: Session, case_id: str, user: User, session: SessionToken, password: str) -> DeletionVerified:
+    """Step 2: check the password. Deletes nothing."""
+    case = _authorised(db, case_id, user)
+    _record(db, case, user, "case.deletion_requested", f"Asked to permanently delete case {case.case_number}", "requested")
+    db.commit()
+    passwords.reauthenticate(db, user, password, case_id=case.id, purpose=f"permanently delete case {case.case_number}")
+    db.commit()
+    token, expires = create_deletion_token(user.id, case.id, session.session_id, user.session_version)
+    affected = affected_data(db, case)
+    return DeletionVerified(
+        verification_token=token,
+        expires_at=expires,
+        case_number=case.case_number,
+        title=case.title,
+        status=case.status,
+        statements=affected[0].count or 0,
+        evidence_items=affected[1].count or 0,
+        affected=affected,
+        warning=WARNING,
     )
 
 
-def _check_can_delete(case: Case) -> None:
-    if case.deleted_at:
-        raise ConflictError("This case is already in Deleted cases.")
-    if case.status not in DELETABLE_STATUSES:
-        raise ConflictError("Mark the case as solved or on hold before deleting it.")
-
-
-def _check_can_erase(case: Case) -> None:
-    if not case.deleted_at:
-        raise ConflictError("Move the case to Deleted cases first.")
-    if erasable_from(case) > utcnow():
-        raise ConflictError(f"This case can be permanently deleted from {erasable_from(case):%d %b %Y}.")
-
-
-def _check_typed_id(case: Case, typed: str) -> None:
-    if typed.strip().upper() != case.case_number.upper():
+def delete_case(db: Session, case_id: str, user: User, session: SessionToken, data: DeletionConfirm) -> bool:
+    """Step 3: delete the case, its records and its files. Returns False if some files could not be removed."""
+    case = _authorised(db, case_id, user)
+    try:
+        check_deletion_token(data.verification_token, user.id, case.id, session.session_id, user.session_version)
+    except TokenError:
+        _reject(db, case, user, ["Your identity check has expired or is not valid for this case. Enter your password again."], ForbiddenError)
+    if not data.confirm:
+        raise ValidationFailed("Confirm that you want to permanently delete this case.")
+    if data.case_number.strip().upper() != case.case_number.upper():
         raise ValidationFailed("The Case ID you typed does not match this case.")
 
-
-def request_delete_code(db: Session, case: Case, user: User, typed: str) -> OtpChallenge:
-    _check_can_delete(case)
-    _check_typed_id(case, typed)
-    return otp.request_case_code(db, user, case, otp.CASE_DELETE)
-
-
-def delete_case(db: Session, case: Case, user: User, data: CaseDeleteConfirm) -> None:
-    _check_can_delete(case)
-    otp.verify_case_code(db, data.challenge_id, data.code, user, case, otp.CASE_DELETE)
-    case.deleted_at = utcnow()
-    case.deleted_by_id = user.id
-    case.deletion_reason = data.reason
-    case.deletion_note = data.note.strip() or None
-    audit.record(
-        db,
-        action="case.deleted",
-        summary=f"Moved case {case.case_number} to Deleted cases. Reason: {DELETION_REASONS[data.reason]}",
-        user=user,
-        case_id=case.id,
-        entity_type="case",
-        entity_id=case.id,
-        details={"reason": data.reason, "note": case.deletion_note, "confirmed_by": "email code", "contents": _contents(db, case)},
-    )
-    db.commit()
-
-
-def restore_case(db: Session, case: Case, user: User) -> None:
-    if not case.deleted_at:
-        raise ConflictError("This case is not deleted.")
-    case.deleted_at = case.deleted_by_id = case.deletion_reason = case.deletion_note = None
-    audit.record(
-        db, action="case.restored", summary=f"Restored case {case.case_number} from Deleted cases",
-        user=user, case_id=case.id, entity_type="case", entity_id=case.id,
-    )
-    db.commit()
-
-
-def request_erase_code(db: Session, case: Case, user: User, typed: str) -> OtpChallenge:
-    _check_can_erase(case)
-    _check_typed_id(case, typed)
-    return otp.request_case_code(db, user, case, otp.CASE_ERASE)
-
-
-def erase_case(db: Session, case: Case, user: User, challenge_id: str, code: str) -> bool:
-    """Permanently remove the case and its files. Returns False if some files could not be removed."""
-    _check_can_erase(case)
-    otp.verify_case_code(db, challenge_id, code, user, case, otp.CASE_ERASE)
-    case_id, number = case.id, case.case_number
-    reason = case.deletion_reason or ""
-    audit.record(
-        db,
-        action="case.erased",
-        summary=f"Permanently deleted case {number}. Reason: {DELETION_REASONS.get(reason, 'not given')}",
-        user=user,
-        case_id=case_id,
-        entity_type="case",
-        entity_id=case_id,
-        details={
-            "reason": reason,
-            "note": case.deletion_note,
-            "moved_to_deleted_at": case.deleted_at.isoformat() if case.deleted_at else None,
-            "confirmed_by": "email code",
-            "contents": _contents(db, case),
-        },
+    number = case.case_number
+    contents = {a.label: a.count for a in affected_data(db, case) if a.count is not None}
+    _record(
+        db, case, user, "case.erased", f"Permanently deleted case {number}", "deleted",
+        status=case.status, title=case.title, confirmed_by="account password and final confirmation", contents=contents,
     )
     db.flush()
     # The case row is about to go, so its audit entries need their own copy of the Case ID.
     db.execute(update(AuditLog).where(AuditLog.case_id == case_id).values(case_number=number))
-    db.delete(case)
+    db.delete(case)  # everything that belongs to the case goes with it, in this one transaction
     db.commit()
     # Files go last: if the database step fails, no evidence has been lost.
     try:
         storage.delete_case_files(case_id)
     except OSError:
-        log.exception("Case %s was erased but some stored files could not be removed.", case_id)
+        log.exception("Case %s was deleted but some stored files could not be removed.", case_id)
+        entry = audit.record(
+            db, action="case.files_left", summary=f"Some stored files of deleted case {number} could not be removed",
+            user=user, case_id=case_id, entity_type="case", entity_id=case_id, details={"result": "failed", "folder": f"cases/{case_id}"},
+        )
+        entry.case_number = number
+        db.commit()
         return False
     return True
-
-
-def _contents(db: Session, case: Case) -> dict[str, int]:
-    s = case_stats(db, case.id)
-    return {"statements": s.statements, "claims": s.claims, "evidence_items": s.evidence_items, "reports": s.reports}

@@ -17,18 +17,14 @@ from app.core.errors import ServiceUnavailable
 Delivery = Literal["email", "console"]
 
 
-def _message(to: str, name: str, code: str, purpose: str, minutes: int, case_number: str | None = None) -> EmailMessage:
+def _message(to: str, name: str, code: str, purpose: str, minutes: int) -> EmailMessage:
     s = get_settings()
     action = {
         "signup": "create your KATHAN investigator account",
         "pw_reset": "choose a new KATHAN password",
         "login": "sign in to KATHAN",
-        "case_del": f"move case {case_number} to Deleted cases",
-        "case_wipe": f"PERMANENTLY delete case {case_number} and its evidence files",
     }[purpose]
     ignore = "If you did not request it, you can ignore this email."
-    if case_number:
-        ignore = "If you did not request it, do not share this code: someone may be using your KATHAN session."
     msg = EmailMessage()
     msg["Subject"] = f"{code} is your KATHAN verification code"
     msg["From"] = formataddr((s.smtp_from_name, s.email_sender))
@@ -55,7 +51,7 @@ def _message(to: str, name: str, code: str, purpose: str, minutes: int, case_num
     return msg
 
 
-def send_otp(to: str, name: str, code: str, purpose: str, case_number: str | None = None) -> Delivery:
+def send_otp(to: str, name: str, code: str, purpose: str) -> Delivery:
     s = get_settings()
     if not s.email_configured:
         if s.is_production:
@@ -64,7 +60,7 @@ def send_otp(to: str, name: str, code: str, purpose: str, case_number: str | Non
         print(f"[KATHAN DEV — EMAIL NOT CONFIGURED] {purpose} code for {to}: {code}", flush=True)
         return "console"
 
-    msg = _message(to, name, code, purpose, s.otp_expiry_minutes, case_number)
+    msg = _message(to, name, code, purpose, s.otp_expiry_minutes)
     password = s.smtp_password.get_secret_value()
     try:
         if s.smtp_security == "ssl":

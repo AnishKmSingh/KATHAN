@@ -46,13 +46,13 @@ def test_solved_needs_explicit_confirmation(client: TestClient) -> None:
 
 def test_every_status_change_is_audited_and_reopening_clears_the_closure_date(client: TestClient) -> None:
     case_id = _case(client, "ST-003")
-    for status in ("under_review", "on_hold", "active"):
+    for status in ("under_review", "active", "under_review"):
         assert _status(client, case_id, status=status).status_code == 200
     assert _status(client, case_id, status="solved", confirm_solved=True).json()["solved_at"]
     reopened = _status(client, case_id, status="active").json()
     assert reopened["solved_at"] is None
     changes = [e["details"]["after"] for e in reversed(_audit(client, case_id, "case.status_changed"))]
-    assert changes == ["under_review", "on_hold", "active", "solved", "active"]
+    assert changes == ["under_review", "active", "under_review", "solved", "active"]
     # Setting the same status again changes nothing and adds no audit entry.
     assert _status(client, case_id, status="active").status_code == 200
     assert len(_audit(client, case_id, "case.status_changed")) == 5
@@ -62,6 +62,8 @@ def test_unknown_or_old_statuses_are_refused(client: TestClient) -> None:
     case_id = _case(client, "ST-004")
     assert _status(client, case_id, status="closed").status_code == 422
     assert _status(client, case_id, status="urgent").status_code == 422
+    assert _status(client, case_id, status="on_hold").status_code == 422
+    assert _status(client, case_id, status="archived").status_code == 422  # only through Archive case
     # The ordinary edit endpoint cannot change the status.
     client.patch(f"/api/cases/{case_id}", json={"status": "solved"})
     assert client.get(f"/api/cases/{case_id}").json()["status"] == "active"
@@ -76,10 +78,10 @@ def test_urgent_is_only_set_by_hand_and_is_audited(client: TestClient) -> None:
 
 
 def test_the_cases_list_filters_by_status(client: TestClient) -> None:
-    held = _case(client, "ST-006")
-    _status(client, held, status="on_hold")
+    reviewed = _case(client, "ST-006")
+    _status(client, reviewed, status="under_review")
     numbers = lambda s: {c["case_number"] for c in client.get("/api/cases", params={"status": s}).json()}  # noqa: E731
-    assert "ST-006" in numbers("on_hold")
+    assert "ST-006" in numbers("under_review")
     assert "ST-006" not in numbers("active")
 
 

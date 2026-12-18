@@ -9,7 +9,7 @@ from app.services import access, analysis
 from app.services.cases import case_stats
 
 OPEN_STATUSES = ("active", "under_review")
-CASE_STATUSES = ("active", "under_review", "solved", "on_hold")
+CASE_STATUSES = ("active", "under_review", "solved", "archived")
 EVIDENCE_KINDS = ("gps", "cctv", "wifi", "call", "device", "document", "audio_video", "other")
 
 # Review decisions grouped the way the dashboard shows them.
@@ -26,6 +26,9 @@ KEY_ACTIONS = (
     "case.created",
     "case.status_changed",
     "case.urgency_changed",
+    "case.archived",
+    "case.restored",
+    "case.erased",
     "statement.added",
     "evidence.uploaded",
     "analysis.executed",
@@ -78,7 +81,9 @@ def _evidence_distribution(db: Session, case_ids) -> dict[str, int]:  # noqa: AN
 
 
 def build_dashboard(db: Session, user: User) -> DashboardOut:
-    cases = list(db.scalars(select(Case).where(Case.id.in_(access.visible_case_ids(user)))))
+    # Archived cases are only counted; everything else is about the cases still in use.
+    mine = list(db.scalars(select(Case).where(Case.id.in_(access.member_case_ids(user)))))
+    cases = [c for c in mine if c.status != "archived"]
     findings_by_status: dict[str, int] = {}
     finding_review = {"awaiting": 0, "reviewed": 0, "further_investigation": 0}
     contradictions_pending = 0
@@ -98,13 +103,13 @@ def build_dashboard(db: Session, user: User) -> DashboardOut:
         if pending_here or case.status == "under_review":
             awaiting_review += 1
 
-    active = access.visible_case_ids(user)
+    active = access.unarchived_case_ids(user)
 
     def count(model, *where) -> int:  # noqa: ANN001, ANN002
         return db.scalar(select(func.count(model.id)).where(model.case_id.in_(active), *where)) or 0
 
     metrics = DashboardMetrics(
-        total_cases=len(cases),
+        total_cases=len(mine),
         active_cases=sum(1 for c in cases if c.status == "active"),
         cases_awaiting_review=awaiting_review,
         evidence_items=count(EvidenceItem),
@@ -130,7 +135,7 @@ def build_dashboard(db: Session, user: User) -> DashboardOut:
         reverse=True,
     )[:4]
 
-    numbers = {c.id: c.case_number for c in cases}
+    numbers = {c.id: c.case_number for c in mine}
     activity = []
     for entry in db.scalars(
         select(AuditLog)
@@ -145,7 +150,7 @@ def build_dashboard(db: Session, user: User) -> DashboardOut:
     return DashboardOut(
         metrics=metrics,
         findings_by_status=findings_by_status,
-        case_status={s: sum(1 for c in cases if c.status == s) for s in CASE_STATUSES},
+        case_status={s: sum(1 for c in mine if c.status == s) for s in CASE_STATUSES},
         urgent_cases=sum(1 for c in cases if c.is_urgent and c.status in OPEN_STATUSES),
         evidence_distribution=_evidence_distribution(db, active),
         finding_review=finding_review,

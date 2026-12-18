@@ -15,8 +15,10 @@ import { PERSON_ROLE, PERSON_ROLES, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseDetail, Person } from '@/types/api'
 import { workflowSteps } from '@/lib/workflow'
+import { CaseRecordsCard } from './CaseRecordsCard'
 import { CaseStatusCard } from './CaseStatusCard'
 import { useCase } from './CaseLayout'
+import { PasswordConfirmDialog } from './PasswordConfirmDialog'
 
 function WorkflowSteps({ c }: { c: CaseDetail }) {
   const steps = workflowSteps(c.stats)
@@ -56,14 +58,25 @@ function EditCaseDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
     incident_date: c.incident_date ?? '',
     location: c.location ?? '',
   })
+  const [reviewing, setReviewing] = useState(false)
   const { busy, run } = useAction()
+  // These identify the incident in every list and report, so a change is shown once more before it is saved.
+  const critical = [
+    { label: 'Title', before: c.title, after: form.title },
+    { label: 'Incident date', before: formatDate(c.incident_date), after: formatDate(form.incident_date || null) },
+  ].filter((x) => x.before !== x.after)
+  const change = (o: boolean) => {
+    setReviewing(false)
+    setOpen(o)
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    if (critical.length > 0 && !reviewing) return setReviewing(true)
     void run(async () => {
       try {
         await api.patch(`/cases/${c.id}`, { ...form, incident_date: form.incident_date || null, location: form.location || null })
         toast.success('Case updated')
-        setOpen(false)
+        change(false)
         onSaved()
       } catch (err) {
         toast.error(errorMessage(err))
@@ -72,12 +85,34 @@ function EditCaseDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
   }
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={change}>
       <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
         <Pencil /> Edit
       </Button>
-      <DialogContent title="Edit case metadata" description="Changes are recorded in the audit log.">
-        <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+      <DialogContent title={reviewing ? 'Save these changes?' : 'Edit case metadata'} description="Changes are recorded in the audit log.">
+        {reviewing && (
+          <form onSubmit={submit} className="space-y-4">
+            <p className="text-[13.5px] text-ink-2">You are changing important details of {c.case_number}. The previous values stay in the audit log.</p>
+            <dl className="space-y-3">
+              {critical.map((x) => (
+                <div key={x.label} className="rounded-md border border-line px-3.5 py-2.5 text-[13.5px]">
+                  <dt className="text-xs font-medium text-muted">{x.label}</dt>
+                  <dd className="mt-1 break-words text-muted line-through">{x.before}</dd>
+                  <dd className="mt-0.5 break-words font-medium text-ink">{x.after}</dd>
+                </div>
+              ))}
+            </dl>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setReviewing(false)}>
+                Back
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy && <Spinner />} Confirm and save
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+        <form onSubmit={submit} className={reviewing ? 'hidden' : 'grid gap-4 sm:grid-cols-2'}>
           <Field label="Title" className="sm:col-span-2">
             <Input required minLength={3} value={form.title} onChange={set('title')} />
           </Field>
@@ -110,6 +145,48 @@ function EditCaseDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The Case ID identifies the case everywhere, so only the owner changes it, with their password. */
+function ChangeCaseIdDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [number, setNumber] = useState('')
+  const next = number.trim().toUpperCase()
+  return (
+    <>
+      <button
+        type="button"
+        className="ml-2 text-xs font-medium text-brand hover:underline"
+        onClick={() => {
+          setNumber('')
+          setOpen(true)
+        }}
+      >
+        Change
+      </button>
+      <PasswordConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Change the Case ID"
+        description={`${c.title} · ${c.case_number}`}
+        confirmLabel="Change Case ID"
+        ready={next.length >= 3 && next !== c.case_number}
+        onConfirm={async (password) => {
+          await api.post(`/cases/${c.id}/case-number`, { case_number: next, password })
+          toast.success(`The Case ID is now ${next}`)
+          setOpen(false)
+          onSaved()
+        }}
+      >
+        <p className="text-[13.5px] leading-relaxed text-ink-2">
+          Reports you have already generated keep the old Case ID. Both IDs are recorded in the audit log.
+        </p>
+        <Field label="New Case ID" hint="Letters, numbers, - _ and /">
+          <Input required minLength={3} maxLength={50} pattern="[A-Za-z0-9][A-Za-z0-9_\-\/]*" className="font-mono uppercase" value={number} onChange={(e) => setNumber(e.target.value)} autoComplete="off" spellCheck={false} />
+        </Field>
+      </PasswordConfirmDialog>
+    </>
   )
 }
 
@@ -420,7 +497,7 @@ export function CaseOverviewTab() {
             <p className="text-[13.5px] leading-relaxed text-ink-2">{c.description || 'No description.'}</p>
             <KeyValue
               items={[
-                ['Case ID', <span key="id" className="font-mono">{c.case_number}</span>],
+                ['Case ID', <span key="id"><span className="font-mono">{c.case_number}</span>{atLeast(c, 'owner') && canEdit && !c.is_synthetic && <ChangeCaseIdDialog c={c} onSaved={reloadCase} />}</span>],
                 ['Category', c.category],
                 ['Incident date', formatDate(c.incident_date)],
                 ['Location', c.location ?? '—'],
@@ -495,6 +572,7 @@ export function CaseOverviewTab() {
           </Card>
         </div>
       </div>
+      <CaseRecordsCard c={c} onChanged={reloadCase} />
     </div>
   )
 }

@@ -55,7 +55,7 @@ class DashboardMetrics(BaseModel):
 class DashboardOut(BaseModel):
     metrics: DashboardMetrics
     findings_by_status: dict[str, int]
-    # Counts per case status (active, under_review, solved, on_hold) and how many are marked urgent.
+    # Counts per case status (active, under_review, solved, archived) and how many are marked urgent.
     case_status: dict[str, int]
     urgent_cases: int
     # Evidence by kind: gps, cctv, wifi, call, device, document, audio_video (videos and recorded statements), other.

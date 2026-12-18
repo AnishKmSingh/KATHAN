@@ -1,4 +1,4 @@
-import type { CaseStatus, FindingStatus, ReviewStatus } from '@/types/api'
+import type { CaseStatus, FindingStatus, HoldType, ReviewStatus } from '@/types/api'
 
 export const FINDING_STATUS: Record<FindingStatus, { label: string; short: string; tone: string; dot: string; description: string }> = {
   potential_contradiction: {
@@ -114,25 +114,23 @@ export const CASE_STATUS: Record<CaseStatus, { label: string; tone: string; bord
     dot: 'bg-ok',
     description: 'Formally closed by an authorised investigator.',
   },
-  on_hold: {
-    label: 'On hold',
+  archived: {
+    label: 'Archived',
     tone: 'bg-subtle text-ink-2 ring-ink/10',
     border: 'border-l-faint',
     dot: 'bg-faint',
-    description: 'The investigation is temporarily paused.',
+    description: 'Put away with all its records. Read-only until it is restored.',
   },
 }
 
 export const CASE_STATUSES = Object.keys(CASE_STATUS) as CaseStatus[]
 
-/** Open cases are still being worked on, so they cannot be deleted. */
-export const isOpenStatus = (s: CaseStatus) => s === 'active' || s === 'under_review'
+/** The statuses an investigator picks directly. A solved case becomes archived through "Archive case". */
+export const SETTABLE_STATUSES: CaseStatus[] = ['active', 'under_review', 'solved']
 
-export const DELETION_REASON: Record<string, string> = {
-  completed: 'Investigation complete',
-  duplicate: 'Duplicate case',
-  mistake: 'Created by mistake',
-  other: 'Other',
+export const HOLD: Record<HoldType, { label: string; description: string }> = {
+  legal: { label: 'Legal hold', description: 'The records must be kept for a court, a legal request or an appeal.' },
+  investigation: { label: 'Investigation hold', description: 'The records are still needed, for example by a related investigation.' },
 }
 
 export const PERSON_ROLES = ['complainant', 'victim', 'witness', 'person_of_interest', 'other'] as const

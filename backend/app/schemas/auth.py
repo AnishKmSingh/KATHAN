@@ -41,7 +41,7 @@ class PasswordChange(BaseModel):
 
 class OtpChallengeOut(BaseModel):
     challenge_id: str
-    purpose: Literal["signup", "login", "pw_reset", "case_del", "case_wipe"]
+    purpose: Literal["signup", "login", "pw_reset"]
     email_masked: str
     expires_at: datetime
     resend_after_seconds: int

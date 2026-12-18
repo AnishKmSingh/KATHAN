@@ -4,7 +4,9 @@ Roles are ordered; each one includes everything the roles before it may do:
   viewer   read the case, its records and its reports
   analyst  + upload evidence, run analysis, review findings, generate reports
   editor   + edit case details, people and places, statements and claims
-  owner    + manage access, delete and restore the case
+  owner    + manage access, hand over ownership, change the Case ID, permanently delete
+
+An archived case is read-only for everyone until it is restored.
 
 Someone who is not a member gets exactly the same answer as for an ID that does not exist,
 so a guessed ID reveals nothing. A member whose role is too low gets a 403.
@@ -19,7 +21,7 @@ from app.services import audit
 
 ROLES = ("viewer", "analyst", "editor", "owner")
 CASE_NOT_FOUND = "Case not found."
-DELETED_MESSAGE = "This case has been deleted. Its owner can restore it from Deleted cases."
+ARCHIVED_MESSAGE = "This case is archived and read-only. Restore it before making changes."
 
 
 # ---- checks -----------------------------------------------------------------
@@ -30,32 +32,33 @@ def role_in(db: Session, case_id: str, user: User) -> str | None:
 
 
 def require(
-    db: Session, user: User, case_id: str, role: str = "viewer", *, not_found: str = CASE_NOT_FOUND, allow_deleted: bool = False
+    db: Session, user: User, case_id: str, role: str = "viewer", *, not_found: str = CASE_NOT_FOUND, allow_archived: bool = False
 ) -> Case:
     """Return the case if `user` has at least `role` in it.
 
+    Work that changes the case (analyst, editor) is refused while it is archived, unless allow_archived.
     `not_found` must be the message used when the requested item itself does not exist.
     """
     case = db.get(Case, case_id)
     mine = role_in(db, case_id, user) if case else None
     if case is None or mine is None:
         raise NotFoundError(not_found)
-    if case.deleted_at and not allow_deleted:
-        raise NotFoundError(DELETED_MESSAGE)
     if ROLES.index(mine) < ROLES.index(role):
         raise ForbiddenError(f"Your role in this case is {mine.capitalize()}. This action needs the {role.capitalize()} role or higher."
                              if role != "owner" else "Only the owner of this case can do this.")
+    if case.status == "archived" and role in ("analyst", "editor") and not allow_archived:
+        raise ConflictError(ARCHIVED_MESSAGE)
     return case
 
 
 def member_case_ids(user: User) -> Select[tuple[str]]:
-    """Every case the user belongs to, including deleted ones."""
+    """Every case the user belongs to."""
     return select(CaseMember.case_id).where(CaseMember.user_id == user.id)
 
 
-def visible_case_ids(user: User) -> Select[tuple[str]]:
-    """For lists and totals across cases: the user's cases, without deleted ones."""
-    return select(Case.id).where(Case.deleted_at.is_(None), Case.id.in_(member_case_ids(user)))
+def unarchived_case_ids(user: User) -> Select[tuple[str]]:
+    """The user's cases that are not archived: what they are working on."""
+    return select(Case.id).where(Case.status != "archived", Case.id.in_(member_case_ids(user)))
 
 
 def visible_audit(user: User):  # noqa: ANN201
@@ -150,8 +153,29 @@ def remove_member(db: Session, case: Case, owner: User, member_id: str) -> User:
     return user
 
 
+def transfer_owner(db: Session, case: Case, owner: User, member_id: str) -> User:
+    """Hand the case over to someone who already has access. The previous owner stays on as Editor."""
+    if case.is_synthetic:
+        raise ConflictError("The demonstration case keeps its system owner.")
+    member, new = get_member(db, case, member_id)
+    if not new.is_active or new.is_demo:
+        raise ConflictError("This account cannot own a case.")
+    mine = db.scalar(select(CaseMember).where(CaseMember.case_id == case.id, CaseMember.role == "owner"))
+    if mine is None or mine.user_id != owner.id:
+        raise ConflictError("The ownership of this case has just changed. Reload the page.")
+    mine.role = "editor"
+    db.flush()  # a case has one owner at a time
+    member.role = "owner"
+    _record(
+        db, case, owner, "access.owner_transferred", f"Transferred ownership from {_label(owner)} to {_label(new)}", new,
+        {"before": _label(owner), "after": _label(new), "confirmed_by": "account password"},
+    )
+    db.commit()
+    return new
+
+
 def assign_owner(db: Session, case: Case, identifier: str) -> User:
-    """Server administrators only (see app/assign_owner.py); there is no API for this."""
+    """Server administrators only (see app/assign_owner.py), for when the owner cannot do it themselves."""
     if case.is_synthetic:
         raise ConflictError("The demonstration case keeps its system owner.")
     new = _find_investigator(db, identifier)

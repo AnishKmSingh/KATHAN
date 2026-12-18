@@ -1,4 +1,4 @@
-import { FolderOpen, Plus, Search, Trash2 } from 'lucide-react'
+import { Archive, FolderOpen, Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { CaseStatusBadge, EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge, UrgentBadge } from '@/components/common'
@@ -8,15 +8,15 @@ import { useApi } from '@/hooks/useApi'
 import { atLeast, ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
 import { count, formatDate, relativeTime } from '@/lib/format'
-import { CASE_STATUS, CASE_STATUSES, isOpenStatus } from '@/lib/labels'
+import { CASE_STATUS, SETTABLE_STATUSES } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseStatus, CaseSummary } from '@/types/api'
-import { DeleteCaseDialog } from './CaseDeletion'
+import { ArchiveCaseDialog } from './CaseArchive'
 
 export function CasesPage() {
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<CaseStatus | ''>('')
-  const [deleting, setDeleting] = useState<CaseSummary | null>(null)
+  const [archiving, setArchiving] = useState<CaseSummary | null>(null)
   // The status filter is applied here, so each filter can show how many cases it holds.
   const { data: all, error, loading, reload } = useApi(
     () => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined } }).then((r) => r.data),
@@ -25,7 +25,7 @@ export function CasesPage() {
   const data = all && (status ? all.filter((c) => c.status === status) : all)
   const filters: { value: CaseStatus | ''; label: string; n: number; dot?: string }[] = [
     { value: '', label: 'All cases', n: all?.length ?? 0 },
-    ...CASE_STATUSES.map((st) => ({ value: st, label: CASE_STATUS[st].label, n: all?.filter((c) => c.status === st).length ?? 0, dot: CASE_STATUS[st].dot })),
+    ...SETTABLE_STATUSES.map((st) => ({ value: st, label: CASE_STATUS[st].label, n: all?.filter((c) => c.status === st).length ?? 0, dot: CASE_STATUS[st].dot })),
   ]
 
   return (
@@ -47,8 +47,8 @@ export function CasesPage() {
           <Input className="pl-9" placeholder="Search by case ID, title or category" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <Button asChild variant="ghost" className="sm:ml-auto">
-          <Link to="/cases/deleted">
-            <Trash2 /> Deleted cases
+          <Link to="/cases/archived">
+            <Archive /> Archived cases
           </Link>
         </Button>
       </div>
@@ -125,9 +125,9 @@ export function CasesPage() {
                   </td>
                   <td className="px-4 py-3 text-muted">{relativeTime(c.last_accessed_at)}</td>
                   <td className="py-3 pr-3 text-right">
-                    {atLeast(c, 'owner') && !c.is_synthetic && !isOpenStatus(c.status) && (
-                      <Button size="icon-sm" variant="ghost" title="Delete case" aria-label={`Delete ${c.case_number}`} onClick={() => setDeleting(c)}>
-                        <Trash2 />
+                    {atLeast(c, 'editor') && !c.is_synthetic && c.status === 'solved' && (
+                      <Button size="icon-sm" variant="ghost" title="Archive case" aria-label={`Archive ${c.case_number}`} onClick={() => setArchiving(c)}>
+                        <Archive />
                       </Button>
                     )}
                   </td>
@@ -137,18 +137,7 @@ export function CasesPage() {
           </table>
         </Card>
       )}
-      {deleting && (
-        <DeleteCaseDialog
-          c={deleting}
-          mode="delete"
-          open
-          onOpenChange={(o) => !o && setDeleting(null)}
-          onDone={() => {
-            setDeleting(null)
-            void reload()
-          }}
-        />
-      )}
+      {archiving && <ArchiveCaseDialog c={archiving} open onOpenChange={(o) => !o && setArchiving(null)} onDone={() => void reload()} />}
     </>
   )
 }

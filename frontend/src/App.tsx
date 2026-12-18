@@ -15,7 +15,7 @@ const AuditPage = lazy(() => import('@/features/audit/AuditPage').then((m) => ({
 const CaseOverviewTab = lazy(() => import('@/features/cases/CaseOverviewTab').then((m) => ({ default: m.CaseOverviewTab })))
 const CasePickerPage = lazy(() => import('@/features/cases/CasePickerPage').then((m) => ({ default: m.CasePickerPage })))
 const CasesPage = lazy(() => import('@/features/cases/CasesPage').then((m) => ({ default: m.CasesPage })))
-const DeletedCasesPage = lazy(() => import('@/features/cases/DeletedCasesPage').then((m) => ({ default: m.DeletedCasesPage })))
+const ArchivedCasesPage = lazy(() => import('@/features/cases/ArchivedCasesPage').then((m) => ({ default: m.ArchivedCasesPage })))
 const NewCasePage = lazy(() => import('@/features/cases/NewCasePage').then((m) => ({ default: m.NewCasePage })))
 const ClaimsTab = lazy(() => import('@/features/claims/ClaimsTab').then((m) => ({ default: m.ClaimsTab })))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })))
@@ -63,7 +63,7 @@ const router = createBrowserRouter([
       { index: true, element: <DashboardPage /> },
       { path: 'cases', element: <CasesPage /> },
       { path: 'cases/new', element: <NewCasePage /> },
-      { path: 'cases/deleted', element: <DeletedCasesPage /> },
+      { path: 'cases/archived', element: <ArchivedCasesPage /> },
       {
         path: 'cases/:caseId',
         element: <CaseLayout />,

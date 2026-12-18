@@ -8,12 +8,12 @@ import {
   CircleDashed,
   CircleDot,
   CircleHelp,
-  CirclePause,
   Clock,
   Cpu,
   FileText,
   FlaskConical,
   Loader2,
+  LockKeyhole,
   MapPin,
   Phone,
   RefreshCw,
@@ -30,9 +30,9 @@ import { KathanLettering, KathanMark } from '@/components/brand/KathanMark'
 import { Button } from '@/components/ui/button'
 import { Badge, Skeleton } from '@/components/ui/primitives'
 import { Tooltip } from '@/components/ui/menu'
-import { CASE_STATUS, FINDING_STATUS, REVIEW_STATUS, methodInfo } from '@/lib/labels'
+import { CASE_STATUS, FINDING_STATUS, HOLD, REVIEW_STATUS, methodInfo } from '@/lib/labels'
 import { cn } from '@/lib/utils'
-import type { CaseStatus, FindingStatus, ReviewStatus } from '@/types/api'
+import type { CaseStatus, FindingStatus, HoldType, ReviewStatus } from '@/types/api'
 
 export function PageHeader({
   title,
@@ -136,7 +136,7 @@ const CASE_STATUS_ICON: Record<CaseStatus, LucideIcon> = {
   active: CircleDot,
   under_review: Clock,
   solved: CircleCheck,
-  on_hold: CirclePause,
+  archived: Archive,
 }
 
 /** The case status, in the same colour and with the same icon everywhere. */
@@ -148,6 +148,17 @@ export function CaseStatusBadge({ status, className }: { status: CaseStatus; cla
     <Tooltip content={s.description}>
       <Badge className={cn('ring-1 ring-inset', s.tone, className)}>
         <Icon /> {s.label}
+      </Badge>
+    </Tooltip>
+  )
+}
+
+/** A hold is in place: the case must be kept. */
+export function HoldBadge({ type }: { type: HoldType }) {
+  return (
+    <Tooltip content={`${HOLD[type].description} The case cannot be permanently deleted.`}>
+      <Badge className="bg-info-soft text-info ring-1 ring-inset ring-info/20">
+        <LockKeyhole /> {HOLD[type].label}
       </Badge>
     </Tooltip>
   )

@@ -16,7 +16,7 @@ export interface User {
 
 export interface OtpChallenge {
   challenge_id: string
-  purpose: 'signup' | 'login' | 'pw_reset' | 'case_del' | 'case_wipe'
+  purpose: 'signup' | 'login' | 'pw_reset'
   email_masked: string
   expires_at: string
   resend_after_seconds: number
@@ -65,7 +65,8 @@ export interface CaseStats {
   last_analysis_at: string | null
 }
 
-export type CaseStatus = 'active' | 'under_review' | 'solved' | 'on_hold'
+export type CaseStatus = 'active' | 'under_review' | 'solved' | 'archived'
+export type HoldType = 'legal' | 'investigation'
 
 export interface CaseSummary {
   id: string
@@ -75,10 +76,12 @@ export interface CaseSummary {
   status: CaseStatus
   /** When the status was last changed by an investigator. */
   status_changed_at: string | null
-  /** Set while the case is solved: the closure date. */
+  /** When the case was solved; kept while it is archived. */
   solved_at: string | null
   /** Marked urgent by hand by an investigator; never set automatically. */
   is_urgent: boolean
+  /** A hold forbids permanent deletion. */
+  hold_type: HoldType | null
   incident_date: string | null
   location: string | null
   timezone: string
@@ -91,12 +94,27 @@ export interface CaseSummary {
   my_role: CaseRole | null
 }
 
-export interface DeletedCase extends CaseSummary {
-  deleted_at: string
-  deletion_reason: string
-  deletion_note: string | null
-  /** Restorable at least until then; after that it may be permanently deleted. */
-  erasable_from: string
+export interface DeletionCheck {
+  can_delete: boolean
+  /** Why not; empty when can_delete. */
+  reasons: string[]
+  deletable_from: string | null
+  retention_days: number
+  has_password: boolean
+}
+
+/** What the final confirmation shows after the password check. Nothing has been deleted yet. */
+export interface DeletionVerified {
+  verification_token: string
+  expires_at: string
+  case_number: string
+  title: string
+  status: CaseStatus
+  statements: number
+  evidence_items: number
+  /** count is null for views built from the other records. */
+  affected: { label: string; count: number | null }[]
+  warning: string
 }
 
 export interface Person {
@@ -130,6 +148,9 @@ export interface CaseDetail extends CaseSummary {
   description: string
   created_by_name: string | null
   status_changed_by_name: string | null
+  hold_reason: string | null
+  hold_placed_at: string | null
+  hold_placed_by_name: string | null
   persons: Person[]
   locations: CaseLocation[]
 }

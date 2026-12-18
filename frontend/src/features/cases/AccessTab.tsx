@@ -1,4 +1,4 @@
-import { Lock, Trash2, UserRoundPlus } from 'lucide-react'
+import { Crown, Lock, Trash2, UserRoundPlus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { ErrorState, LoadingBlock, Spinner } from '@/components/common'
@@ -12,6 +12,7 @@ import { api, errorMessage } from '@/lib/api'
 import { formatDate } from '@/lib/format'
 import type { CaseMember, CaseRole } from '@/types/api'
 import { useCase } from './CaseLayout'
+import { PasswordConfirmDialog } from './PasswordConfirmDialog'
 
 function RoleOptions() {
   return ASSIGNABLE_ROLES.map((r) => (
@@ -66,10 +67,11 @@ function AddInvestigator({ caseId, onAdded }: { caseId: string; onAdded: () => P
 }
 
 export function AccessTab() {
-  const { caseData: c } = useCase()
+  const { caseData: c, reloadCase } = useCase()
   const { user } = useAuth()
   const { data, error, loading, reload } = useApi(() => api.get<CaseMember[]>(`/cases/${c.id}/members`).then((r) => r.data), [c.id])
   const [removing, setRemoving] = useState<CaseMember | null>(null)
+  const [newOwner, setNewOwner] = useState<CaseMember | null>(null)
   const { busy, run } = useAction()
   const owner = atLeast(c, 'owner')
 
@@ -132,6 +134,11 @@ export function AccessTab() {
                       <NativeSelect className="w-32" value={m.role} disabled={busy} onChange={(e) => void changeRole(m, e.target.value)} aria-label={`Role of ${m.full_name}`}>
                         <RoleOptions />
                       </NativeSelect>
+                      {!c.is_synthetic && (
+                        <Button size="icon-sm" variant="ghost" disabled={busy} onClick={() => setNewOwner(m)} aria-label={`Make ${m.full_name} the owner`} title="Transfer ownership">
+                          <Crown />
+                        </Button>
+                      )}
                       <Button size="icon-sm" variant="ghost" disabled={busy} onClick={() => setRemoving(m)} aria-label={`Remove ${m.full_name}`} title="Remove access">
                         <Trash2 />
                       </Button>
@@ -162,6 +169,24 @@ export function AccessTab() {
         </dl>
         <p className="mt-4 border-t border-line pt-3 text-xs leading-relaxed text-muted">Every change to access is recorded in the audit log.</p>
       </Card>
+
+      <PasswordConfirmDialog
+        open={!!newOwner}
+        onOpenChange={(o) => !o && setNewOwner(null)}
+        title={`Make ${newOwner?.full_name ?? ''} the owner?`}
+        description={`${c.title} · ${c.case_number}`}
+        confirmLabel="Transfer ownership"
+        onConfirm={async (password) => {
+          const { message } = (await api.post<{ message: string }>(`/cases/${c.id}/owner`, { member_id: newOwner?.id, password })).data
+          toast.success(message)
+          setNewOwner(null)
+          await Promise.all([reload(), reloadCase()])
+        }}
+      >
+        <p className="text-[13.5px] leading-relaxed text-ink-2">
+          They will control who has access and whether the case can be permanently deleted. You keep Editor access, and only they can make you the owner again.
+        </p>
+      </PasswordConfirmDialog>
 
       <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
         {removing && (

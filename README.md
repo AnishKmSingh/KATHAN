@@ -20,9 +20,11 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 | **Sign-up / sign-in** | Investigators register with Investigator ID, name, email and a password, and confirm the email once with a 6-digit code. After that they sign in with their email or Investigator ID and password. An emailed code is still available to reset a forgotten password, or to sign in instead. Signing out ends the session on the server |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
 | **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Map, Reports, Activity |
-| **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, delete). Enforced by the server on every request and recorded in the audit log |
-| **Case status** | Active, Under review, Solved or On hold, colour-coded everywhere, with filters on the Cases page. Only an investigator changes it: marking a case Solved needs an explicit confirmation, and the analysis never changes the status. Cases can also be marked Urgent by hand. Every change is in the audit log |
-| **Deleting a case** | The owner can delete a solved or on-hold case after typing its Case ID, giving a reason and entering a code sent by email. It stays in **Deleted cases** and can be restored; after 30 days it can be permanently deleted with a new code. The audit log is always kept |
+| **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, transfer ownership, change the Case ID, permanently delete). Enforced by the server on every request and recorded in the audit log |
+| **Case status** | Active, Under review, Solved or Archived, colour-coded everywhere, with filters on the Cases page. Only an investigator changes it: marking a case Solved needs an explicit confirmation, and the analysis never changes the status. Cases can also be marked Urgent by hand. Every change is in the audit log |
+| **Archiving a case** | An Editor or the owner can archive a solved case. It moves to **Archived cases** with every record kept, is read-only, and can be restored |
+| **Holds** | A legal or investigation hold stops a case from being permanently deleted. An Editor or the owner can place one; only the owner can release it, with their password |
+| **Permanent deletion** | Owner only, for a solved or archived case with no hold, once `CASE_RETENTION_DAYS` (default 30) have passed since it was solved. It takes the account password and then a separate final confirmation, and removes the case, its records and its files. The audit log is always kept |
 | **People** | Each person in a case has a role (Complainant, Victim, Witness, Person of interest, Other) and an optional photograph (JPG, PNG or WEBP, up to 5 MB). The uploader must confirm permission to use it. KATHAN keeps a cleaned copy: turned upright, location and camera details removed, at most 1024 px. Photographs are shown only to members of the case, never through a public link, and appear in the case overview, the Evidence Map and the PDF report; without one, initials are shown |
 | **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. When speech-to-text is configured, recordings are sent to OpenAI and the transcript is marked "not checked yet" until an investigator compares it with the recording. Otherwise the transcript is entered manually. Transcription is never faked |
 | **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
@@ -169,7 +171,7 @@ docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (163 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (182 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 

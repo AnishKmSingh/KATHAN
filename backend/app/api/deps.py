@@ -45,9 +45,9 @@ def get_current_user(db: DB, token: CurrentSession) -> User:
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
-def _case_dep(role: str):  # noqa: ANN202
+def _case_dep(role: str, allow_archived: bool = False):  # noqa: ANN202
     def dep(case_id: str, db: DB, user: CurrentUser) -> Case:
-        return access.require(db, user, case_id, role)
+        return access.require(db, user, case_id, role, allow_archived=allow_archived)
 
     return Depends(dep)
 
@@ -56,4 +56,5 @@ def _case_dep(role: str):  # noqa: ANN202
 ViewCase = Annotated[Case, _case_dep("viewer")]
 AnalystCase = Annotated[Case, _case_dep("analyst")]
 EditorCase = Annotated[Case, _case_dep("editor")]
+ArchivableCase = Annotated[Case, _case_dep("editor", allow_archived=True)]  # archive, restore, place a hold
 OwnedCase = Annotated[Case, _case_dep("owner")]

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import DomainError, TooManyRequests, ValidationFailed
+from app.core.errors import DomainError, ForbiddenError, TooManyRequests, ValidationFailed
 from app.core.security import has_password, hash_password, verify_password
 from app.db.base import utcnow
 from app.models import User
@@ -73,14 +73,7 @@ def login(db: Session, identifier: str, password: str) -> User:
         verify_password(password, _DUMMY_HASH)
         raise LoginError("This account has no password yet. Sign in with an email code, then set a password.")
     if not verify_password(password, user.password_hash):
-        user.failed_logins += 1
-        if user.failed_logins >= s.login_max_failures:
-            user.failed_logins = 0
-            user.locked_until = utcnow() + timedelta(minutes=s.login_lock_minutes)
-            audit.record(
-                db, action="user.login_paused", user=user,
-                summary=f"Password sign-in for {user.full_name} paused for {s.login_lock_minutes} minutes after {s.login_max_failures} wrong passwords",
-            )
+        if _count_failure(db, user):
             db.commit()
             raise TooManyRequests(
                 f"Too many incorrect passwords. Password sign-in is paused for {s.login_lock_minutes} minutes. You can still sign in with an email code."
@@ -89,6 +82,52 @@ def login(db: Session, identifier: str, password: str) -> User:
         raise LoginError(WRONG)
     reset_failures(user)
     return user
+
+
+def _count_failure(db: Session, user: User) -> bool:
+    """Count a wrong password. Returns True if that pauses password checks for this account."""
+    s = get_settings()
+    user.failed_logins += 1
+    if user.failed_logins < s.login_max_failures:
+        return False
+    user.failed_logins = 0
+    user.locked_until = utcnow() + timedelta(minutes=s.login_lock_minutes)
+    audit.record(
+        db, action="user.login_paused", user=user,
+        summary=f"Password sign-in for {user.full_name} paused for {s.login_lock_minutes} minutes after {s.login_max_failures} wrong passwords",
+    )
+    return True
+
+
+def reauthenticate(db: Session, user: User, password: str, *, case_id: str, purpose: str) -> None:
+    """Ask a signed-in investigator for their password again before a high-impact action in a case.
+
+    Shares the wrong-password limit with sign-in. The result is recorded, never the password. A failure
+    is saved here; after a success the caller commits, together with the action.
+    """
+    db.refresh(user, with_for_update=True)  # parallel guesses are counted one by one
+    problem: DomainError | None = None
+    if user.locked_until and user.locked_until > utcnow():
+        problem = TooManyRequests(f"Too many incorrect passwords. Try again in {_minutes_left(user)} minute(s).")
+    elif not has_password(user.password_hash):
+        problem = ForbiddenError("Your account has no password yet. Set one in Settings, then try again.")
+    elif not verify_password(password, user.password_hash):
+        if _count_failure(db, user):
+            problem = TooManyRequests(f"Too many incorrect passwords. Try again in {_minutes_left(user)} minute(s).")
+        else:
+            problem = ForbiddenError("The password is not correct.")
+    else:
+        reset_failures(user)
+    audit.record(
+        db,
+        action="case.identity_failed" if problem else "case.identity_verified",
+        summary=f"Identity check {'failed' if problem else 'passed'}, to {purpose}",
+        user=user, case_id=case_id, entity_type="case", entity_id=case_id,
+        details={"result": "failure" if problem else "success", "method": "account password", "purpose": purpose},
+    )
+    if problem:
+        db.commit()
+        raise problem
 
 
 def reset_failures(user: User) -> None:

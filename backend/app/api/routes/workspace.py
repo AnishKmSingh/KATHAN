@@ -56,7 +56,7 @@ def case_reports(case: ViewCase, db: DB) -> list[ReportOut]:
 
 @router.get("/reports", response_model=list[ReportOut])
 def all_reports(db: DB, user: CurrentUser) -> list[ReportOut]:
-    return [_report_out(db, r) for r in db.scalars(select(Report).where(Report.case_id.in_(access.visible_case_ids(user))).order_by(Report.created_at.desc()))]
+    return [_report_out(db, r) for r in db.scalars(select(Report).where(Report.case_id.in_(access.member_case_ids(user))).order_by(Report.created_at.desc()))]
 
 
 @router.get("/reports/{report_id}/download")

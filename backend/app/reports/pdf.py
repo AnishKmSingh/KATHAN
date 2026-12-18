@@ -192,7 +192,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     W = A4[0] - 36 * mm
     story: list = []
     status_text = case_status_label(case.status)
-    if case.status == "solved" and case.solved_at:
+    if case.status in ("solved", "archived") and case.solved_at:
         status_text += f" (closed {fmt_local(case.solved_at, tz, seconds=False)})"
     if case.is_urgent:
         status_text += " · Urgent"

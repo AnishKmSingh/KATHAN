@@ -1,23 +1,25 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, computed_field, field_validator
 
 from app.schemas.common import ORMModel
 
-CaseStatus = Literal["active", "under_review", "solved", "on_hold"]
+SettableStatus = Literal["active", "under_review", "solved"]  # archived is reached only by archiving a solved case
 CASE_STATUS_LABELS: dict[str, str] = {
     "active": "Active",
     "under_review": "Under review",
     "solved": "Solved",
-    "on_hold": "On hold",
+    "archived": "Archived",
 }
+HoldType = Literal["legal", "investigation"]
+HOLD_LABELS: dict[str, str] = {"legal": "Legal hold", "investigation": "Investigation hold"}
 
 
 def case_status_label(status: str) -> str:
     return CASE_STATUS_LABELS.get(status, status.replace("_", " ").capitalize())
 CaseRole = Literal["viewer", "analyst", "editor", "owner"]
-AssignableRole = Literal["viewer", "analyst", "editor"]  # ownership cannot be given away through the API
+AssignableRole = Literal["viewer", "analyst", "editor"]  # ownership moves only through OwnerTransfer
 PersonRole = Literal["complainant", "victim", "witness", "person_of_interest", "other"]
 PERSON_ROLE_LABELS: dict[str, str] = {
     "complainant": "Complainant",
@@ -117,17 +119,11 @@ class LocationOut(ORMModel):
     keywords: list[str]
 
 
-DeletionReason = Literal["completed", "duplicate", "mistake", "other"]
-DELETION_REASONS: dict[str, str] = {
-    "completed": "Investigation complete",
-    "duplicate": "Duplicate case",
-    "mistake": "Created by mistake",
-    "other": "Other",
-}
+CaseNumber = Annotated[str, Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9_\-/]*$")]
 
 
 class CaseCreate(BaseModel):
-    case_number: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9_\-/]*$")
+    case_number: CaseNumber
     title: str = Field(min_length=3, max_length=255)
     description: str = Field(default="", max_length=5000)
     category: str = Field(min_length=2, max_length=80)
@@ -149,7 +145,7 @@ class CaseUpdate(BaseModel):
 
 
 class CaseStatusChange(BaseModel):
-    status: CaseStatus
+    status: SettableStatus
     # Marking a case solved closes the investigation: the investigator must confirm it explicitly.
     confirm_solved: bool = False
     note: str = Field(default="", max_length=500)
@@ -181,6 +177,7 @@ class CaseSummary(ORMModel):
     status_changed_at: datetime | None = None
     solved_at: datetime | None = None
     is_urgent: bool = False
+    hold_type: HoldType | None = None
     incident_date: date | None
     location: str | None
     timezone: str
@@ -196,35 +193,67 @@ class CaseDetail(CaseSummary):
     description: str
     created_by_name: str | None = None
     status_changed_by_name: str | None = None
+    hold_reason: str | None = None
+    hold_placed_at: datetime | None = None
+    hold_placed_by_name: str | None = None
     persons: list[PersonOut]
     locations: list[LocationOut]
 
 
-class DeletedCase(CaseSummary):
-    deleted_at: datetime
-    deletion_reason: str
-    deletion_note: str | None
-    erasable_from: datetime  # restorable at least until then; after that it may be erased
+class CaseArchive(BaseModel):
+    confirm: bool = False
 
 
-class CaseCodeRequest(BaseModel):
+class HoldIn(BaseModel):
+    type: HoldType
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PasswordConfirm(BaseModel):
+    """High-impact actions ask for the account password again. It is checked and then forgotten."""
+
+    password: SecretStr = Field(max_length=128)
+
+
+class CaseNumberChange(PasswordConfirm):
+    case_number: CaseNumber
+
+
+class OwnerTransfer(PasswordConfirm):
+    member_id: str = Field(min_length=1, max_length=36)
+
+
+class DeletionCheck(BaseModel):
+    can_delete: bool
+    reasons: list[str]  # why not; empty when can_delete
+    deletable_from: datetime | None  # end of the retention period; empty while the case is open
+    retention_days: int
+    has_password: bool
+
+
+class AffectedData(BaseModel):
+    label: str
+    count: int | None  # None = a view built from the other records
+
+
+class DeletionVerified(BaseModel):
+    """Shown on the final confirmation screen. Nothing has been deleted yet."""
+
+    verification_token: str
+    expires_at: datetime
+    case_number: str
+    title: str
+    status: str
+    statements: int
+    evidence_items: int
+    affected: list[AffectedData]
+    warning: str
+
+
+class DeletionConfirm(BaseModel):
+    verification_token: str = Field(min_length=1, max_length=2000)
     case_number: str = Field(min_length=1, max_length=50, description="The Case ID, typed by the investigator")
-
-
-class CaseEraseConfirm(BaseModel):
-    challenge_id: str = Field(min_length=1, max_length=36)
-    code: str = Field(pattern=r"^\s*\d{6}\s*$")
-
-
-class CaseDeleteConfirm(CaseEraseConfirm):
-    reason: DeletionReason
-    note: str = Field(default="", max_length=500)
-
-    @model_validator(mode="after")
-    def _explain_other(self) -> "CaseDeleteConfirm":
-        if self.reason == "other" and not self.note.strip():
-            raise ValueError("Add a note explaining the reason.")
-        return self
+    confirm: bool = False
 
 
 class MemberRoleUpdate(BaseModel):

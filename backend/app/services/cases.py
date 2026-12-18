@@ -20,18 +20,39 @@ from app.models import (
     Statement,
     User,
 )
-from app.schemas.cases import CaseCreate, CaseStats, CaseStatusChange, CaseUpdate, case_status_label, LocationIn, PersonIn, PersonUpdate
-from app.services import access, audit, storage
+from app.schemas.cases import (
+    HOLD_LABELS,
+    CaseCreate,
+    CaseStats,
+    CaseStatusChange,
+    CaseUpdate,
+    HoldIn,
+    LocationIn,
+    PersonIn,
+    PersonUpdate,
+    case_status_label,
+)
+from app.services import access, audit, passwords, storage
 
 
 def list_cases(db: Session, user: User, q: str | None = None, status: str | None = None) -> list[Case]:
-    stmt = select(Case).where(Case.id.in_(access.visible_case_ids(user))).order_by(Case.updated_at.desc())
+    """The user's cases. Archived ones are only included when asked for with status="archived"."""
+    ids = access.member_case_ids(user) if status == "archived" else access.unarchived_case_ids(user)
+    stmt = select(Case).where(Case.id.in_(ids)).order_by(Case.updated_at.desc())
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(Case.title.ilike(like) | Case.case_number.ilike(like) | Case.category.ilike(like))
     if status:
         stmt = stmt.where(Case.status == status)
     return list(db.scalars(stmt))
+
+
+def lock_case(db: Session, case: Case) -> Case:
+    """Reload the case and lock it, so that two requests cannot change its state at once."""
+    locked = db.scalar(select(Case).where(Case.id == case.id).with_for_update().execution_options(populate_existing=True))
+    if locked is None:
+        raise NotFoundError(access.CASE_NOT_FOUND)
+    return locked
 
 
 def case_stats(db: Session, case_id: str) -> CaseStats:
@@ -75,7 +96,7 @@ def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = 
     clash = db.scalar(select(Case).where(func.upper(Case.case_number) == number))
     if clash:
         mine = access.role_in(db, clash.id, user)
-        where = " It is in Deleted cases." if mine and clash.deleted_at else ""
+        where = " It is in Archived cases." if mine and clash.status == "archived" else ""
         raise ConflictError(f"The Case ID {number} is already in use. Choose another one.{where}")
     case = Case(
         case_number=number,
@@ -114,7 +135,9 @@ def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = 
 
 
 def update_case(db: Session, case: Case, data: CaseUpdate, user: User) -> Case:
-    changes = data.model_dump(exclude_unset=True)
+    changes = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v != getattr(case, k)}
+    if not changes:
+        return case
     if "timezone" in changes and changes["timezone"]:
         _validate_timezone(changes["timezone"])
     before = {k: str(getattr(case, k)) for k in changes}
@@ -123,7 +146,7 @@ def update_case(db: Session, case: Case, data: CaseUpdate, user: User) -> Case:
     audit.record(
         db,
         action="case.updated",
-        summary=f"Updated case metadata ({', '.join(changes) or 'no changes'})",
+        summary=f"Updated case metadata ({', '.join(changes)})",
         user=user,
         case_id=case.id,
         entity_type="case",
@@ -137,6 +160,9 @@ def update_case(db: Session, case: Case, data: CaseUpdate, user: User) -> Case:
 
 def set_status(db: Session, case: Case, data: CaseStatusChange, user: User) -> Case:
     """Change the case status. Only an investigator does this; the analysis never changes it."""
+    case = lock_case(db, case)
+    if case.status == "archived":
+        raise ConflictError(access.ARCHIVED_MESSAGE)
     if data.status == case.status:
         return case
     if data.status == "solved" and not data.confirm_solved:
@@ -162,6 +188,115 @@ def set_status(db: Session, case: Case, data: CaseStatusChange, user: User) -> C
         details={"before": before, "after": data.status, "note": note} if note else {"before": before, "after": data.status},
     )
     db.commit()
+    db.refresh(case)
+    return case
+
+
+def _refuse_demo(case: Case) -> None:
+    if case.is_synthetic:
+        raise ConflictError("The demonstration case is shared with every investigator, so this is not available for it.")
+
+
+def _set_archived(db: Session, case: Case, user: User, archived: bool) -> Case:
+    before, case.status = case.status, "archived" if archived else "solved"
+    case.status_changed_at = utcnow()
+    case.status_changed_by_id = user.id
+    audit.record(
+        db,
+        action="case.archived" if archived else "case.restored",
+        summary=f"Archived case {case.case_number}" if archived else f"Restored case {case.case_number} from the archive",
+        user=user,
+        case_id=case.id,
+        entity_type="case",
+        entity_id=case.id,
+        details={"result": "success", "before": before, "after": case.status},
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def archive_case(db: Session, case: Case, user: User, confirm: bool) -> Case:
+    """Move a solved case out of the active cases. Nothing is removed."""
+    case = lock_case(db, case)
+    _refuse_demo(case)
+    if case.status == "archived":
+        raise ConflictError("This case is already archived.")
+    if case.status != "solved":
+        raise ConflictError("Only a solved case can be archived. Mark it as solved first.")
+    if not confirm:
+        raise ValidationFailed("Confirm that you want to archive this case.")
+    return _set_archived(db, case, user, True)
+
+
+def restore_case(db: Session, case: Case, user: User) -> Case:
+    """Bring an archived case back as a solved case. The date it was solved does not change."""
+    case = lock_case(db, case)
+    if case.status != "archived":
+        raise ConflictError("This case is not archived.")
+    return _set_archived(db, case, user, False)
+
+
+def place_hold(db: Session, case: Case, data: HoldIn, user: User) -> Case:
+    """Forbid permanent deletion, whatever the status, until the owner releases the hold."""
+    case = lock_case(db, case)
+    _refuse_demo(case)
+    if case.hold_type:
+        raise ConflictError(f"{HOLD_LABELS[case.hold_type]} already in place. Release it before placing another one.")
+    reason = data.reason.strip()
+    if len(reason) < 3:
+        raise ValidationFailed("Give a reason for the hold.")
+    case.hold_type, case.hold_reason = data.type, reason
+    case.hold_placed_at, case.hold_placed_by_id = utcnow(), user.id
+    audit.record(
+        db, action="case.hold_placed", summary=f"Placed a {HOLD_LABELS[data.type].lower()} on case {case.case_number}",
+        user=user, case_id=case.id, entity_type="case", entity_id=case.id, details={"type": data.type, "reason": reason},
+    )
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def release_hold(db: Session, case: Case, password: str, user: User) -> Case:
+    if not case.hold_type:
+        raise ConflictError("There is no hold on this case.")
+    passwords.reauthenticate(db, user, password, case_id=case.id, purpose=f"release the hold on case {case.case_number}")
+    case = lock_case(db, case)
+    if not case.hold_type:
+        raise ConflictError("There is no hold on this case.")
+    audit.record(
+        db, action="case.hold_released", summary=f"Released the {HOLD_LABELS[case.hold_type].lower()} on case {case.case_number}",
+        user=user, case_id=case.id, entity_type="case", entity_id=case.id,
+        details={"before": case.hold_type, "after": None, "reason": case.hold_reason, "confirmed_by": "account password"},
+    )
+    case.hold_type = case.hold_reason = case.hold_placed_at = case.hold_placed_by_id = None
+    db.commit()
+    db.refresh(case)
+    return case
+
+
+def change_case_number(db: Session, case: Case, number: str, password: str, user: User) -> Case:
+    """The Case ID identifies the case everywhere, so changing it needs the owner's password."""
+    _refuse_demo(case)
+    if case.status == "archived":
+        raise ConflictError(access.ARCHIVED_MESSAGE)
+    before, number = case.case_number, number.strip().upper()
+    if number == before:
+        raise ValidationFailed("This is already the Case ID.")
+    if db.scalar(select(Case.id).where(func.upper(Case.case_number) == number, Case.id != case.id)):
+        raise ConflictError(f"The Case ID {number} is already in use. Choose another one.")
+    passwords.reauthenticate(db, user, password, case_id=case.id, purpose=f"change the Case ID {before} to {number}")
+    case.case_number = number
+    audit.record(
+        db, action="case.number_changed", summary=f"Changed the Case ID from {before} to {number}",
+        user=user, case_id=case.id, entity_type="case", entity_id=case.id,
+        details={"before": before, "after": number, "confirmed_by": "account password"},
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError(f"The Case ID {number} is already in use. Choose another one.") from exc
     db.refresh(case)
     return case
 

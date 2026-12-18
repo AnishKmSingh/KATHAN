@@ -16,11 +16,11 @@ class Case(IdMixin, CreatedAtMixin, Base):
     title: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String(80))
-    # active | under_review | solved | on_hold. Changed only by an investigator, never by the analysis.
+    # active | under_review | solved | archived. Changed only by an investigator, never by the analysis.
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
     status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status_changed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    solved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # set while status is "solved"
+    solved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when it was solved; kept while archived
     # Urgent is a separate flag an investigator sets by hand; nothing sets it automatically.
     is_urgent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     incident_date: Mapped[date | None] = mapped_column(Date)
@@ -31,11 +31,11 @@ class Case(IdMixin, CreatedAtMixin, Base):
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Set = the case is in "Deleted cases": hidden everywhere, restorable, not yet erased.
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
-    deleted_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
-    deletion_reason: Mapped[str | None] = mapped_column(String(40))
-    deletion_note: Mapped[str | None] = mapped_column(String(500))
+    # A hold forbids permanent deletion until the owner releases it. Empty = no hold.
+    hold_type: Mapped[str | None] = mapped_column(String(20))  # legal | investigation
+    hold_reason: Mapped[str | None] = mapped_column(String(500))
+    hold_placed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hold_placed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     persons: Mapped[list["Person"]] = relationship(back_populates="case", cascade="all, delete-orphan")
     locations: Mapped[list["Location"]] = relationship(back_populates="case", cascade="all, delete-orphan")

@@ -98,7 +98,7 @@ function Statistics({ data }: { data: Dashboard }) {
   const st = data.case_status
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 xl:gap-4">
-      <StatCard icon={FolderOpen} label="Total cases" value={m.total_cases} hint={`${st.solved} solved · ${st.on_hold} on hold`} to="/cases" />
+      <StatCard icon={FolderOpen} label="Total cases" value={m.total_cases} hint={`${st.solved} solved · ${st.archived} archived`} to="/cases" />
       <StatCard
         icon={ScanSearch}
         label="Active investigations"
@@ -213,7 +213,7 @@ function ContinueInvestigation({ cases }: { cases: DashboardCase[] }) {
       {cases.length === 0 ? (
         <Card className="px-6 py-10 text-center">
           <p className="text-[15px] font-semibold text-ink">No open investigations</p>
-          <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted">Every case is solved or on hold. Start a new case, or change a case’s status from its overview.</p>
+          <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted">Every case is solved or archived. Start a new case, or change a case’s status from its overview.</p>
           <Button asChild size="sm" className="mt-4">
             <Link to="/cases/new">
               <Plus /> Create new case
@@ -405,7 +405,7 @@ function Analytics({ data }: { data: Dashboard }) {
           title="Case status"
           note={data.urgent_cases ? `${data.urgent_cases} open case(s) marked urgent.` : 'Set by investigators, never by the analysis.'}
           empty="No cases yet."
-          parts={CASE_STATUSES.map((s) => ({ key: s, label: CASE_STATUS[s].label, n: data.case_status[s] ?? 0, dot: CASE_STATUS[s].dot, to: '/cases' }))}
+          parts={CASE_STATUSES.map((s) => ({ key: s, label: CASE_STATUS[s].label, n: data.case_status[s] ?? 0, dot: CASE_STATUS[s].dot, to: s === 'archived' ? '/cases/archived' : '/cases' }))}
         />
         <SegmentedBreakdown
           title="Finding review status"

@@ -128,7 +128,7 @@ def review_finding(db: Session, finding: Finding, data: ReviewRequest, user: Use
 def open_findings_across_cases(db: Session, user: User, review_status: str | None, status: str | None) -> list[Finding]:
     """Findings from the latest run of each of the user's cases (for the global Analysis page)."""
     out: list[Finding] = []
-    for case in db.scalars(select(Case).where(Case.id.in_(access.visible_case_ids(user)))):
+    for case in db.scalars(select(Case).where(Case.id.in_(access.unarchived_case_ids(user)))):
         run, findings = case_findings(db, case)
         for f in findings:
             if review_status and f.review_status != review_status:

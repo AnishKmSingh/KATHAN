@@ -55,8 +55,9 @@ class Settings(BaseSettings):
     login_lock_minutes: int = 15
     login_attempts_per_address_hour: int = 60  # per internet address, production only
 
-    # ---- Case deletion: days a deleted case stays restorable before it can be erased ----
+    # ---- Permanent deletion: days a case must be kept after it was solved ----
     case_retention_days: int = Field(default=30, ge=0)
+    deletion_confirm_minutes: int = Field(default=5, ge=1, le=30)  # time to confirm after the password check
 
     # ---- PostgreSQL ----
     postgres_host: str = "localhost"

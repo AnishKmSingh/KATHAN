@@ -36,16 +36,15 @@ class RevokedSession(Base):
 
 
 class OtpChallenge(IdMixin, CreatedAtMixin, Base):
-    """A one-time code sent by email for sign-up, sign-in, a password reset or deleting a case. Only a keyed hash of the code is stored."""
+    """A one-time code sent by email for sign-up, sign-in or a password reset. Only a keyed hash of the code is stored."""
 
     __tablename__ = "otp_challenges"
 
-    purpose: Mapped[str] = mapped_column(String(10))  # signup | login | pw_reset | case_del | case_wipe
+    purpose: Mapped[str] = mapped_column(String(10))  # signup | login | pw_reset
     email: Mapped[str] = mapped_column(String(255), index=True)
     investigator_id: Mapped[str | None] = mapped_column(String(50))  # sign-up only
     full_name: Mapped[str | None] = mapped_column(String(200))  # sign-up only
-    user_id: Mapped[str | None] = mapped_column(String(36))  # sign-in and case deletion
-    case_id: Mapped[str | None] = mapped_column(String(36))  # case deletion only
+    user_id: Mapped[str | None] = mapped_column(String(36))  # sign-in and password reset
     code_hash: Mapped[str] = mapped_column(String(64))
     password_hash: Mapped[str | None] = mapped_column(String(255))  # sign-up: the chosen password, hashed
     delivery: Mapped[str] = mapped_column(String(10))  # email | console
