@@ -78,6 +78,9 @@ class TimelineEvent(BaseModel):
     end: datetime | None
     precision: str
     time_inferred: bool
+    date_inferred: bool = False  # the clock time was stated, but its date was worked out
+    title: str  # short name of the event, e.g. "Outgoing call"
+    summary: str  # one line saying what happened
     label: str
     detail: str
     source_label: str

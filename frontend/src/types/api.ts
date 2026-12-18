@@ -370,6 +370,12 @@ export interface TimelineEvent {
   end: string | null
   precision: string
   time_inferred: boolean
+  /** The clock time was stated, but its date was worked out. */
+  date_inferred: boolean
+  /** Short name of the event, e.g. "Outgoing call". */
+  title: string
+  /** One line saying what happened. */
+  summary: string
   label: string
   detail: string
   source_label: string
