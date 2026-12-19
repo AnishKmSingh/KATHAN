@@ -18,6 +18,7 @@ from app.schemas.cases import (
     DeletionCheck,
     DeletionConfirm,
     DeletionVerified,
+    DeletionVerify,
     HoldIn,
     LocationIn,
     LocationOut,
@@ -196,9 +197,9 @@ def deletion_check(case: OwnedCase, db: DB, user: CurrentUser) -> DeletionCheck:
 @router.post(
     "/cases/{case_id}/deletion/verify", response_model=DeletionVerified, dependencies=[Depends(limit_password_attempts)]
 )
-def verify_deletion(case_id: str, data: PasswordConfirm, db: DB, user: CurrentUser, session: CurrentSession) -> DeletionVerified:
+def verify_deletion(case_id: str, data: DeletionVerify, db: DB, user: CurrentUser, session: CurrentSession) -> DeletionVerified:
     """Check the owner's password. Deletes nothing: returns what the final confirmation must show."""
-    return deletion.verify_identity(db, case_id, user, session, data.password.get_secret_value())
+    return deletion.verify_identity(db, case_id, user, session, data.password.get_secret_value(), data.mistake_note)
 
 
 @router.post("/cases/{case_id}/deletion/confirm", response_model=Message)

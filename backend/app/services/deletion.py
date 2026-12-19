@@ -6,6 +6,9 @@ A case is only deleted after three separate steps, all decided on the server:
    short-lived token for this case and this session, and deletes nothing;
 3. the owner confirms on a second screen (`delete_case`). All rules are checked again under a lock.
 
+A case created by mistake or only for testing may skip the status and retention rules, if it was never
+really used (`mistake_blockers`). It still needs a written reason, the password and the confirmation.
+
 Refused attempts are recorded too. Audit entries are never deleted.
 """
 
@@ -19,7 +22,7 @@ from app.core.config import get_settings
 from app.core.errors import ConflictError, ForbiddenError, ValidationFailed
 from app.core.security import SessionToken, TokenError, check_deletion_token, create_deletion_token, has_password
 from app.db.base import utcnow
-from app.models import AuditLog, Case, CorrelationRun, EvidenceItem, EvidenceRecord, Finding, Person, Report, Statement, User
+from app.models import AuditLog, Case, CaseMember, CorrelationRun, EvidenceItem, EvidenceRecord, Finding, Person, Report, Statement, User
 from app.schemas.cases import HOLD_LABELS, AffectedData, DeletionCheck, DeletionConfirm, DeletionVerified, case_status_label
 from app.services import access, audit, passwords, storage
 from app.services.cases import lock_case
@@ -57,6 +60,22 @@ def blockers(case: Case) -> list[str]:
     return out
 
 
+def mistake_blockers(db: Session, case: Case) -> list[str]:
+    """Why this case cannot be deleted as "created by mistake". A hold or any sign of real use rules it out."""
+    out = []
+    if case.is_synthetic:
+        out.append("The demonstration case cannot be deleted.")
+    if case.hold_type:
+        out.append(f"{HOLD_LABELS[case.hold_type]} in place: {case.hold_reason}. The records must be kept until it is released.")
+    members = db.scalar(select(func.count(CaseMember.id)).where(CaseMember.case_id == case.id)) or 0
+    shared = db.scalar(select(AuditLog.id).where(AuditLog.case_id == case.id, AuditLog.action.in_(("access.added", "access.owner_transferred"))).limit(1))
+    if members > 1 or shared:
+        out.append("The case has been shared with another investigator.")
+    if db.scalar(select(Report.id).where(Report.case_id == case.id).limit(1)):
+        out.append("A report has been generated from this case.")
+    return out
+
+
 def affected_data(db: Session, case: Case) -> list[AffectedData]:
     def count(model, *where) -> int:  # noqa: ANN001, ANN002
         return db.scalar(select(func.count(model.id)).where(model.case_id == case.id, *where)) or 0
@@ -90,6 +109,7 @@ def check(db: Session, case: Case, user: User) -> DeletionCheck:
         reasons=reasons,
         deletable_from=retention_ends(case),
         retention_days=get_settings().case_retention_days,
+        mistake_reasons=mistake_blockers(db, case),
         has_password=has_password(user.password_hash),
     )
 
@@ -110,25 +130,31 @@ def _reject(db: Session, case: Case, user: User, reasons: list[str], error: type
     raise error(" ".join(reasons))
 
 
-def _authorised(db: Session, case_id: str, user: User) -> Case:
+def _authorised(db: Session, case_id: str, user: User, mistake: bool = False) -> Case:
     """The case, locked, if `user` may delete it now. Otherwise the refusal is recorded and raised."""
     case = access.require(db, user, case_id)
     if access.role_in(db, case.id, user) != "owner":
         _reject(db, case, user, ["Only the owner of this case can permanently delete it."], ForbiddenError)
     case = lock_case(db, case)
-    if reasons := blockers(case):
+    if reasons := mistake_blockers(db, case) if mistake else blockers(case):
         _reject(db, case, user, reasons, ConflictError)
     return case
 
 
-def verify_identity(db: Session, case_id: str, user: User, session: SessionToken, password: str) -> DeletionVerified:
+def verify_identity(db: Session, case_id: str, user: User, session: SessionToken, password: str, mistake_note: str = "") -> DeletionVerified:
     """Step 2: check the password. Deletes nothing."""
-    case = _authorised(db, case_id, user)
-    _record(db, case, user, "case.deletion_requested", f"Asked to permanently delete case {case.case_number}", "requested")
+    note = mistake_note.strip()
+    if note and len(note) < 5:
+        raise ValidationFailed("Explain in a few words why this case is not needed.")
+    case = _authorised(db, case_id, user, mistake=bool(note))
+    _record(
+        db, case, user, "case.deletion_requested", f"Asked to permanently delete case {case.case_number}", "requested",
+        **({"created_by_mistake": note} if note else {}),
+    )
     db.commit()
     passwords.reauthenticate(db, user, password, case_id=case.id, purpose=f"permanently delete case {case.case_number}")
     db.commit()
-    token, expires = create_deletion_token(user.id, case.id, session.session_id, user.session_version)
+    token, expires = create_deletion_token(user.id, case.id, session.session_id, user.session_version, note)
     affected = affected_data(db, case)
     return DeletionVerified(
         verification_token=token,
@@ -145,10 +171,13 @@ def verify_identity(db: Session, case_id: str, user: User, session: SessionToken
 
 def delete_case(db: Session, case_id: str, user: User, session: SessionToken, data: DeletionConfirm) -> bool:
     """Step 3: delete the case, its records and its files. Returns False if some files could not be removed."""
-    case = _authorised(db, case_id, user)
     try:
-        check_deletion_token(data.verification_token, user.id, case.id, session.session_id, user.session_version)
+        note = check_deletion_token(data.verification_token, user.id, case_id, session.session_id, user.session_version)
+        valid = True
     except TokenError:
+        note, valid = "", False
+    case = _authorised(db, case_id, user, mistake=bool(note))
+    if not valid:
         _reject(db, case, user, ["Your identity check has expired or is not valid for this case. Enter your password again."], ForbiddenError)
     if not data.confirm:
         raise ValidationFailed("Confirm that you want to permanently delete this case.")
@@ -160,6 +189,7 @@ def delete_case(db: Session, case_id: str, user: User, session: SessionToken, da
     _record(
         db, case, user, "case.erased", f"Permanently deleted case {number}", "deleted",
         status=case.status, title=case.title, confirmed_by="account password and final confirmation", contents=contents,
+        **({"created_by_mistake": note} if note else {}),
     )
     db.flush()
     # The case row is about to go, so its audit entries need their own copy of the Case ID.

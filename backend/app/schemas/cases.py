@@ -223,11 +223,17 @@ class OwnerTransfer(PasswordConfirm):
     member_id: str = Field(min_length=1, max_length=36)
 
 
+class DeletionVerify(PasswordConfirm):
+    # Set only for a case that should never have existed: says why. Skips the status and retention rules.
+    mistake_note: str = Field(default="", max_length=500)
+
+
 class DeletionCheck(BaseModel):
     can_delete: bool
     reasons: list[str]  # why not; empty when can_delete
     deletable_from: datetime | None  # end of the retention period; empty while the case is open
     retention_days: int
+    mistake_reasons: list[str]  # why it cannot be deleted as "created by mistake"; empty when it can
     has_password: bool
 
 

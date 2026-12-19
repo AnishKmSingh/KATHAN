@@ -120,13 +120,14 @@ def decode_media_token(token: str, item_id: str) -> MediaToken:
 # It is needed for the final confirmation and is useless for anything else.
 
 
-def create_deletion_token(user_id: str, case_id: str, session_id: str, version: int) -> tuple[str, datetime]:
+def create_deletion_token(user_id: str, case_id: str, session_id: str, version: int, mistake_note: str = "") -> tuple[str, datetime]:
     expires = datetime.now(UTC) + timedelta(minutes=get_settings().deletion_confirm_minutes)
-    payload = {"typ": "case_delete", "sub": user_id, "case": case_id, "sid": session_id, "ver": version, "exp": expires}
+    payload = {"typ": "case_delete", "sub": user_id, "case": case_id, "sid": session_id, "ver": version, "note": mistake_note, "exp": expires}
     return jwt.encode(payload, _secret(), algorithm=_ALGORITHM), expires
 
 
-def check_deletion_token(token: str, user_id: str, case_id: str, session_id: str, version: int) -> None:
+def check_deletion_token(token: str, user_id: str, case_id: str, session_id: str, version: int) -> str:
+    """Raises unless the token fits. Returns why the case was created by mistake, or "" for an ordinary deletion."""
     try:
         payload = jwt.decode(
             token, _secret(), algorithms=[_ALGORITHM], options={"require": ["typ", "sub", "case", "sid", "ver", "exp"]}
@@ -135,3 +136,4 @@ def check_deletion_token(token: str, user_id: str, case_id: str, session_id: str
         raise TokenError(str(exc)) from exc
     if [payload[k] for k in ("typ", "sub", "case", "sid", "ver")] != ["case_delete", user_id, case_id, session_id, version]:
         raise TokenError("This confirmation is for something else.")
+    return str(payload.get("note", ""))

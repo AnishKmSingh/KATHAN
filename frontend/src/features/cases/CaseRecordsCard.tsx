@@ -146,6 +146,7 @@ function DeletionPanel({ c }: { c: CaseDetail }) {
   const [deleting, setDeleting] = useState(false)
   const navigate = useNavigate()
   const { data, error, reload } = useApi(() => api.get<DeletionCheck>(`/cases/${c.id}/deletion`).then((r) => r.data), [c.id])
+  const byMistake = !!data && !data.can_delete && data.mistake_reasons.length === 0
   return (
     <div className="px-4 pb-4 text-[13.5px] leading-relaxed text-ink-2">
       {error && <ErrorState message={error} onRetry={reload} />}
@@ -163,21 +164,27 @@ function DeletionPanel({ c }: { c: CaseDetail }) {
           </div>
         </div>
       )}
-      {data?.can_delete && (
-        <div className="space-y-3">
-          <p>
-            Archiving keeps every record and is the recommended way to put a case away. Permanent deletion removes the case, its evidence files and its reports for everyone, and it cannot be undone.
-          </p>
+      {data && (data.can_delete || byMistake) && (
+        <div className="mt-3 space-y-3 first:mt-0">
+          {byMistake ? (
+            <p>
+              <b className="font-semibold text-ink">Created by mistake, or only for testing?</b> This case was never shared and has no report, so you can delete it now without waiting. It removes the case and its files, and it cannot be undone.
+            </p>
+          ) : (
+            <p>
+              Archiving keeps every record and is the recommended way to put a case away. Permanent deletion removes the case, its evidence files and its reports for everyone, and it cannot be undone.
+            </p>
+          )}
           {data.has_password ? (
             <Button size="sm" variant="ghost" className="-ml-2.5 text-danger hover:text-danger" onClick={() => setDeleting(true)}>
-              Permanently delete…
+              {byMistake ? 'Delete this unneeded case…' : 'Permanently delete…'}
             </Button>
           ) : (
             <p className="text-[13px] text-muted">
               Your account has no password yet. <Link to="/settings" className="font-medium text-brand hover:underline">Set one in Settings</Link> first: it is needed to confirm that it is you.
             </p>
           )}
-          <DeleteCaseDialog c={c} open={deleting} onOpenChange={setDeleting} onDone={() => void navigate(c.status === 'archived' ? '/cases/archived' : '/cases')} />
+          <DeleteCaseDialog c={c} mistake={byMistake} open={deleting} onOpenChange={setDeleting} onDone={() => void navigate(c.status === 'archived' ? '/cases/archived' : '/cases')} />
         </div>
       )}
     </div>

@@ -463,6 +463,57 @@ def test_storage_refuses_paths_outside_one_case(db_ready: None) -> None:
             storage.delete_case_files(bad)
 
 
+# ---- created by mistake ------------------------------------------------------
+
+
+def _mistake(c: TestClient, case_id: str, password: str = PW, note: str = "Only a test case"):  # noqa: ANN202
+    return c.post(f"/api/cases/{case_id}/deletion/verify", json={"password": password, "mistake_note": note})
+
+
+@pytest.mark.parametrize("status", ["active", "under_review", "solved", "archived"])
+def test_a_case_created_by_mistake_can_go_at_once(owner: TestClient, status: str) -> None:
+    case_id = _case(owner, status=status, solved_days_ago=None)
+    _set(case_id, title="Test")
+    check = owner.get(f"/api/cases/{case_id}/deletion").json()
+    assert check["can_delete"] is False and check["mistake_reasons"] == []
+    assert _verify(owner, case_id).status_code == 409  # the ordinary route still refuses
+    assert _mistake(owner, case_id, note=" x ").status_code == 422
+    assert _mistake(owner, case_id, password="wrong").status_code == 403
+    token = _mistake(owner, case_id).json()["verification_token"]
+    assert _exists(case_id)
+    assert _confirm(owner, case_id, token, confirm=False).status_code == 422
+    assert _confirm(owner, case_id, token).status_code == 200
+    assert not _exists(case_id)
+    entry = _audit(owner, case_id)[0]
+    assert entry["action"] == "case.erased" and entry["details"]["created_by_mistake"] == "Only a test case"
+
+
+def test_an_owner_assigned_by_the_server_is_not_sharing(owner: TestClient) -> None:
+    from app.models import Case, CaseMember
+    from app.services import access
+
+    case_id = _case(owner, status="active")
+    with _session() as db:
+        db.query(CaseMember).filter_by(case_id=case_id).delete()
+        access.assign_owner(db, db.get(Case, case_id), "TEST-001")
+    assert owner.get(f"/api/cases/{case_id}/deletion").json()["mistake_reasons"] == []
+
+
+def test_a_case_in_real_use_is_not_a_mistake(owner: TestClient) -> None:
+    held, shared, reported = (_case(owner, n, status="active") for n in ("HELD-1", "SHARED-1", "REPORT-1"))
+    _other("EDIT-1")
+    tokens = {c: _mistake(owner, c).json()["verification_token"] for c in (held, shared, reported)}
+    owner.post(f"/api/cases/{held}/hold", json={"type": "legal", "reason": "Court order"})
+    member = owner.post(f"/api/cases/{shared}/members", json={"identifier": "EDIT-1", "role": "editor"}).json()["id"]
+    owner.delete(f"/api/cases/{shared}/members/{member}")  # removing the person again does not help
+    assert owner.post(f"/api/cases/{reported}/reports").status_code < 300
+    for case_id, number, why in ((held, "HELD-1", "hold"), (shared, "SHARED-1", "shared"), (reported, "REPORT-1", "report")):
+        assert why in owner.get(f"/api/cases/{case_id}/deletion").json()["mistake_reasons"][0]
+        assert _mistake(owner, case_id).status_code == 409
+        assert _confirm(owner, case_id, tokens[case_id], number=number).status_code == 409
+        assert _exists(case_id)
+
+
 # ---- other sensitive changes -------------------------------------------------
 
 

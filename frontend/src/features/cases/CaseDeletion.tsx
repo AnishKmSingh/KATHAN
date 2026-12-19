@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { CaseStatusBadge, KeyValue, Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
-import { Field, Input } from '@/components/ui/primitives'
+import { Field, Input, Textarea } from '@/components/ui/primitives'
 import { useAction } from '@/hooks/useApi'
 import { api, errorMessage } from '@/lib/api'
 import type { CaseDetail, DeletionVerified } from '@/types/api'
@@ -12,12 +12,17 @@ import { PasswordConfirmForm } from './PasswordConfirmDialog'
 
 /**
  * Permanent deletion in two separate screens: the account password first, then the final confirmation.
+ * `mistake` is for a case that should never have existed: it needs a reason, but no waiting period.
  * The server checks every rule at both steps; the password alone deletes nothing.
  */
-export function DeleteCaseDialog({ c, open, onOpenChange, onDone }: { c: CaseDetail; open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void }) {
+export function DeleteCaseDialog({ c, mistake = false, open, onOpenChange, onDone }: { c: CaseDetail; mistake?: boolean; open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void }) {
   const [verified, setVerified] = useState<DeletionVerified | null>(null)
+  const [note, setNote] = useState('')
   const change = (o: boolean) => {
-    if (!o) setVerified(null) // closing always starts again from the password
+    if (!o) {
+      setVerified(null) // closing always starts again from the password
+      setNote('')
+    }
     onOpenChange(o)
   }
   return (
@@ -29,12 +34,18 @@ export function DeleteCaseDialog({ c, open, onOpenChange, onDone }: { c: CaseDet
         {open && !verified && (
           <PasswordConfirmForm
             confirmLabel="Verify and continue"
+            ready={!mistake || note.trim().length >= 5}
             onCancel={() => change(false)}
-            onConfirm={async (password) => setVerified((await api.post<DeletionVerified>(`/cases/${c.id}/deletion/verify`, { password })).data)}
+            onConfirm={async (password) => setVerified((await api.post<DeletionVerified>(`/cases/${c.id}/deletion/verify`, { password, mistake_note: mistake ? note : '' })).data)}
           >
             <p className="text-[13.5px] leading-relaxed text-ink-2">
               You are asking to permanently delete <b className="font-semibold text-ink">{c.title}</b> (<span className="font-mono text-[13px]">{c.case_number}</span>). Enter your password to continue to the final confirmation.
             </p>
+            {mistake && (
+              <Field label="Why is this case not needed?" hint="Kept in the audit log.">
+                <Textarea rows={2} required minLength={5} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Created only to try out KATHAN" />
+              </Field>
+            )}
           </PasswordConfirmForm>
         )}
         {open && verified && <FinalConfirmation c={c} v={verified} onCancel={() => change(false)} onRestart={() => setVerified(null)} onDone={onDone} />}

@@ -100,6 +100,8 @@ export interface DeletionCheck {
   reasons: string[]
   deletable_from: string | null
   retention_days: number
+  /** Why the case cannot be deleted as "created by mistake"; empty when it can. */
+  mistake_reasons: string[]
   has_password: boolean
 }
 
