@@ -60,7 +60,7 @@ export function formatBytes(bytes: number | null | undefined) {
 }
 
 /** Offset (minutes) of `tz` at the given instant. */
-function tzOffsetMinutes(tz: string, instant: Date) {
+export function tzOffsetMinutes(tz: string, instant: Date) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', {
       timeZone: tz,

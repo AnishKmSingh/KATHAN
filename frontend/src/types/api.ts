@@ -398,8 +398,12 @@ export interface TimelineEvent {
   precision: string
   time_inferred: boolean
   label: string
+  /** Short form of the label, shown beside the event. */
+  title: string
   detail: string
   source_label: string
+  /** The people it belongs to. Empty for cameras and unregistered devices. */
+  person_ids: string[]
   source_ref: Record<string, string | number | null>
   finding_statuses: string[]
   extraction_method: string | null
@@ -409,6 +413,7 @@ export interface TimelineEvent {
 export interface TimelineData {
   case_id: string
   timezone: string
+  persons: { id: string; name: string }[]
   events: TimelineEvent[]
   excluded_without_time: { id: string; claim_code: string; label: string; reason: string }[]
 }

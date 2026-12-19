@@ -72,24 +72,33 @@ class DashboardOut(BaseModel):
 class TimelineEvent(BaseModel):
     id: str
     kind: str  # claim | record
-    lane: str  # statement | gps | call | wifi | device | cctv | other
+    lane: str  # statement | gps | call | wifi | device | cctv | transaction | other
     origin: str  # statement_claim | source_record
     start: datetime
     end: datetime | None
     precision: str
     time_inferred: bool
     label: str
+    title: str  # short form of the label
     detail: str
     source_label: str
+    # Who it belongs to: a claim's speaker and the person it names; a record's owner by number or device.
+    person_ids: list[str] = []
     source_ref: dict[str, Any]
     finding_statuses: list[str]
     extraction_method: str | None = None
     is_synthetic: bool = False
 
 
+class TimelinePerson(BaseModel):
+    id: str
+    name: str
+
+
 class TimelineOut(BaseModel):
     case_id: str
     timezone: str
+    persons: list[TimelinePerson]
     events: list[TimelineEvent]
     excluded_without_time: list[dict[str, Any]]
 

@@ -33,7 +33,7 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 | **Correcting evidence** | An Analyst, Editor or the owner can edit an item's title, description, category and source period without touching the file. **Replace File** adds the correct file as a new version, after a reason and a confirmation. The earlier version keeps its file, hash, records and custody history and can still be opened. Lists, timeline, reports and new analysis runs use the current version; earlier findings keep citing the version they were based on |
 | **CCTV video** | Upload MP4 video (up to 200 MB) under **CCTV / video**. It is stored unchanged and hashed, never analysed. CCTV metadata rows whose `video_filename` matches the video's file name are listed beside the player; clicking one, or the event on the timeline, plays the video from its `offset_seconds` |
 | **Analysis** | A deterministic rules engine (`rules-1.1`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
-| **Timeline** | Claimed and recorded events on one axis, in the case timezone |
+| **Timeline** | Claims and records in one lane per source, at their exact time in the case timezone. Zoom from hours to seconds (events too close together are grouped with a count), show one person, shade the time after a claim, and **Replay timeline** to see events appear in order. Claims without a stated time are left out |
 | **Evidence Map** | A board with three columns: people, claims and related evidence, joined by pinned strings. Click a person to see only their claims, or search and filter claims by finding. Only the selected claim's strings are drawn, and only its own statement and records are listed, each with its file, time and **View Source**. A side panel gives the original words, the finding, why each link exists, its limitations and the review status. Every link shows its basis: recorded, investigator-confirmed, system-derived or AI-suggested |
 | **Reports** | A 13-section PDF snapshot, hashed and labelled "investigation-support, not certified forensic" |
 | **Audit Log** | An append-only log of every upload, extraction, edit, analysis run, review and report |
@@ -173,7 +173,7 @@ docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (244 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (247 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 
