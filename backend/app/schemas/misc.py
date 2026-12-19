@@ -110,8 +110,10 @@ class NetworkEdge(BaseModel):
     basis: str  # recorded | investigator_confirmed | system_derived | ai_suggested
     basis_detail: str
     status: str | None = None
+    data: dict[str, Any] = {}  # for links that come from a finding: which one, and whether it was reviewed
 
 
 class NetworkOut(BaseModel):
     nodes: list[NetworkNode]
     edges: list[NetworkEdge]
+    analysed: bool = False  # False = no analysis has run, so no claim is compared with records yet

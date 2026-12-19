@@ -99,7 +99,7 @@ const router = createBrowserRouter([
         element: (
           <CasePickerPage
             title="Evidence Map"
-            description="People, statements, claims, records, devices and places — every relationship labelled with its basis."
+            description="Who is involved, what was claimed, and which records relate to each claim. Every link shows what it is based on."
             tab="network"
             render={(c) => <NetworkView caseId={c.id} timezone={c.timezone} />}
           />

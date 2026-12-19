@@ -105,6 +105,18 @@ def test_full_workflow(client: TestClient) -> None:
     assert any(e["kind"] == "claim" and e["time_inferred"] for e in tl["events"])
     net = client.get(f"/api/cases/{cid}/network").json()
     assert {"investigator_confirmed", "recorded", "system_derived"} <= {e["basis"] for e in net["edges"]}
+    # Every link on the Evidence Map is a real finding, record and claim of this case, and says why it is there.
+    ids = {n["id"] for n in net["nodes"]}
+    assert net["analysed"] is True and all(e["basis_detail"] and {e["source"], e["target"]} <= ids for e in net["edges"])
+    latest = {f["id"]: f for f in client.get(f"/api/cases/{cid}/analysis").json()["findings"]}
+    real = {(f"claim:{f['claim_id']}", f"record:{e['record']['id']}") for f in latest.values() for e in f["evidence"]}
+    drawn = [e for e in net["edges"] if e["target"].startswith("record:")]
+    assert drawn and {(e["source"], e["target"]) for e in drawn} == real
+    assert all(latest[e["data"]["finding_id"]]["review_status"] == e["data"]["review_status"] for e in drawn)
+    claim = next(n for n in net["nodes"] if n["id"] == f"claim:{contradiction['claim_id']}")
+    assert claim["data"]["original_sentence"] in STATEMENT
+    assert claim["data"]["finding_status"] == "potential_contradiction"
+    assert claim["data"]["finding_review_status"] == "needs_more_evidence"
     r = client.post(f"/api/cases/{cid}/reports")
     assert r.status_code == 201
     pdf = client.get(f"/api/reports/{r.json()['id']}/download")

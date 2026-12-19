@@ -32,7 +32,7 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 | **CCTV video** | Upload MP4 video (up to 200 MB) under **CCTV / video**. It is stored unchanged and hashed, never analysed. CCTV metadata rows whose `video_filename` matches the video's file name are listed beside the player; clicking one, or the event on the timeline, plays the video from its `offset_seconds` |
 | **Analysis** | A deterministic rules engine (`rules-1.1`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
 | **Timeline** | Claimed and recorded events on one axis, in the case timezone |
-| **Evidence Map** | An interactive graph. Every line shows its basis: recorded, investigator-confirmed, system-derived or AI-suggested. People appear with their photograph or initials; click one to see their profile and links |
+| **Evidence Map** | Three columns: people, claims and related evidence. Select any card to see only its links, with a side panel that gives the details and the reason for each link. Every link shows its basis: recorded, investigator-confirmed, system-derived or AI-suggested. Claims that still need human review are marked |
 | **Reports** | A 13-section PDF snapshot, hashed and labelled "investigation-support, not certified forensic" |
 | **Audit Log** | An append-only log of every upload, extraction, edit, analysis run, review and report |
 

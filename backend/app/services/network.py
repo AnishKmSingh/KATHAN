@@ -30,9 +30,9 @@ def build_network(db: Session, case: Case) -> NetworkOut:
         nodes.setdefault(nid, NetworkNode(id=nid, type=type_, label=label, sublabel=sub, data=data))
         return nid
 
-    def edge(src: str, dst: str, label: str, basis: str, detail: str, status: str | None = None) -> None:
+    def edge(src: str, dst: str, label: str, basis: str, detail: str, status: str | None = None, **data) -> None:  # noqa: ANN003
         eid = f"{src}->{dst}:{label}"
-        edges.setdefault(eid, NetworkEdge(id=eid, source=src, target=dst, label=label, basis=basis, basis_detail=detail, status=status))
+        edges.setdefault(eid, NetworkEdge(id=eid, source=src, target=dst, label=label, basis=basis, basis_detail=detail, status=status, data=data))
 
     persons = list(db.scalars(select(Person).where(Person.case_id == case.id)))
     phone_owner: dict[str, str] = {}
@@ -73,7 +73,8 @@ def build_network(db: Session, case: Case) -> NetworkOut:
     }
     for c in claims.values():
         cid = node(f"claim:{c.id}", "claim", c.claim_code, c.normalized_claim, claim_id=c.id, event_type=c.event_type,
-                   method=c.extraction_method, review_status=c.review_status)
+                   method=c.extraction_method, review_status=c.review_status, original_sentence=c.original_sentence,
+                   statement_id=c.statement_id)
         confirmed = c.review_status in {"accepted", "edited"}
         basis = "investigator_confirmed" if confirmed else ("ai_suggested" if c.extraction_method.startswith("llm") else "system_derived")
         detail = {
@@ -93,6 +94,11 @@ def build_network(db: Session, case: Case) -> NetworkOut:
         for f in db.scalars(select(Finding).where(Finding.run_id == run.id)):
             if f.claim_id not in claims:
                 continue
+            # A finding can exist without any record (for example "insufficient evidence"), so the claim carries it too.
+            nodes[f"claim:{f.claim_id}"].data.update(
+                finding_id=f.id, finding_code=f.finding_code, finding_status=f.status,
+                finding_review_status=f.review_status, finding_explanation=f.explanation,
+            )
             for link in f.evidence_links:
                 r = db.get(EvidenceRecord, link.evidence_record_id)
                 if r is None:
@@ -111,6 +117,7 @@ def build_network(db: Session, case: Case) -> NetworkOut:
                     f"{f.finding_code} ({f.status.replace('_', ' ')}) — "
                     + ("accepted for further investigation by the investigator." if accepted else f"deterministic rule {f.rule_id}. {link.note}"),
                     status=f.status if link.role != "context" else "context",
+                    finding_id=f.id, finding_code=f.finding_code, review_status=f.review_status,
                 )
                 # record -> device / phone / place (directly recorded or distance-derived)
                 if r.device_id:
@@ -130,4 +137,4 @@ def build_network(db: Session, case: Case) -> NetworkOut:
     # Drop isolated phone/device nodes that never connect to anything else.
     connected = {e.source for e in edges.values()} | {e.target for e in edges.values()}
     return NetworkOut(nodes=[n for n in nodes.values() if n.id in connected or n.type in {"person", "statement"}],
-                      edges=list(edges.values()))
+                      edges=list(edges.values()), analysed=run is not None)

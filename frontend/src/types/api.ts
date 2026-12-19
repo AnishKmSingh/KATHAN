@@ -424,12 +424,17 @@ export interface NetworkEdge {
   label: string
   basis: 'recorded' | 'investigator_confirmed' | 'system_derived' | 'ai_suggested'
   basis_detail: string
+  /** A finding status, or "context" for a record that is only shown as background. */
   status: string | null
+  /** Set on links that come from a finding. */
+  data: { finding_id?: string; finding_code?: string; review_status?: ReviewStatus }
 }
 
 export interface NetworkData {
   nodes: NetworkNode[]
   edges: NetworkEdge[]
+  /** False = no analysis has run, so no claim has been compared with records yet. */
+  analysed: boolean
 }
 
 export interface Report {
