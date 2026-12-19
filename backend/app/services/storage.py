@@ -5,7 +5,8 @@ random name, hashed with SHA-256 while streaming, and never modified. Files
 are only served through authenticated API endpoints, never as public URLs.
 
 Note: a SHA-256 hash lets you detect later changes to the stored copy. It does
-not by itself establish authenticity or chain of custody.
+not prove that the file was authentic before upload. See services/custody.py for
+integrity checks and the chain of custody.
 """
 
 import hashlib

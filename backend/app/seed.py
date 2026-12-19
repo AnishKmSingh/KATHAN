@@ -16,7 +16,7 @@ import shutil
 import sys
 from datetime import date, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app.ai.extraction import run_extraction
 from app.core.config import get_settings
@@ -56,6 +56,7 @@ def seed(reset: bool = False) -> None:
             if not existing.is_synthetic:
                 raise SystemExit(f"{DEMO_CASE} is not marked synthetic; refusing to delete it.")
             shutil.rmtree(settings.storage_dir / "cases" / existing.id, ignore_errors=True)
+            db.execute(select(func.set_config("kathan.demo_reset", existing.id, True)))  # until this commit
             db.execute(delete(AuditLog).where(AuditLog.case_id == existing.id))
             db.delete(existing)
             db.commit()

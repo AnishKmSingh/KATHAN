@@ -195,6 +195,7 @@ def upload_evidence(
             "file_size": item.file_size,
             "records": item.record_count,
             "rejected_rows": item.rejected_row_count,
+            "custody_tracked": True,  # views and downloads of this item are recorded from the start
         },
     )
     db.commit()

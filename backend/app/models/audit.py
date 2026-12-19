@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, ForeignKey, String
+from sqlalchemy import DDL, JSON, BigInteger, ForeignKey, String, event
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedAtMixin, IdMixin
@@ -21,6 +21,34 @@ class AuditLog(IdMixin, CreatedAtMixin, Base):
     entity_id: Mapped[str | None] = mapped_column(String(36))
     summary: Mapped[str] = mapped_column(String(500))
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+# The database refuses to change or delete entries, whoever asks. Two exceptions lose nothing: filling in
+# the Case ID when a case is permanently deleted, and clearing user_id if an account is removed
+# (actor_name stays). The third is resetting the synthetic demo case (app/seed.py), one case at a time.
+_PROTECT = """
+CREATE OR REPLACE FUNCTION protect_audit_logs() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF (to_jsonb(NEW) - 'case_number' - 'user_id') = (to_jsonb(OLD) - 'case_number' - 'user_id')
+           AND (NEW.case_number IS NOT DISTINCT FROM OLD.case_number OR OLD.case_number IS NULL)
+           AND (NEW.user_id IS NOT DISTINCT FROM OLD.user_id OR NEW.user_id IS NULL) THEN
+            RETURN NEW;
+        END IF;
+    ELSIF TG_OP = 'DELETE' AND current_setting('kathan.demo_reset', true) = OLD.case_id THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'Audit log entries cannot be changed or deleted.';
+END $$
+"""
+for _ddl in (
+    _PROTECT,
+    "CREATE TRIGGER audit_logs_protect_rows BEFORE UPDATE OR DELETE ON audit_logs "
+    "FOR EACH ROW EXECUTE FUNCTION protect_audit_logs()",
+    "CREATE TRIGGER audit_logs_protect_table BEFORE TRUNCATE ON audit_logs "
+    "FOR EACH STATEMENT EXECUTE FUNCTION protect_audit_logs()",
+):
+    event.listen(AuditLog.__table__, "after_create", DDL(_ddl))
 
 
 class Report(IdMixin, CreatedAtMixin, Base):

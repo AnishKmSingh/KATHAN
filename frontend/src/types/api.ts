@@ -449,6 +449,30 @@ export interface Report {
   generated_by_name: string | null
 }
 
+/** One recorded handling event of an evidence file. */
+export interface CustodyEvent {
+  id: string
+  evidence_id: string
+  evidence_code: string
+  case_id: string
+  action: string
+  actor_name: string
+  investigator_id: string | null
+  created_at: string
+  result: string
+  reason: string | null
+  sha256: string | null
+}
+
+export interface Custody {
+  evidence_id: string
+  evidence_code: string
+  case_id: string
+  last_check: CustodyEvent | null
+  tracked_from_upload: boolean
+  events: CustodyEvent[]
+}
+
 export interface AuditEntry {
   id: string
   case_id: string | null

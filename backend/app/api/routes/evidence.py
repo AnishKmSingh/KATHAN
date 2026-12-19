@@ -9,6 +9,7 @@ from app.core.errors import NotFoundError
 from app.core.security import TokenError, create_media_token, decode_media_token
 from app.models import Case, EvidenceItem, RevokedSession, User
 from app.schemas.evidence import (
+    CustodyOut,
     EvidenceItemDetail,
     EvidenceItemOut,
     EvidenceRecordOut,
@@ -17,7 +18,7 @@ from app.schemas.evidence import (
     RecordWithSource,
     VideoEvent,
 )
-from app.services import analysis
+from app.services import analysis, custody
 from app.services import evidence as svc
 from app.services import storage
 
@@ -83,7 +84,9 @@ def upload_evidence(
 
 @router.get("/evidence/{item_id}", response_model=EvidenceItemDetail)
 def get_evidence(item_id: str, db: DB, user: CurrentUser) -> EvidenceItemDetail:
-    return _out(db, svc.get_item(db, item_id, user), detail=True)
+    item = svc.get_item(db, item_id, user)
+    custody.record_view(db, item, user)
+    return _out(db, item, detail=True)
 
 
 @router.get("/evidence/{item_id}/records", response_model=EvidenceRecordPage)
@@ -102,7 +105,21 @@ def get_records(
 @router.get("/evidence/{item_id}/file")
 def download_evidence(item_id: str, db: DB, user: CurrentUser) -> FileResponse:
     item = svc.get_item(db, item_id, user)
-    return FileResponse(storage.absolute_path(item.stored_path), filename=item.original_filename, media_type=item.mime_type)
+    return FileResponse(custody.open_for_download(db, item, user), filename=item.original_filename, media_type=item.mime_type)
+
+
+@router.get("/evidence/{item_id}/custody", response_model=CustodyOut)
+def chain_of_custody(item_id: str, db: DB, user: CurrentUser) -> CustodyOut:
+    """Read-only: custody events are written by the server as they happen and cannot be edited."""
+    return custody.history(db, svc.get_item(db, item_id, user))
+
+
+@router.post("/evidence/{item_id}/verify", response_model=CustodyOut)
+def verify_integrity(item_id: str, db: DB, user: CurrentUser) -> CustodyOut:
+    """Re-read the original and compare it with the hash recorded at upload. Changes nothing, so a viewer may do it."""
+    item = svc.get_item(db, item_id, user)
+    custody.verify(db, item, user)
+    return custody.history(db, item)
 
 
 # ---- video playback -------------------------------------------------------------
@@ -119,6 +136,7 @@ def _video(db, item_id: str, user: User) -> EvidenceItem:  # noqa: ANN001
 def media_link(item_id: str, db: DB, user: CurrentUser, session: CurrentSession) -> MediaLink:
     """A short-lived link for the video player, which cannot send the sign-in header."""
     item = _video(db, item_id, user)
+    custody.record_view(db, item, user)
     token, expires = create_media_token(user.id, item.id, session.session_id, user.session_version)
     return MediaLink(token=token, expires_at=expires)
 

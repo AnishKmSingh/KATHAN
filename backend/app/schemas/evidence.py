@@ -62,6 +62,31 @@ class EvidenceItemDetail(EvidenceItemOut):
     text_preview: str | None
 
 
+class CustodyEvent(BaseModel):
+    """One recorded handling event of an evidence file, read from the audit log."""
+
+    id: str
+    evidence_id: str
+    evidence_code: str
+    case_id: str
+    action: str
+    actor_name: str
+    investigator_id: str | None
+    created_at: datetime
+    result: str  # stored | opened | file_sent | failed | verified | mismatch | unavailable
+    reason: str | None  # why it failed
+    sha256: str | None  # recorded at upload, or calculated by an integrity check
+
+
+class CustodyOut(BaseModel):
+    evidence_id: str
+    evidence_code: str
+    case_id: str
+    last_check: CustodyEvent | None  # None: never checked
+    tracked_from_upload: bool  # False: uploaded before views and downloads were recorded
+    events: list[CustodyEvent]  # oldest first
+
+
 class VideoEvent(BaseModel):
     """A CCTV event record linked to a video by its video_filename column."""
 

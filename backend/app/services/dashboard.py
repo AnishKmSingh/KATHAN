@@ -124,7 +124,7 @@ def build_dashboard(db: Session, user: User) -> DashboardOut:
     last_activity = dict(
         db.execute(
             select(AuditLog.case_id, func.max(AuditLog.created_at))
-            .where(AuditLog.case_id.in_([c.id for c in cases]))
+            .where(AuditLog.case_id.in_([c.id for c in cases]), AuditLog.action != "evidence.viewed")  # looking is not updating
             .group_by(AuditLog.case_id)
         ).all()
     ) if cases else {}

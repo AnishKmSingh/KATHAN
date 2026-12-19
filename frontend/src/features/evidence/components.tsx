@@ -1,4 +1,4 @@
-import { Download, FileUp, Play, Search, ShieldCheck, Upload } from 'lucide-react'
+import { Download, FileUp, Play, Search, Upload } from 'lucide-react'
 import { Fragment, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { CategoryIcon, ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
@@ -11,6 +11,7 @@ import { api, downloadFile, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api
 import { formatBytes, formatDateTime, localInputToIso, tzAbbrev, videoTime } from '@/lib/format'
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
+import { CustodySection } from './CustodySection'
 import type { CaseSummary, EvidenceItem, EvidenceRecord, RecordWithSource, VideoEvent } from '@/types/api'
 
 export const CATEGORIES = ['gps', 'call', 'wifi', 'device', 'cctv', 'video', 'other'] as const
@@ -365,12 +366,7 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
           <LoadingBlock />
         ) : (
           <div className="space-y-5">
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => void downloadFile(`/evidence/${it.id}/file`, it.original_filename)}>
-                <Download /> Download original
-              </Button>
-              {it.is_synthetic && <SyntheticBadge />}
-            </div>
+            {it.is_synthetic && <SyntheticBadge />}
             {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[
@@ -382,15 +378,6 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
                     ] as [string, string][])
                   : []),
                 ['Source', it.source_description || '—'],
-                ['Original file', `${it.original_filename} (${it.file_type.toUpperCase()}, ${formatBytes(it.file_size)})`],
-                [
-                  'SHA-256',
-                  <span key="sha" className="flex items-start gap-1.5">
-                    <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-brand" />
-                    <span className="font-mono text-xs break-all">{it.sha256}</span>
-                  </span>,
-                ],
-                ['Uploaded', `${formatDateTime(it.created_at, tz)} by ${it.uploaded_by_name ?? '—'}`],
                 [
                   'Processing',
                   it.category === 'video'
@@ -402,7 +389,6 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
                   : ([['Source period', it.earliest_timestamp ? `${formatDateTime(it.earliest_timestamp, tz, { seconds: true })} → ${formatDateTime(it.latest_timestamp, tz, { seconds: true })}` : '—']] as [string, string][])),
               ]}
             />
-            <p className="text-xs text-muted">A hash shows whether the stored copy has changed since upload. It does not by itself establish authenticity or chain of custody.</p>
             {it.processing_notes.length > 0 && (
               <ul className="space-y-1 rounded-md bg-canvas px-3 py-2 text-xs text-ink-2">
                 {it.processing_notes.map((n, i) => (
@@ -410,6 +396,7 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
                 ))}
               </ul>
             )}
+            <CustodySection key={it.id} item={it} tz={tz} />
             {it.text_preview && (
               <div>
                 <h4 className="mb-2 text-[13px] font-semibold text-ink">Document text</h4>

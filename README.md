@@ -29,6 +29,7 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 | **Statements** | Pasted text, `.txt` and `.pdf` (text extracted), and audio/video. When speech-to-text is configured, recordings are sent to OpenAI and the transcript is marked "not checked yet" until an investigator compares it with the recording. Otherwise the transcript is entered manually. Transcription is never faked |
 | **Claim extraction** | An LLM (OpenAI or Gemini) with a strict, validated JSON schema. Without a key, a **clearly labelled deterministic demonstration fallback** is used. Claims can be edited, added and confirmed by the investigator |
 | **Evidence Vault** | Upload CSV/JSON records (calls, GPS, Wi-Fi, device activity, CCTV, other). Records are parsed into normalised rows; originals are kept and hashed |
+| **Evidence integrity and chain of custody** | Open an evidence item to see the SHA-256 hash recorded at upload. **Verify Integrity** re-reads the stored original and compares: *Verified*, *Mismatch*, or *Unavailable* if the check could not be completed. Below it is the history of the file: uploaded, viewed (repeat views within 15 minutes count once), downloaded, checked, each with the investigator and time. These are audit log entries, which the database refuses to change or delete. A matching hash shows the file has not changed since upload, not that it was authentic before that or collected lawfully |
 | **CCTV video** | Upload MP4 video (up to 200 MB) under **CCTV / video**. It is stored unchanged and hashed, never analysed. CCTV metadata rows whose `video_filename` matches the video's file name are listed beside the player; clicking one, or the event on the timeline, plays the video from its `offset_seconds` |
 | **Analysis** | A deterministic rules engine (`rules-1.1`; no AI decides matches). Each claim gets a status: **Consistent**, **Potential Contradiction**, **Insufficient Evidence** or **Unverifiable**. Each finding shows the claim and its records side by side, with the reasoning and limitations. Investigator review options: Reviewed / Accepted for further investigation / Dismissed / Requires additional evidence |
 | **Timeline** | Claimed and recorded events on one axis, in the case timezone |
@@ -171,7 +172,7 @@ docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (188 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (210 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 
