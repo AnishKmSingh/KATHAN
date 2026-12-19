@@ -228,7 +228,7 @@ export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, so
         {node.type === 'statement' && (
           <>
             <div className="pr-8">
-              <p className="text-xs text-muted">{statementKind(d.source_type).label}</p>
+              <p className="text-xs text-muted">{statementKind(d.source_type)}</p>
               <h3 className="mt-1 break-words text-[15px] font-semibold leading-snug text-ink">{node.label}</h3>
             </div>
             {d.filename && <p className="break-all text-[13px] text-muted">{d.filename}</p>}

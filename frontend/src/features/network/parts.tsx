@@ -1,6 +1,5 @@
 import { UserRoundCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { CategoryIcon } from '@/components/common'
 import { PersonAvatar } from '@/components/PersonAvatar'
 import { Badge } from '@/components/ui/primitives'
 import type { Basis, MapLink } from '@/lib/evidenceMap'
@@ -9,6 +8,7 @@ import { CATEGORY_LABEL, FINDING_STATUS } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { FindingStatus, NetworkNode } from '@/types/api'
 import { BASIS, RELATION, statementKind } from './basis'
+import { SourceArt } from './SourceArt'
 
 export function BasisSwatch({ basis }: { basis: Basis }) {
   return (
@@ -37,7 +37,7 @@ const SURFACE: Record<CardState, string> = {
   selected: 'border-brand shadow-pop ring-2 ring-brand/25',
   related: 'border-line-strong shadow-card',
   plain: 'border-line shadow-card',
-  dim: 'border-line opacity-55 hover:opacity-100 focus-within:opacity-100',
+  dim: 'border-line [&>*]:opacity-50 hover:[&>*]:opacity-100 focus-visible:[&>*]:opacity-100 focus-within:[&>*]:opacity-100',
 }
 
 interface CardProps {
@@ -49,7 +49,7 @@ interface CardProps {
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring'
 
 /** A pinned photo print. The string starts at the pin. */
-export function PersonCard({ node, state, onSelect }: CardProps) {
+export function PersonCard({ node, state, onSelect, tilt }: CardProps & { tilt: string }) {
   return (
     <button
       type="button"
@@ -57,9 +57,9 @@ export function PersonCard({ node, state, onSelect }: CardProps) {
       aria-pressed={state === 'selected'}
       title={state === 'selected' ? 'Show the claims of everyone' : `Show only the claims of ${node.label}`}
       onClick={onSelect}
-      className={cn('flex w-32 flex-col items-center rounded-sm border bg-surface p-2 pb-2.5 text-center hover:border-brand', FOCUS, SURFACE[state])}
+      className={cn('flex w-32 flex-col items-center rounded-[3px] border bg-surface p-2 pb-2.5 text-center transition-transform duration-200 hover:rotate-0 hover:border-brand motion-reduce:transition-none', state !== 'selected' && tilt, FOCUS, SURFACE[state])}
     >
-      <PersonAvatar personId={node.data.person_id} name={node.label} version={node.data.photo_version} size="lg" className="h-[76px] w-full rounded-[2px] ring-0" />
+      <PersonAvatar personId={node.data.person_id} name={node.label} version={node.data.photo_version} size="lg" className="h-[92px] w-full rounded-[2px] bg-linear-to-b from-[#b9c8d6] to-[#8fa3b6] text-[26px] font-semibold text-white ring-0 [&_img]:object-[50%_25%]" />
       <span className="mt-2 block w-full break-words text-[13px] font-semibold leading-tight text-ink">{node.label}</span>
       <span className="mt-0.5 block text-[11.5px] leading-tight text-muted">{node.data.role || node.sublabel}</span>
     </button>
@@ -74,7 +74,7 @@ export function ClaimCard({ node, state, onSelect }: CardProps) {
       data-card={node.id}
       aria-pressed={state === 'selected'}
       onClick={onSelect}
-      className={cn('block w-full rounded-lg border bg-surface px-4 py-3 text-left hover:border-brand', FOCUS, SURFACE[state])}
+      className={cn('block w-full rounded-lg border bg-surface px-4 py-3 text-left transition-shadow hover:border-brand hover:shadow-pop motion-reduce:transition-none', FOCUS, SURFACE[state])}
     >
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className={cn('font-mono text-xs font-semibold', state === 'selected' ? 'text-brand-strong' : 'text-muted')}>{node.label}</span>
@@ -94,15 +94,14 @@ export function ClaimCard({ node, state, onSelect }: CardProps) {
 export function ItemCard({ node, state, onSelect, link, source }: CardProps & { link?: MapLink; source: ReactNode }) {
   const statement = node.type === 'statement'
   const kind = statementKind(node.data.source_type)
+  const art = !statement ? (node.data.category ?? 'other') : node.data.source_type === 'audio' || node.data.source_type === 'video' ? node.data.source_type : 'statement'
   return (
-    <div data-card={node.id} className={cn('rounded-sm border bg-surface hover:border-brand', SURFACE[state])}>
+    <div data-card={node.id} className={cn('rounded-[3px] border transition-shadow hover:shadow-pop motion-reduce:transition-none bg-surface hover:border-brand', SURFACE[state])}>
       <button type="button" aria-pressed={state === 'selected'} onClick={onSelect} className={cn('flex w-full items-start gap-3 rounded-sm px-3 pt-3 text-left', FOCUS)}>
-        <span className={cn('flex h-11 w-9 shrink-0 items-center justify-center rounded-[2px]', statement ? 'bg-info-soft text-info' : 'bg-brand-soft text-brand-strong')}>
-          {statement ? <kind.icon className="size-[18px]" /> : <CategoryIcon category={node.data.category ?? 'other'} className="size-[18px]" />}
-        </span>
+        <SourceArt kind={art} />
         <span className="min-w-0 flex-1">
-          <span className="block text-xs text-muted">{statement ? kind.label : (CATEGORY_LABEL[node.data.category] ?? 'Record')}</span>
-          <span className="mt-0.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink">{statement ? node.label : node.sublabel}</span>
+          <span className="block text-xs text-muted">{statement ? kind : (CATEGORY_LABEL[node.data.category] ?? 'Record')}</span>
+          <span className="mt-0.5 line-clamp-2 break-words text-pretty text-[13px] font-medium leading-snug text-ink">{statement ? node.label : node.sublabel}</span>
           {!statement && node.data.timestamp && <span className="mt-0.5 block text-xs tabular text-ink-2">{node.data.timestamp}</span>}
           {(node.data.filename || !statement) && (
             <span className="mt-0.5 block break-all text-xs text-muted">

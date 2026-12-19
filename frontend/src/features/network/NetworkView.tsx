@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { Link } from 'react-router'
 import { EmptyState, ErrorState, LoadingBlock } from '@/components/common'
 import { Button } from '@/components/ui/button'
-import { Input, NativeSelect } from '@/components/ui/primitives'
+import { Input } from '@/components/ui/primitives'
 import { RecordSheet } from '@/features/evidence/components'
 import { useApi } from '@/hooks/useApi'
 import { api } from '@/lib/api'
@@ -19,6 +19,8 @@ import { BasisSwatch, ClaimCard, ItemCard, PersonCard, type CardState } from './
 const CLAIMS = 6
 const PEOPLE = 6
 const ITEMS = 5
+// Prints on a board never hang quite straight.
+const TILT = ['-rotate-[1.4deg]', 'rotate-[1.2deg]', '-rotate-[0.8deg]', 'rotate-[1.6deg]']
 
 interface Board {
   strings: { key: string; d: string; basis: Basis }[]
@@ -99,7 +101,7 @@ function CaseMap({ data, caseId, timezone }: { data: NetworkData; caseId: string
   const involved = peopleOf(map, claim)
   const visiblePeople = allPeople ? map.people : firstOf(map.people, PEOPLE, (p) => p.id === person || involved.has(p.id))
   const item = detail && items.some((i) => i.id === detail) ? detail : null
-  const statuses = [...new Set(map.claims.map((c) => c.data.finding_status ?? 'none'))]
+  const statuses = [...Object.keys(FINDING_STATUS), 'none'].filter((s) => map.claims.some((c) => (c.data.finding_status ?? 'none') === s))
 
   const showClaim = (id: string | null) => {
     setClaim(id)
@@ -217,13 +219,13 @@ function CaseMap({ data, caseId, timezone }: { data: NetworkData; caseId: string
           })}
         </div>
 
-        <div className="rounded-xl border border-line bg-surface p-5 shadow-card">
+        <div className="rounded-xl border border-line-strong bg-surface bg-[radial-gradient(#dfe6e3_1px,transparent_1px)] bg-size-[18px_18px] p-6 shadow-card">
           <div ref={root} className="relative grid gap-8 lg:grid-cols-[8rem_minmax(0,1.25fr)_minmax(0,1fr)] lg:items-start lg:gap-x-14">
             <Column title="People" total={map.people.length}>
               {map.people.length === 0 && <Note>No people added yet.</Note>}
               <div className="flex flex-wrap gap-4 lg:flex-col">
-                {visiblePeople.map((p) => (
-                  <PersonCard key={p.id} node={p} state={personState(p.id)} onSelect={() => narrow({ person: p.id === person ? null : p.id })} />
+                {visiblePeople.map((p, i) => (
+                  <PersonCard key={p.id} tilt={TILT[i % TILT.length]} node={p} state={personState(p.id)} onSelect={() => narrow({ person: p.id === person ? null : p.id })} />
                 ))}
                 {map.people.length > visiblePeople.length && (
                   <Button size="sm" variant="ghost" onClick={() => setAllPeople(true)}>
@@ -246,14 +248,28 @@ function CaseMap({ data, caseId, timezone }: { data: NetworkData; caseId: string
                         <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-faint" />
                         <Input className="pl-8" aria-label="Search claims" placeholder="Search claims" value={query} onChange={(e) => narrow({ query: e.target.value })} />
                       </div>
-                      <NativeSelect className="w-44" aria-label="Finding" value={status} onChange={(e) => narrow({ status: e.target.value })}>
-                        <option value="">All findings</option>
-                        {statuses.map((s) => (
-                          <option key={s} value={s}>
-                            {FINDING_STATUS[s as FindingStatus]?.short ?? 'Not analysed'}
-                          </option>
-                        ))}
-                      </NativeSelect>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show claims by finding">
+                      {statuses.map((s) => {
+                        const f = FINDING_STATUS[s as FindingStatus]
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            aria-pressed={status === s}
+                            title={f?.description}
+                            onClick={() => narrow({ status: status === s ? '' : s })}
+                            className={cn(
+                              'flex items-center gap-1.5 rounded-full border bg-surface px-2.5 py-1 text-xs text-ink-2 hover:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
+                              status === s ? 'border-brand bg-brand-soft font-medium text-brand-strong' : 'border-line-strong',
+                            )}
+                          >
+                            <span className={cn('size-2 rounded-full', f?.dot ?? 'bg-faint')} />
+                            {f?.short ?? 'Not analysed'}
+                            <span className="tabular font-semibold">{map.claims.filter((c) => (c.data.finding_status ?? 'none') === s).length}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-ink-2">
                       {toReview > 0 && (
@@ -313,6 +329,12 @@ function CaseMap({ data, caseId, timezone }: { data: NetworkData; caseId: string
                     Show {items.length - visibleItems.length} more
                   </Button>
                 )}
+                {claimNode?.data.original_sentence && (
+                  <blockquote className="rotate-[0.6deg] rounded-[2px] bg-[#fdf6d8] px-4 py-3.5 shadow-card">
+                    <p className="text-xs text-[#6f6335]">In their own words</p>
+                    <p className="mt-1 text-[13.5px] leading-relaxed text-ink">“{claimNode.data.original_sentence}”</p>
+                  </blockquote>
+                )}
                 {claimNode && !items.some((i) => i.type === 'evidence') && (
                   <Note>
                     {data.analysed ? (
@@ -330,13 +352,17 @@ function CaseMap({ data, caseId, timezone }: { data: NetworkData; caseId: string
 
             <svg className="pointer-events-none absolute inset-0 hidden size-full overflow-visible lg:block" aria-hidden="true">
               {board.strings.map((s) => (
-                <path key={s.key} d={s.d} fill="none" stroke={BASIS[s.basis].color} strokeWidth="1.7" strokeLinecap="round" strokeDasharray={BASIS[s.basis].dash} />
+                <g key={s.key} fill="none" strokeLinecap="round" strokeDasharray={BASIS[s.basis].dash}>
+                  <path d={s.d} stroke="#202927" strokeWidth="2.4" opacity=".1" transform="translate(1.5 3)" />
+                  <path d={s.d} stroke={BASIS[s.basis].color} strokeWidth="2.1" />
+                </g>
               ))}
               {board.pins.map((p) => (
                 <g key={`${p.x} ${p.y}`} transform={`translate(${p.x} ${p.y})`}>
-                  <circle cx="1" cy="1.5" r="5.5" fill="#202927" opacity=".14" />
-                  <circle r="5.5" fill="#087d73" />
-                  <circle cx="-1.6" cy="-1.8" r="1.7" fill="#fff" opacity=".6" />
+                  <ellipse cx="2.5" cy="4" rx="6.5" ry="5" fill="#202927" opacity=".16" />
+                  <circle r="7" fill="#075b55" />
+                  <circle cx="-.6" cy="-1" r="5.4" fill="#0d9488" />
+                  <circle cx="-2.2" cy="-2.8" r="1.8" fill="#fff" opacity=".7" />
                 </g>
               ))}
             </svg>
