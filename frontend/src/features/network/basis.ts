@@ -1,3 +1,4 @@
+import { FileText, Mic, Video, type LucideIcon } from 'lucide-react'
 import type { Basis } from '@/lib/evidenceMap'
 
 /** What a relationship rests on. Solid lines are recorded or confirmed; broken lines still need a person to check them. */
@@ -17,3 +18,9 @@ export const RELATION: Record<string, { label: string; tone: string }> = {
   unverifiable: { label: 'Related, not comparable', tone: 'bg-subtle text-ink-2' },
   context: { label: 'Background', tone: 'bg-subtle text-muted' },
 }
+
+const STATEMENT_KIND: Record<string, { label: string; icon: LucideIcon }> = {
+  audio: { label: 'Audio recording', icon: Mic },
+  video: { label: 'Video recording', icon: Video },
+}
+export const statementKind = (type: string) => STATEMENT_KIND[type] ?? { label: 'Written statement', icon: FileText }

@@ -1,6 +1,7 @@
 """Run the correlation engine for a case and persist the results.
 
-* Uses only non-rejected claims and timestamped evidence records of the case.
+* Uses only non-rejected claims and timestamped evidence records of the case
+  (the current version of each evidence file).
 * Produces exactly one finding per claim.
 * Previous runs are kept (history). Investigator review decisions are carried
   over when the same claim, rule and primary record appear again.
@@ -29,6 +30,7 @@ from app.models import (
 )
 from app.schemas.analysis import CorrelationParams
 from app.services import audit
+from app.services.evidence import current_records
 
 
 def latest_run(db: Session, case_id: str) -> CorrelationRun | None:
@@ -58,8 +60,8 @@ def run_correlation(db: Session, case: Case, params: CorrelationParams, user: Us
     statements = {s.id: s for s in db.scalars(select(Statement).where(Statement.case_id == case.id))}
     records = list(
         db.scalars(
-            select(EvidenceRecord)
-            .where(EvidenceRecord.case_id == case.id, EvidenceRecord.timestamp.is_not(None))
+            current_records(case.id)
+            .where(EvidenceRecord.timestamp.is_not(None))
             .order_by(EvidenceRecord.timestamp)
         )
     )
@@ -69,7 +71,7 @@ def run_correlation(db: Session, case: Case, params: CorrelationParams, user: Us
         persons=persons,
         locations=list(db.scalars(select(Location).where(Location.case_id == case.id))),
         records=records,
-        items={i.id: i for i in db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id))},
+        items={i.id: i for i in db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.is_current))},
     )
 
     previous = latest_run(db, case.id)

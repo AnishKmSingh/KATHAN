@@ -1,4 +1,4 @@
-import { CircleHelp, Download, Eye, ShieldAlert, ShieldCheck, ShieldX, Upload, type LucideIcon } from 'lucide-react'
+import { CircleHelp, Download, Eye, Pencil, Replace, ShieldAlert, ShieldCheck, ShieldX, Upload, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { ErrorState, KeyValue, LoadingBlock, Spinner } from '@/components/common'
@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
 import { api, downloadFile, errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime } from '@/lib/format'
+import { CATEGORY_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { Custody, CustodyEvent, EvidenceItem } from '@/types/api'
 
@@ -14,6 +15,8 @@ const ACTION: Record<string, { label: string; icon: LucideIcon }> = {
   'evidence.uploaded': { label: 'Uploaded', icon: Upload },
   'evidence.viewed': { label: 'Viewed', icon: Eye },
   'evidence.downloaded': { label: 'Original downloaded', icon: Download },
+  'evidence.edited': { label: 'Details edited', icon: Pencil },
+  'evidence.superseded': { label: 'File superseded by a new version', icon: Replace },
   'evidence.integrity_checked': { label: 'Integrity checked', icon: ShieldCheck },
 }
 
@@ -23,6 +26,8 @@ const RESULT: Record<string, Tone> = {
   stored: { label: 'Stored and hashed', tone: NEUTRAL },
   opened: { label: 'Opened', tone: NEUTRAL },
   file_sent: { label: 'File sent', tone: NEUTRAL },
+  updated: { label: 'Saved', tone: NEUTRAL },
+  superseded: { label: 'Kept as previous version', tone: NEUTRAL },
   failed: { label: 'Failed', tone: 'bg-danger-soft text-danger' },
   verified: { label: 'Verified', tone: 'bg-ok-soft text-ok' },
   mismatch: { label: 'Mismatch', tone: 'bg-danger-soft text-danger' },
@@ -35,6 +40,24 @@ const STATUS: Record<string, { icon: LucideIcon; text: string; box: string }> = 
   unavailable: { icon: ShieldAlert, text: 'The check could not be completed, so the file is not verified.', box: 'border-warn/25 bg-warn-soft text-warn' },
 }
 const UNCHECKED = { icon: CircleHelp, text: 'Nobody has checked the stored file yet.', box: 'border-line bg-canvas text-ink-2' }
+
+const FIELD: Record<string, string> = {
+  title: 'Title',
+  source_description: 'Source description',
+  category: 'Category',
+  period_from: 'Source period from',
+  period_to: 'Source period to',
+  camera_id: 'Camera ID',
+  camera_location: 'Camera location',
+  recording_started_at: 'Recording start',
+}
+
+function shown(field: string, value: string | null, when: (iso: string) => string) {
+  if (!value) return 'empty'
+  if (['period_from', 'period_to', 'recording_started_at'].includes(field)) return when(value)
+  if (field === 'category') return CATEGORY_LABEL[value as keyof typeof CATEGORY_LABEL] ?? value
+  return `“${value}”`
+}
 
 const RECENT = 6
 
@@ -104,7 +127,7 @@ export function CustodySection({ item, tz }: { item: EvidenceItem; tz: string })
 
         <KeyValue
           items={[
-            ['Evidence ID', <span key="code" className="font-mono text-xs">{item.evidence_code}</span>],
+            ['Evidence ID', <span key="code" className="font-mono text-xs">{item.evidence_code}, version {item.version}</span>],
             ['Original filename', <span key="name" className="break-all">{item.original_filename}</span>],
             ['File type and size', `${item.file_type.toUpperCase()}, ${formatBytes(item.file_size)}`],
             ['Uploaded', when(item.created_at)],
@@ -170,6 +193,11 @@ function Row({ e, when }: { e: CustodyEvent; when: (iso: string) => string }) {
           {e.investigator_id && <span className="font-mono"> · {e.investigator_id}</span>}
           {e.reason && ` · ${e.reason}`}
         </p>
+        {e.changes.map((c) => (
+          <p key={c.field} className="text-xs break-words text-ink-2">
+            {FIELD[c.field] ?? c.field}: {shown(c.field, c.before, when)} → {shown(c.field, c.after, when)}
+          </p>
+        ))}
       </div>
       <time dateTime={e.created_at} className="shrink-0 pt-0.5 text-xs tabular text-muted">
         {when(e.created_at)}

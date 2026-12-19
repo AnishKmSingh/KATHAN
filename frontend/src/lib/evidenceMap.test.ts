@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { NetworkData, NetworkEdge, NetworkNode } from '@/types/api'
-import { buildMap, firstFocus, itemsFor, linesFor, mainItems, needsReview, relatedTo, type Basis } from './evidenceMap'
+import { buildMap, claimsFor, itemsFor, linesFor, mainItems, needsReview, peopleOf, type Basis } from './evidenceMap'
 
 const ALL: Basis[] = ['recorded', 'investigator_confirmed', 'system_derived', 'ai_suggested']
 const node = (id: string, type: NetworkNode['type'], data: Record<string, string> = {}): NetworkNode => ({ id, type, label: id, sublabel: null, data })
@@ -52,20 +52,29 @@ describe('evidence map', () => {
     expect(ids(mainItems(only, 'C2'))).toEqual(['S1', 'R2'])
   })
 
-  it('shows a person their statements, the claims about them and records with their number', () => {
-    expect(new Set(ids(itemsFor(map, 'B')))).toEqual(new Set(['S2', 'S1', 'R1', 'R2']))
-    expect(relatedTo(map, 'B').has('C1')).toBe(false)
+  it('shows only the claims a person made or is named in', () => {
+    expect(ids(claimsFor(map, { person: 'A' }))).toEqual(['C2', 'C1'])
+    expect(ids(claimsFor(map, { person: 'B' }))).toEqual(['C2', 'C10'])
+    expect(claimsFor(map, { person: 'Lonely' })).toEqual([])
+    expect(peopleOf(map, 'C2')).toEqual(new Set(['A', 'B']))
     expect(map.personItem.some((l) => l.a === 'B' && l.b === 'R1')).toBe(true)
-    expect(itemsFor(map, 'Lonely')).toEqual([])
   })
 
-  it('traces a record back to its claims and people', () => {
-    expect(relatedTo(map, 'R1')).toEqual(new Set(['R1', 'C2', 'A', 'B']))
+  it('searches claims by every word, and filters by finding and review', () => {
+    const m = buildMap({ ...data, nodes: data.nodes.map((n) => (n.id === 'C1' ? { ...n, sublabel: 'Left the Laptop at 16:30' } : n)) }, new Set(ALL))
+    expect(ids(claimsFor(m, { query: ' laptop  16:30 ' }))).toEqual(['C1'])
+    expect(ids(claimsFor(m, { query: 'laptop 17:00' }))).toEqual([])
+    expect(ids(claimsFor(m, { query: 'c10' }))).toEqual(['C10'])
+    expect(ids(claimsFor(m, { status: 'potential_contradiction' }))).toEqual(['C2'])
+    expect(ids(claimsFor(m, { status: 'none' }))).toEqual(['C1', 'C10'])
+    expect(ids(claimsFor(m, { reviewOnly: true, person: 'B' }))).toEqual(['C2'])
   })
 
-  it('draws only the selected card’s lines', () => {
-    expect(linesFor(map, 'C1').map((l) => l.a + l.b)).toEqual(['AC1', 'C1S1'])
-    expect(linesFor(map, 'Lonely')).toEqual([])
+  it('draws only the selected claim’s lines, or one path through it', () => {
+    const drawn = (claim: string | null, item?: string) => linesFor(map, claim, item).map((l) => l.a + l.b)
+    expect(drawn('C1')).toEqual(['AC1', 'C1S1'])
+    expect(drawn('C2', 'R1')).toEqual(['AC2', 'BC2', 'C2R1'])
+    expect(drawn(null)).toEqual([])
   })
 
   it('leaves out relationships whose basis is hidden', () => {
@@ -74,10 +83,9 @@ describe('evidence map', () => {
     expect(ids(itemsFor(m, 'C2'))).toEqual(['S1'])
   })
 
-  it('sorts claims by number, starts at a conflict and knows what needs review', () => {
-    expect(ids(map.claims)).toEqual(['C1', 'C2', 'C10'])
-    expect(firstFocus(map)).toBe('C2')
+  it('lists conflicts first, then by number, and knows what needs review', () => {
+    expect(ids(claimsFor(map))).toEqual(['C2', 'C1', 'C10'])
     expect(map.claims.map(needsReview)).toEqual([true, true, false])
-    expect(firstFocus(buildMap({ nodes: [], edges: [], analysed: false }, new Set(ALL)))).toBeNull()
+    expect(claimsFor(buildMap({ nodes: [], edges: [], analysed: false }, new Set(ALL)))).toEqual([])
   })
 })

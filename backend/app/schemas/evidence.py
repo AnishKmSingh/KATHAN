@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 
 from app.schemas.common import ORMModel
 
@@ -36,6 +36,8 @@ class EvidenceItemOut(ORMModel):
     case_id: str
     case_number: str | None = None
     evidence_code: str
+    version: int
+    is_current: bool
     category: str
     title: str
     source_description: str
@@ -50,6 +52,8 @@ class EvidenceItemOut(ORMModel):
     rejected_row_count: int
     earliest_timestamp: datetime | None
     latest_timestamp: datetime | None
+    period_from: datetime | None = None  # entered by an investigator
+    period_to: datetime | None = None
     is_synthetic: bool
     created_at: datetime
     uploaded_by_name: str | None = None
@@ -60,6 +64,46 @@ class EvidenceItemOut(ORMModel):
 
 class EvidenceItemDetail(EvidenceItemOut):
     text_preview: str | None
+
+
+def _line(max_length: int, min_length: int = 0):  # noqa: ANN202
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=min_length, max_length=max_length)]
+
+
+class EvidenceUpdate(BaseModel):
+    """Only the fields that are sent are changed. The file itself cannot be changed here."""
+
+    title: _line(255, 1) = ""
+    source_description: _line(5000) = ""
+    category: EvidenceCategory = "other"
+    period_from: datetime | None = None
+    period_to: datetime | None = None
+    camera_id: _line(100) | None = None
+    camera_location: _line(255) | None = None
+    recording_started_at: datetime | None = None
+
+    model_config = {"extra": "forbid"}
+
+
+class EvidenceVersion(BaseModel):
+    id: str
+    version: int
+    is_current: bool
+    original_filename: str
+    category: str
+    file_size: int
+    sha256: str
+    uploaded_at: datetime
+    uploaded_by_name: str | None
+    replaced_at: datetime | None  # the three below: when, by whom and why it was replaced
+    replaced_by_name: str | None
+    replaced_reason: str | None
+
+
+class FieldChange(BaseModel):
+    field: str
+    before: str | None
+    after: str | None
 
 
 class CustodyEvent(BaseModel):
@@ -73,8 +117,9 @@ class CustodyEvent(BaseModel):
     actor_name: str
     investigator_id: str | None
     created_at: datetime
-    result: str  # stored | opened | file_sent | failed | verified | mismatch | unavailable
-    reason: str | None  # why it failed
+    result: str  # stored | opened | file_sent | failed | verified | mismatch | unavailable | updated | superseded
+    reason: str | None  # why it failed, or why the file was replaced
+    changes: list[FieldChange]  # what an edit changed
     sha256: str | None  # recorded at upload, or calculated by an integrity check
 
 

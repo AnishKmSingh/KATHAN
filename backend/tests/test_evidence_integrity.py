@@ -255,7 +255,7 @@ def test_nobody_can_edit_custody_records_or_replace_the_file(client: TestClient)
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         for path in (f"{url}/custody", f"{url}/custody/{event}", f"{url}/file", f"/api/audit/{event}", "/api/audit"):
             assert client.request(method, path, json={}).status_code in (404, 405), f"{method} {path}"
-    for method in ("PUT", "PATCH", "DELETE"):
+    for method in ("PUT", "DELETE"):  # PATCH corrects details only, see test_evidence_versions.py
         assert client.request(method, url, json={}).status_code == 405
 
 

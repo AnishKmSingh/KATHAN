@@ -1,4 +1,4 @@
-import { Download, FileUp, Play, Search, Upload } from 'lucide-react'
+import { Download, FileUp, History, Pencil, Play, Replace, Search, Upload } from 'lucide-react'
 import { Fragment, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { CategoryIcon, ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
@@ -11,14 +11,10 @@ import { api, downloadFile, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api
 import { formatBytes, formatDateTime, localInputToIso, tzAbbrev, videoTime } from '@/lib/format'
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
+import { CATEGORIES, maxUploadMb, MB } from './constants'
 import { CustodySection } from './CustodySection'
-import type { CaseSummary, EvidenceItem, EvidenceRecord, RecordWithSource, VideoEvent } from '@/types/api'
-
-export const CATEGORIES = ['gps', 'call', 'wifi', 'device', 'cctv', 'video', 'other'] as const
-
-const MB = 1024 * 1024
-const MAX_RECORD_MB = 25
-const MAX_VIDEO_MB = 200
+import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
+import type { CaseSummary, EvidenceItem, EvidenceRecord, EvidenceVersion, RecordWithSource, VideoEvent } from '@/types/api'
 
 export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: string; tz?: string; onUploaded: () => void }) {
   const [open, setOpen] = useState(false)
@@ -30,7 +26,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const video = form.category === 'video'
   const zone = tz ?? cases.data?.find((c) => c.id === form.case_id)?.timezone ?? 'Asia/Kolkata'
-  const maxMb = video ? MAX_VIDEO_MB : MAX_RECORD_MB
+  const maxMb = maxUploadMb(video)
   const tooBig = !!file && file.size > maxMb * MB
 
   const pick = (f: File | null) => {
@@ -167,11 +163,15 @@ export function EvidenceTable({
   tz,
   showCase,
   onOpen,
+  canEdit,
+  onEdit,
 }: {
   items: EvidenceItem[]
   tz: string | ((item: EvidenceItem) => string)
   showCase?: boolean
   onOpen: (item: EvidenceItem) => void
+  canEdit?: (item: EvidenceItem) => boolean
+  onEdit?: (item: EvidenceItem) => void
 }) {
   const zone = (item: EvidenceItem) => (typeof tz === 'function' ? tz(item) : tz)
   return (
@@ -185,6 +185,7 @@ export function EvidenceTable({
           <th className="px-3 py-2.5 font-medium">Source period</th>
           <th className="px-3 py-2.5 font-medium">File</th>
           <th className="px-3 py-2.5 font-medium">Status</th>
+          {onEdit && <th className="w-12 px-3 py-2.5"><span className="sr-only">Edit</span></th>}
         </tr>
       </thead>
       <tbody className="divide-y divide-line">
@@ -193,6 +194,7 @@ export function EvidenceTable({
             <td className="px-4 py-3">
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs text-muted">{item.evidence_code}</span>
+                {item.version > 1 && <Badge className="bg-brand-soft text-brand-strong">v{item.version}</Badge>}
                 {item.is_synthetic && <SyntheticBadge />}
               </div>
               <p className="mt-0.5 font-medium text-ink">{item.title}</p>
@@ -208,7 +210,12 @@ export function EvidenceTable({
               {item.rejected_row_count > 0 && <span className="ml-1 text-xs text-warn">({item.rejected_row_count} rejected)</span>}
             </td>
             <td className="px-3 py-3 tabular text-xs text-ink-2">
-              {item.earliest_timestamp ? (
+              {item.period_from || item.period_to ? (
+                <>
+                  {formatDateTime(item.period_from, zone(item))}
+                  <br />→ {formatDateTime(item.period_to, zone(item))}
+                </>
+              ) : item.earliest_timestamp ? (
                 <>
                   {formatDateTime(item.earliest_timestamp, zone(item))}
                   <br />→ {formatDateTime(item.latest_timestamp, zone(item))}
@@ -225,6 +232,15 @@ export function EvidenceTable({
             <td className="px-3 py-3">
               <Badge className={PROCESSING_LABEL[item.processing_status]?.tone}>{PROCESSING_LABEL[item.processing_status]?.label ?? item.processing_status}</Badge>
             </td>
+            {onEdit && (
+              <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                {canEdit?.(item) && (
+                  <Button size="icon-sm" variant="ghost" title="Edit evidence" aria-label={`Edit evidence ${item.evidence_code}`} onClick={() => onEdit(item)}>
+                    <Pencil />
+                  </Button>
+                )}
+              </td>
+            )}
           </tr>
         ))}
       </tbody>
@@ -335,7 +351,90 @@ function VideoPlayer({ item, tz, startAt }: { item: EvidenceItem; tz: string; st
   )
 }
 
-export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string | null; tz: string; onClose: () => void; startAt?: number }) {
+/** Every version of the item, newest first. Shown once a file has been replaced. */
+function Versions({ item, tz, onOpen }: { item: EvidenceItem; tz: string; onOpen: (id: string) => void }) {
+  const { data, error, reload } = useApi(() => api.get<EvidenceVersion[]>(`/evidence/${item.id}/versions`).then((r) => r.data), [item.id])
+  if (error) return <ErrorState message={error} onRetry={reload} />
+  if (!data) return <LoadingBlock rows={2} />
+  const shown = data.find((v) => v.id === item.id)
+  const current = data.find((v) => v.is_current)
+  return (
+    <section aria-label="Versions" className="space-y-3">
+      {shown && !shown.is_current && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/25 bg-warn-soft px-3 py-2.5 text-[13px]">
+          <div className="min-w-0">
+            <p className="font-medium text-warn">This is a previous version. It is kept unchanged and is not used in new analysis.</p>
+            <p className="mt-0.5 text-xs text-ink-2">
+              Replaced {formatDateTime(shown.replaced_at, tz)} by {shown.replaced_by_name ?? '—'}
+              {shown.replaced_reason && ` · ${shown.replaced_reason}`}
+            </p>
+          </div>
+          {current && (
+            <Button size="sm" variant="secondary" onClick={() => onOpen(current.id)}>
+              Open current version
+            </Button>
+          )}
+        </div>
+      )}
+      <div>
+        <h4 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+          <History className="size-3.5 text-muted" /> Versions
+        </h4>
+        <ol className="divide-y divide-line rounded-md border border-line">
+          {data.map((v) => (
+            <li key={v.id} className={cn('flex items-center gap-3 px-3 py-2', v.id === item.id && 'bg-canvas')}>
+              <Badge className={cn('shrink-0', v.is_current ? 'bg-brand-soft text-brand-strong' : 'bg-subtle text-ink-2')}>{`v${v.version}${v.is_current ? ' · Current' : ''}`}</Badge>
+              <div className="min-w-0 flex-1 text-[13px]">
+                <p className="break-all text-ink">{v.original_filename}</p>
+                <p className="text-xs text-muted">
+                  {formatDateTime(v.uploaded_at, tz)} · {v.uploaded_by_name ?? '—'} · <span className="font-mono">{v.sha256.slice(0, 10)}…</span>
+                </p>
+              </div>
+              {v.id === item.id ? (
+                <span className="shrink-0 text-xs text-muted">Shown here</span>
+              ) : (
+                <Button size="xs" variant="secondary" onClick={() => onOpen(v.id)}>
+                  View
+                </Button>
+              )}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  )
+}
+
+export function EvidenceSheet({
+  itemId: openedId,
+  tz,
+  onClose,
+  startAt,
+  canEdit = false,
+  onChanged,
+}: {
+  itemId: string | null
+  tz: string
+  onClose: () => void
+  startAt?: number
+  canEdit?: boolean
+  onChanged?: () => void
+}) {
+  // Another version of the opened item can be shown without the page knowing about it.
+  const [version, setVersion] = useState<{ of: string; id: string } | null>(null)
+  const itemId = version && version.of === openedId ? version.id : openedId
+  const [editor, setEditor] = useState<EditorMode | null>(null)
+  const [revision, setRevision] = useState(0)
+  const showVersion = (id: string) => {
+    if (openedId) setVersion({ of: openedId, id })
+    setPage(0)
+    setQ('')
+  }
+  const close = () => {
+    setVersion(null)
+    setEditor(null)
+    onClose()
+  }
   const item = useApi(() => (itemId ? api.get<EvidenceItem>(`/evidence/${itemId}`).then((r) => r.data) : Promise.resolve(null)), [itemId])
   const [q, setQ] = useState('')
   const [page, setPage] = useState(0)
@@ -345,11 +444,11 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
       itemId
         ? api.get<{ total: number; items: EvidenceRecord[] }>(`/evidence/${itemId}/records`, { params: { q: q || undefined, limit: 50, offset: page * 50 } }).then((r) => r.data)
         : Promise.resolve(null),
-    [itemId, q, page],
+    [itemId, q, page, revision],
   )
   const it = item.data
   return (
-    <Dialog open={!!itemId} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!itemId} onOpenChange={(o) => !o && close()}>
       <SheetContent
         className={it?.category === 'video' ? 'max-w-5xl' : 'max-w-3xl'}
         title={it ? `${it.evidence_code} · ${it.title}` : 'Evidence'}
@@ -366,7 +465,23 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
           <LoadingBlock />
         ) : (
           <div className="space-y-5">
-            {it.is_synthetic && <SyntheticBadge />}
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge className={it.is_current ? 'bg-brand-soft text-brand-strong' : 'bg-warn-soft text-warn'}>
+                Version {it.version} · {it.is_current ? 'Current version' : 'Previous version'}
+              </Badge>
+              {it.is_synthetic && <SyntheticBadge />}
+              {canEdit && it.is_current && (
+                <div className="ml-auto flex gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => setEditor('edit')}>
+                    <Pencil /> Edit Evidence
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setEditor('replace')}>
+                    <Replace /> Replace File
+                  </Button>
+                </div>
+              )}
+            </div>
+            {(it.version > 1 || !it.is_current) && <Versions key={it.id} item={it} tz={tz} onOpen={showVersion} />}
             {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[
@@ -384,9 +499,12 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
                     ? (PROCESSING_LABEL[it.processing_status]?.label ?? it.processing_status)
                     : `${PROCESSING_LABEL[it.processing_status]?.label} · ${it.record_count} records · ${it.rejected_row_count} rejected rows`,
                 ],
-                ...(it.category === 'video'
+                ...(it.period_from || it.period_to
+                  ? ([['Source period', `${formatDateTime(it.period_from, tz)} → ${formatDateTime(it.period_to, tz)} (entered by an investigator)`]] as [string, string][])
+                  : []),
+                ...(it.category === 'video' || ((it.period_from || it.period_to) && !it.earliest_timestamp)
                   ? []
-                  : ([['Source period', it.earliest_timestamp ? `${formatDateTime(it.earliest_timestamp, tz, { seconds: true })} → ${formatDateTime(it.latest_timestamp, tz, { seconds: true })}` : '—']] as [string, string][])),
+                  : ([[it.period_from || it.period_to ? 'Times in the file' : 'Source period', it.earliest_timestamp ? `${formatDateTime(it.earliest_timestamp, tz, { seconds: true })} → ${formatDateTime(it.latest_timestamp, tz, { seconds: true })}` : '—']] as [string, string][])),
               ]}
             />
             {it.processing_notes.length > 0 && (
@@ -396,7 +514,7 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
                 ))}
               </ul>
             )}
-            <CustodySection key={it.id} item={it} tz={tz} />
+            <CustodySection key={`${it.id}:${revision}`} item={it} tz={tz} />
             {it.text_preview && (
               <div>
                 <h4 className="mb-2 text-[13px] font-semibold text-ink">Document text</h4>
@@ -457,6 +575,21 @@ export function EvidenceSheet({ itemId, tz, onClose, startAt }: { itemId: string
                   </div>
                 )}
               </div>
+            )}
+            {editor && (
+              <EvidenceEditor
+                item={it}
+                tz={tz}
+                mode={editor}
+                onMode={setEditor}
+                onClose={() => setEditor(null)}
+                onSaved={(saved) => {
+                  item.setData(saved)
+                  if (saved.id !== it.id) showVersion(saved.id)
+                  setRevision((n) => n + 1)
+                  onChanged?.()
+                }}
+              />
             )}
           </div>
         )}

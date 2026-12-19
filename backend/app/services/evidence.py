@@ -11,13 +11,14 @@ from pathlib import PurePath
 from typing import Any, BinaryIO
 
 from pypdf import PdfReader
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import NotFoundError, ValidationFailed
+from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.evidence.parsers import EvidenceParseError, load_rows, parse_rows
-from app.models import Case, EvidenceItem, EvidenceRecord, User
+from app.models import Case, EvidenceItem, EvidenceRecord, FindingEvidence, User
+from app.schemas.evidence import EvidenceUpdate
 from app.services import access, audit, storage
 
 RECORD_EXT = {"csv", "json", "txt", "pdf"}
@@ -33,6 +34,25 @@ CATEGORY_LABELS = {
     "video": "CCTV / video",
     "other": "Other records",
 }
+EDIT_LABELS = {
+    "title": "title",
+    "source_description": "source description",
+    "category": "category",
+    "period_from": "source period start",
+    "period_to": "source period end",
+    "camera_id": "camera ID",
+    "camera_location": "camera location",
+    "recording_started_at": "recording start",
+}
+
+
+def current_records(case_id: str) -> Select[tuple[EvidenceRecord]]:
+    """The parsed rows of the case, without those of replaced files."""
+    return (
+        select(EvidenceRecord)
+        .join(EvidenceItem, EvidenceItem.id == EvidenceRecord.evidence_item_id)
+        .where(EvidenceRecord.case_id == case_id, EvidenceItem.is_current)
+    )
 
 
 def _looks_like_mp4(stream: BinaryIO) -> bool:
@@ -61,7 +81,7 @@ def get_record(db: Session, record_id: str, user: User, role: str = "viewer") ->
 def list_items(
     db: Session, user: User, case_id: str | None = None, category: str | None = None, q: str | None = None
 ) -> list[EvidenceItem]:
-    stmt = select(EvidenceItem).where(EvidenceItem.case_id.in_(access.member_case_ids(user))).order_by(EvidenceItem.created_at.desc())
+    stmt = select(EvidenceItem).where(EvidenceItem.case_id.in_(access.member_case_ids(user)), EvidenceItem.is_current).order_by(EvidenceItem.created_at.desc())
     if case_id:
         stmt = stmt.where(EvidenceItem.case_id == case_id)
     if category:
@@ -107,11 +127,13 @@ def _next_code(db: Session, case_id: str) -> str:
     return f"EV-{n:03d}"
 
 
-def upload_evidence(
+def _create_item(
     db: Session,
     case: Case,
     user: User | None,
     *,
+    code: str,
+    version: int,
     file: BinaryIO,
     filename: str,
     mime_type: str | None,
@@ -123,6 +145,7 @@ def upload_evidence(
     camera_location: str | None = None,
     recording_started_at: datetime | None = None,
 ) -> EvidenceItem:
+    """Check, store and hash one file, then parse it. Not committed."""
     if category not in CATEGORIES:
         raise ValidationFailed(f"Unknown evidence category '{category}'.")
     if title and len(title.strip()) > 255:
@@ -156,7 +179,8 @@ def upload_evidence(
     )
     item = EvidenceItem(
         case_id=case.id,
-        evidence_code=_next_code(db, case.id),
+        evidence_code=code,
+        version=version,
         category=category,
         title=(title or stored.original_filename).strip(),
         source_description=source_description.strip(),
@@ -175,11 +199,32 @@ def upload_evidence(
     )
     if duplicate:
         item.processing_notes.append(
-            f"An identical file (same SHA-256) was already uploaded as {duplicate.evidence_code}."
+            f"An identical file (same SHA-256) was already uploaded as {duplicate.label}."
         )
     db.add(item)
     db.flush()
     _process(db, item, case)
+    return item
+
+
+def _file_details(item: EvidenceItem) -> dict[str, Any]:
+    return {
+        "category": item.category,
+        "original_filename": item.original_filename,
+        "sha256": item.sha256,
+        "file_size": item.file_size,
+        "records": item.record_count,
+        "rejected_rows": item.rejected_row_count,
+        "version": item.version,
+        "custody_tracked": True,  # views and downloads of this item are recorded from the start
+    }
+
+
+def upload_evidence(db: Session, case: Case, user: User | None, **fields: Any) -> EvidenceItem:
+    """A new evidence item. `fields` are those of _create_item."""
+    # One upload at a time per case, so that two cannot get the same code and look like versions of one item.
+    db.execute(select(Case.id).where(Case.id == case.id).with_for_update(key_share=True))
+    item = _create_item(db, case, user, code=_next_code(db, case.id), version=1, **fields)
     audit.record(
         db,
         action="evidence.uploaded",
@@ -188,19 +233,196 @@ def upload_evidence(
         case_id=case.id,
         entity_type="evidence",
         entity_id=item.id,
-        details={
-            "category": category,
-            "original_filename": item.original_filename,
-            "sha256": item.sha256,
-            "file_size": item.file_size,
-            "records": item.record_count,
-            "rejected_rows": item.rejected_row_count,
-            "custody_tracked": True,  # views and downloads of this item are recorded from the start
-        },
+        details=_file_details(item),
     )
     db.commit()
     db.refresh(item)
     return item
+
+
+# ---- corrections -----------------------------------------------------------------
+
+
+def _lock_current(db: Session, item: EvidenceItem) -> None:
+    """Serialise corrections of one item, and allow them only on its current version."""
+    db.refresh(item, with_for_update=True)
+    if not item.is_current:
+        raise ConflictError(f"{item.evidence_code} version {item.version} has been replaced and is kept unchanged. Open the current version.")
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+def _change_category(db: Session, item: EvidenceItem, category: str) -> None:
+    """File the item under another category. CSV and JSON rows are read again from the unchanged original."""
+    if category not in CATEGORIES:
+        raise ValidationFailed(f"Unknown evidence category '{category}'.")
+    if (category == "video") != (item.file_type in VIDEO_EXT):
+        raise ValidationFailed("MP4 files belong under 'CCTV / video', and only MP4 files do. If this is the wrong file, use Replace File.")
+    item.category = category
+    if item.file_type not in {"csv", "json"}:
+        return
+    cited = db.scalar(
+        select(func.count(FindingEvidence.id))
+        .join(EvidenceRecord, EvidenceRecord.id == FindingEvidence.evidence_record_id)
+        .where(EvidenceRecord.evidence_item_id == item.id)
+    )
+    if cited:
+        raise ConflictError(
+            "An analysis has already used rows of this file, so they must stay as they are. To file it under another "
+            "category, use Replace File with the same file and the right category. The earlier version is kept."
+        )
+    had_records = item.record_count > 0
+    db.execute(delete(EvidenceRecord).where(EvidenceRecord.evidence_item_id == item.id))
+    item.record_count = item.rejected_row_count = 0
+    item.earliest_timestamp = item.latest_timestamp = None
+    item.processing_notes = [n for n in item.processing_notes if n.startswith("An identical file")]
+    case = db.get(Case, item.case_id)
+    assert case
+    _process(db, item, case)
+    if had_records and item.record_count == 0:
+        raise ValidationFailed(f"This file cannot be read as '{CATEGORY_LABELS[category]}', so nothing was changed. {' '.join(item.processing_notes)}")
+
+
+def update_details(db: Session, item: EvidenceItem, data: EvidenceUpdate, user: User) -> EvidenceItem:
+    """Correct the details of an item. The stored file, its name and its hash are never touched."""
+    try:
+        _lock_current(db, item)
+        changes = data.model_dump(exclude_unset=True)
+        for key in ("period_from", "period_to", "recording_started_at"):
+            if key in changes:
+                changes[key] = _aware(changes[key])
+        for key in ("camera_id", "camera_location"):
+            if key in changes:
+                changes[key] = changes[key] or None
+        changes = {k: v for k, v in changes.items() if v != getattr(item, k)}
+        if not changes:
+            return item
+        if item.category != "video" and changes.keys() & {"camera_id", "camera_location", "recording_started_at"}:
+            raise ValidationFailed("Camera details apply to video evidence only.")
+        before = {k: getattr(item, k) for k in changes}
+        if category := changes.pop("category", None):
+            _change_category(db, item, category)
+            changes["category"] = category
+        for key, value in changes.items():
+            setattr(item, key, value)
+        if item.period_from and item.period_to and item.period_to < item.period_from:
+            raise ValidationFailed("The source period ends before it starts.")
+        audit.record(
+            db,
+            action="evidence.edited",
+            summary=f"Edited evidence {item.label}: {', '.join(EDIT_LABELS[k] for k in before)}",
+            user=user,
+            case_id=item.case_id,
+            entity_type="evidence",
+            entity_id=item.id,
+            details={
+                "evidence_code": item.evidence_code,
+                "version": item.version,
+                "result": "updated",
+                "before": {k: _text(v) for k, v in before.items()},
+                "after": {k: _text(getattr(item, k)) for k in before},
+            },
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(item)
+    return item
+
+
+def _text(value: Any) -> str | None:
+    return value.astimezone(timezone.utc).isoformat() if isinstance(value, datetime) else value
+
+
+def replace_file(
+    db: Session,
+    old: EvidenceItem,
+    user: User,
+    *,
+    file: BinaryIO,
+    filename: str,
+    mime_type: str | None,
+    category: str | None,
+    reason: str,
+    confirm: bool,
+) -> EvidenceItem:
+    """Add the correct file as the next version. The replaced version keeps its file, hash, records and history."""
+    reason = reason.strip()
+    if not 5 <= len(reason) <= 500:
+        raise ValidationFailed("Give the reason for replacing the file (5 to 500 characters).")
+    if not confirm:
+        raise ValidationFailed("Confirm that the existing file will be superseded.")
+    new_path = None
+    try:
+        _lock_current(db, old)
+        case = db.get(Case, old.case_id)
+        assert case
+        category = category or old.category
+        both_video = category == old.category == "video"
+        new = _create_item(
+            db,
+            case,
+            user,
+            code=old.evidence_code,
+            version=old.version + 1,
+            file=file,
+            filename=filename,
+            mime_type=mime_type,
+            category=category,
+            # A title that was only the old file name would now be wrong.
+            title=None if old.title == old.original_filename else old.title,
+            source_description=old.source_description,
+            camera_id=old.camera_id if both_video else None,
+            camera_location=old.camera_location if both_video else None,
+            # The source period and recording start described the replaced file, so they are not carried over.
+        )
+        new_path = new.stored_path
+        if new.sha256 == old.sha256 and new.category == old.category:
+            raise ValidationFailed("This is the same file as the current version, so there is nothing to replace.")
+        old.is_current = False
+        shared = {"evidence_code": old.evidence_code, "reason": reason}
+        audit.record(
+            db,
+            action="evidence.superseded",
+            summary=f"Evidence {old.evidence_code} version {old.version} '{old.original_filename}' superseded by version {new.version}: {reason}",
+            user=user,
+            case_id=case.id,
+            entity_type="evidence",
+            entity_id=old.id,
+            details={**shared, "result": "superseded", "version": old.version, "sha256": old.sha256, "replaced_by": new.id, "new_version": new.version},
+        )
+        audit.record(
+            db,
+            action="evidence.uploaded",
+            summary=f"Uploaded evidence {new.evidence_code} version {new.version} '{new.original_filename}', replacing version {old.version}: {reason}",
+            user=user,
+            case_id=case.id,
+            entity_type="evidence",
+            entity_id=new.id,
+            details={**_file_details(new), **shared, "replaces": old.id, "replaces_version": old.version},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        if new_path:  # this upload was not accepted, so its file belongs to nothing
+            storage.delete_file(new_path)
+        raise
+    db.refresh(new)
+    return new
+
+
+def versions(db: Session, item: EvidenceItem) -> list[EvidenceItem]:
+    """Every version of this item, newest first."""
+    return list(
+        db.scalars(
+            select(EvidenceItem)
+            .where(EvidenceItem.case_id == item.case_id, EvidenceItem.evidence_code == item.evidence_code)
+            .order_by(EvidenceItem.version.desc())
+        )
+    )
 
 
 def _process(db: Session, item: EvidenceItem, case: Case) -> None:
@@ -315,12 +537,15 @@ class VideoLink:
     offset_seconds: float | None
 
 
-def video_links(db: Session, case_id: str) -> dict[str, VideoLink]:
-    """record id -> the video it points to, for every linked CCTV record of the case."""
+def video_links(db: Session, case_id: str, replaced: EvidenceItem | None = None) -> dict[str, VideoLink]:
+    """record id -> the video it points to, for every linked CCTV record of the case.
+
+    `replaced`: look at this earlier version of a video instead of the current videos.
+    """
     videos: dict[str, EvidenceItem] = {}
     for v in db.scalars(
         select(EvidenceItem)
-        .where(EvidenceItem.case_id == case_id, EvidenceItem.category == "video")
+        .where(EvidenceItem.case_id == case_id, EvidenceItem.category == "video", EvidenceItem.id == replaced.id if replaced else EvidenceItem.is_current)
         .order_by(EvidenceItem.created_at)
     ):
         key = _file_key(v.original_filename)
@@ -329,9 +554,7 @@ def video_links(db: Session, case_id: str) -> dict[str, VideoLink]:
     if not videos:
         return {}
     links: dict[str, VideoLink] = {}
-    for r in db.scalars(
-        select(EvidenceRecord).where(EvidenceRecord.case_id == case_id, EvidenceRecord.record_type == "cctv")
-    ):
+    for r in db.scalars(current_records(case_id).where(EvidenceRecord.record_type == "cctv")):
         video = videos.get(_file_key(raw_value(r, "video_filename")) or "")
         if video:
             links[r.id] = VideoLink(video, _offset(r, video))
@@ -340,7 +563,7 @@ def video_links(db: Session, case_id: str) -> dict[str, VideoLink]:
 
 def linked_events(db: Session, video: EvidenceItem) -> list[tuple[EvidenceRecord, float | None]]:
     """The CCTV event records that point to this video, in time order."""
-    links = video_links(db, video.case_id)
+    links = video_links(db, video.case_id, None if video.is_current else video)
     ids = [rid for rid, link in links.items() if link.video.id == video.id]
     if not ids:
         return []

@@ -61,6 +61,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/persons/{person_id}/photo"): "viewer",
     ("GET", "/api/reports/{report_id}/download"): "viewer",
     ("POST", "/api/cases/{case_id}/evidence"): "analyst",
+    ("GET", "/api/evidence/{item_id}/versions"): "viewer",
+    ("PATCH", "/api/evidence/{item_id}"): "analyst",
     ("POST", "/api/findings/{finding_id}/review"): "analyst",
     ("POST", "/api/cases/{case_id}/reports"): "analyst",
     ("POST", "/api/cases/{case_id}/analysis/run"): "analyst",
@@ -70,6 +72,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases/{case_id}/persons"): "editor",
     ("PATCH", "/api/persons/{person_id}"): "editor",
     ("POST", "/api/persons/{person_id}/photo"): "editor",
+    ("POST", "/api/evidence/{item_id}/replace"): "analyst",  # after the edit: a replaced version is read-only
     ("DELETE", "/api/persons/{person_id}/photo"): "editor",  # before the person itself is deleted
     ("DELETE", "/api/persons/{person_id}"): "editor",
     ("POST", "/api/cases/{case_id}/locations"): "editor",
@@ -98,6 +101,11 @@ NEEDS_OTHER_STATUS = ("/archive", "/restore")
 BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/findings/{finding_id}/review"): {"json": {"action": "reviewed"}},
     ("POST", "/api/cases/{case_id}/analysis/run"): {"json": {}},
+    ("PATCH", "/api/evidence/{item_id}"): {"json": {"title": "Corrected title"}},
+    ("POST", "/api/evidence/{item_id}/replace"): {
+        "data": {"reason": "Wrong file uploaded", "confirm": "true"},
+        "files": {"file": ("right.csv", b"timestamp,phone_from,phone_to\n2026-03-14 23:00,+911,+912\n", "text/csv")},
+    },
     ("PATCH", "/api/cases/{case_id}"): {"json": {"description": "Edited"}},
     ("POST", "/api/cases/{case_id}/status"): {"json": {"status": "under_review"}},
     ("POST", "/api/cases/{case_id}/urgent"): {"json": {"is_urgent": True}},

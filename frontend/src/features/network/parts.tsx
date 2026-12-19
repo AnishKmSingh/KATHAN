@@ -1,4 +1,4 @@
-import { FileText, UserRoundCheck } from 'lucide-react'
+import { UserRoundCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { CategoryIcon } from '@/components/common'
 import { PersonAvatar } from '@/components/PersonAvatar'
@@ -8,7 +8,7 @@ import { needsReview } from '@/lib/evidenceMap'
 import { CATEGORY_LABEL, FINDING_STATUS } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { FindingStatus, NetworkNode } from '@/types/api'
-import { BASIS, RELATION } from './basis'
+import { BASIS, RELATION, statementKind } from './basis'
 
 export function BasisSwatch({ basis }: { basis: Basis }) {
   return (
@@ -33,25 +33,11 @@ export function RelationBadge({ status }: { status: string | null }) {
 
 export type CardState = 'selected' | 'related' | 'dim' | 'plain'
 
-function MapCard({ id, state, onSelect, children, className }: { id: string; state: CardState; onSelect: () => void; children: ReactNode; className?: string }) {
-  return (
-    <button
-      type="button"
-      data-card={id}
-      aria-pressed={state === 'selected'}
-      onClick={onSelect}
-      className={cn(
-        'block w-full rounded-lg border bg-surface px-3 py-2.5 text-left hover:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring',
-        state === 'selected' && 'border-brand shadow-card ring-2 ring-brand/25',
-        state === 'related' && 'border-brand/50',
-        (state === 'plain' || state === 'dim') && 'border-line',
-        state === 'dim' && 'opacity-60 hover:opacity-100 focus-visible:opacity-100',
-        className,
-      )}
-    >
-      {children}
-    </button>
-  )
+const SURFACE: Record<CardState, string> = {
+  selected: 'border-brand shadow-pop ring-2 ring-brand/25',
+  related: 'border-line-strong shadow-card',
+  plain: 'border-line shadow-card',
+  dim: 'border-line opacity-55 hover:opacity-100 focus-within:opacity-100',
 }
 
 interface CardProps {
@@ -60,73 +46,77 @@ interface CardProps {
   onSelect: () => void
 }
 
-export function PersonCard({ node, state, onSelect, note }: CardProps & { note?: string }) {
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring'
+
+/** A pinned photo print. The string starts at the pin. */
+export function PersonCard({ node, state, onSelect }: CardProps) {
   return (
-    <MapCard id={node.id} state={state} onSelect={onSelect}>
-      <span className="flex items-center gap-2.5">
-        <PersonAvatar personId={node.data.person_id} name={node.label} version={node.data.photo_version} size="sm" />
-        <span className="min-w-0">
-          <span className="block break-words text-[13.5px] font-semibold leading-snug text-ink">{node.label}</span>
-          <span className="block text-xs text-muted">{node.data.role || node.sublabel}</span>
-        </span>
-      </span>
-      {note && <span className="mt-2 block text-xs text-ink-2">{note}</span>}
-    </MapCard>
+    <button
+      type="button"
+      data-card={node.id}
+      aria-pressed={state === 'selected'}
+      title={state === 'selected' ? 'Show the claims of everyone' : `Show only the claims of ${node.label}`}
+      onClick={onSelect}
+      className={cn('flex w-32 flex-col items-center rounded-sm border bg-surface p-2 pb-2.5 text-center hover:border-brand', FOCUS, SURFACE[state])}
+    >
+      <PersonAvatar personId={node.data.person_id} name={node.label} version={node.data.photo_version} size="lg" className="h-[76px] w-full rounded-[2px] ring-0" />
+      <span className="mt-2 block w-full break-words text-[13px] font-semibold leading-tight text-ink">{node.label}</span>
+      <span className="mt-0.5 block text-[11.5px] leading-tight text-muted">{node.data.role || node.sublabel}</span>
+    </button>
   )
 }
 
-export function ClaimCard({ node, state, onSelect, source, basis }: CardProps & { source?: string; basis?: Basis }) {
+export function ClaimCard({ node, state, onSelect }: CardProps) {
   const finding = node.data.finding_status as FindingStatus | undefined
   return (
-    <MapCard id={node.id} state={state} onSelect={onSelect} className="px-3.5 py-3">
+    <button
+      type="button"
+      data-card={node.id}
+      aria-pressed={state === 'selected'}
+      onClick={onSelect}
+      className={cn('block w-full rounded-lg border bg-surface px-4 py-3 text-left hover:border-brand', FOCUS, SURFACE[state])}
+    >
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="font-mono text-xs font-medium text-muted">{node.label}</span>
-        {finding && <Badge className={FINDING_STATUS[finding]?.tone}>{FINDING_STATUS[finding]?.short}</Badge>}
+        <span className={cn('font-mono text-xs font-semibold', state === 'selected' ? 'text-brand-strong' : 'text-muted')}>{node.label}</span>
+        <Badge className={finding ? FINDING_STATUS[finding]?.tone : 'bg-subtle text-muted'}>{finding ? FINDING_STATUS[finding]?.short : 'Not analysed'}</Badge>
         {needsReview(node) && (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-warn">
-            <UserRoundCheck className="size-3.5" /> Needs review
+          <span className="ml-auto text-warn" title="Needs human review">
+            <UserRoundCheck className="size-3.5" /> <span className="sr-only">Needs human review</span>
           </span>
         )}
       </span>
-      <span className="mt-1.5 line-clamp-3 text-[13.5px] font-medium leading-snug text-ink">{node.sublabel}</span>
-      <span className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted">
-        {source && (
-          <span className="flex min-w-0 items-center gap-1">
-            <FileText className="size-3 shrink-0" /> <span className="truncate">{source}</span>
-          </span>
-        )}
-        {basis && <BasisTag basis={basis} />}
-      </span>
-    </MapCard>
+      <span className={cn('mt-1.5 line-clamp-2 text-[13.5px] leading-snug text-ink', state === 'selected' && 'font-medium')}>{node.sublabel}</span>
+    </button>
   )
 }
 
-/** A statement file or an evidence record. `links` says how it relates to what is in focus. */
-export function ItemCard({ node, state, onSelect, links, claimCodes }: CardProps & { links: MapLink[]; claimCodes: string[] }) {
+/** A statement or an evidence record, as a sheet of paper. `link` says how it relates to the selected claim. */
+export function ItemCard({ node, state, onSelect, link, source }: CardProps & { link?: MapLink; source: ReactNode }) {
   const statement = node.type === 'statement'
-  const first = links[0]
+  const kind = statementKind(node.data.source_type)
   return (
-    <MapCard id={node.id} state={state} onSelect={onSelect}>
-      <span className="flex items-start gap-2.5">
-        <span className={cn('mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md', statement ? 'bg-subtle text-ink-2' : 'bg-brand-soft text-brand-strong')}>
-          {statement ? <FileText className="size-4" /> : <CategoryIcon category={node.data.category ?? 'other'} className="size-4" />}
+    <div data-card={node.id} className={cn('rounded-sm border bg-surface hover:border-brand', SURFACE[state])}>
+      <button type="button" aria-pressed={state === 'selected'} onClick={onSelect} className={cn('flex w-full items-start gap-3 rounded-sm px-3 pt-3 text-left', FOCUS)}>
+        <span className={cn('flex h-11 w-9 shrink-0 items-center justify-center rounded-[2px]', statement ? 'bg-info-soft text-info' : 'bg-brand-soft text-brand-strong')}>
+          {statement ? <kind.icon className="size-[18px]" /> : <CategoryIcon category={node.data.category ?? 'other'} className="size-[18px]" />}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-xs text-muted">
-            {statement ? 'Statement' : (CATEGORY_LABEL[node.data.category] ?? 'Record')}
-            {!statement && node.data.timestamp && <> · <span className="tabular">{node.data.timestamp}</span></>}
-          </span>
+          <span className="block text-xs text-muted">{statement ? kind.label : (CATEGORY_LABEL[node.data.category] ?? 'Record')}</span>
           <span className="mt-0.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-ink">{statement ? node.label : node.sublabel}</span>
-          {!statement && <span className="mt-0.5 block font-mono text-[11.5px] text-muted">{node.label}</span>}
+          {!statement && node.data.timestamp && <span className="mt-0.5 block text-xs tabular text-ink-2">{node.data.timestamp}</span>}
+          {(node.data.filename || !statement) && (
+            <span className="mt-0.5 block break-all text-xs text-muted">
+              {node.data.filename}
+              {!statement && ` · ${node.label}`}
+            </span>
+          )}
         </span>
-      </span>
-      {(first || claimCodes.length > 0) && (
-        <span className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-          {claimCodes.length === 0 && first?.status && <RelationBadge status={first.status} />}
-          {first && <BasisTag basis={first.basis} />}
-          {claimCodes.length > 0 && <span className="text-xs text-muted">For {claimCodes.slice(0, 4).join(', ')}{claimCodes.length > 4 && ` and ${claimCodes.length - 4} more`}</span>}
-        </span>
-      )}
-    </MapCard>
+      </button>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 pb-2.5 pt-2">
+        {link && <BasisTag basis={link.basis} />}
+        {link?.status && <RelationBadge status={link.status} />}
+        <span className="ml-auto">{source}</span>
+      </div>
+    </div>
   )
 }

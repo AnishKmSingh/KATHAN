@@ -238,6 +238,8 @@ export interface EvidenceItem {
   case_id: string
   case_number: string | null
   evidence_code: string
+  version: number
+  is_current: boolean
   category: string
   title: string
   source_description: string
@@ -252,6 +254,8 @@ export interface EvidenceItem {
   rejected_row_count: number
   earliest_timestamp: string | null
   latest_timestamp: string | null
+  period_from: string | null
+  period_to: string | null
   is_synthetic: boolean
   created_at: string
   uploaded_by_name: string | null
@@ -461,7 +465,24 @@ export interface CustodyEvent {
   created_at: string
   result: string
   reason: string | null
+  changes: { field: string; before: string | null; after: string | null }[]
   sha256: string | null
+}
+
+/** One version of an evidence item. Replacing a file adds a version; earlier ones are kept. */
+export interface EvidenceVersion {
+  id: string
+  version: number
+  is_current: boolean
+  original_filename: string
+  category: string
+  file_size: number
+  sha256: string
+  uploaded_at: string
+  uploaded_by_name: string | null
+  replaced_at: string | null
+  replaced_by_name: string | null
+  replaced_reason: string | null
 }
 
 export interface Custody {

@@ -14,6 +14,8 @@ from app.schemas.evidence import (
     EvidenceItemOut,
     EvidenceRecordOut,
     EvidenceRecordPage,
+    EvidenceUpdate,
+    EvidenceVersion,
     MediaLink,
     RecordWithSource,
     VideoEvent,
@@ -87,6 +89,42 @@ def get_evidence(item_id: str, db: DB, user: CurrentUser) -> EvidenceItemDetail:
     item = svc.get_item(db, item_id, user)
     custody.record_view(db, item, user)
     return _out(db, item, detail=True)
+
+
+@router.patch("/evidence/{item_id}", response_model=EvidenceItemDetail)
+def edit_evidence(item_id: str, data: EvidenceUpdate, db: DB, user: CurrentUser) -> EvidenceItemDetail:
+    """Correct the details. The stored file and its hash are not touched."""
+    return _out(db, svc.update_details(db, svc.get_item(db, item_id, user, "analyst"), data, user), detail=True)
+
+
+@router.post("/evidence/{item_id}/replace", response_model=EvidenceItemDetail, status_code=status.HTTP_201_CREATED)
+def replace_evidence_file(
+    item_id: str,
+    db: DB,
+    user: CurrentUser,
+    file: UploadFile = File(...),
+    reason: str = Form(""),
+    confirm: bool = Form(False),
+    category: str | None = Form(None),
+) -> EvidenceItemDetail:
+    """Upload the correct file as a new version. The existing file is superseded, never removed."""
+    item = svc.replace_file(
+        db,
+        svc.get_item(db, item_id, user, "analyst"),
+        user,
+        file=file.file,
+        filename=file.filename or "upload",
+        mime_type=file.content_type,
+        category=category,
+        reason=reason,
+        confirm=confirm,
+    )
+    return _out(db, item, detail=True)
+
+
+@router.get("/evidence/{item_id}/versions", response_model=list[EvidenceVersion])
+def evidence_versions(item_id: str, db: DB, user: CurrentUser) -> list[EvidenceVersion]:
+    return custody.version_list(db, svc.get_item(db, item_id, user))
 
 
 @router.get("/evidence/{item_id}/records", response_model=EvidenceRecordPage)
@@ -170,7 +208,7 @@ def stream_video(item_id: str, token: str, db: DB) -> FileResponse:
 def video_events(item_id: str, db: DB, user: CurrentUser) -> list[VideoEvent]:
     """CCTV event records whose video_filename names this video."""
     item = _video(db, item_id, user)
-    sources = dict(db.execute(select(EvidenceItem.id, EvidenceItem.evidence_code).where(EvidenceItem.case_id == item.case_id)).all())
+    sources = {i.id: i.label for i in db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == item.case_id))}
     out = []
     for r, offset in svc.linked_events(db, item):
         event_id = svc.raw_value(r, "event_id")

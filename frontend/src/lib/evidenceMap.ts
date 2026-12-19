@@ -78,73 +78,60 @@ export function buildMap(data: NetworkData, shown: ReadonlySet<Basis>): Evidence
 
 const STATUS_ORDER = ['potential_contradiction', 'consistent', 'insufficient_evidence', 'unverifiable', 'context']
 
-/** The statements and records for one person or claim, in the order they are listed. */
-export function itemsFor(m: EvidenceMap, focus: string | null): NetworkNode[] {
-  const node = focus ? m.nodes.get(focus) : undefined
-  if (!node) return []
-  const ids = new Set<string>()
-  if (node.type === 'claim') {
-    const links = m.claimItem.filter((l) => l.a === node.id)
-    const rank = (l: MapLink) => (l.status ? STATUS_ORDER.indexOf(l.status) : -1) // the statement has no status: first
-    for (const l of [...links].sort((x, y) => rank(x) - rank(y))) ids.add(l.b)
-  } else if (node.type === 'person') {
-    for (const l of m.personItem) if (l.a === node.id && m.nodes.get(l.b)?.type === 'statement') ids.add(l.b)
-    const claims = new Set(m.personClaim.filter((l) => l.a === node.id).map((l) => l.b))
-    for (const c of m.claims) if (claims.has(c.id)) for (const l of m.claimItem) if (l.a === c.id) ids.add(l.b)
-    for (const l of m.personItem) if (l.a === node.id) ids.add(l.b)
-  }
-  const items = [...ids].map((id) => m.nodes.get(id)).filter((n): n is NetworkNode => !!n)
-  return [...items.filter((n) => n.type === 'statement'), ...items.filter((n) => n.type !== 'statement')]
-}
-
-/** Links between a record or statement and the claims in focus (the claim itself, or every claim of the person). */
-export function claimLinks(m: EvidenceMap, focus: string | null, item: string): MapLink[] {
-  return m.claimItem.filter((l) => l.b === item && (l.a === focus || m.personClaim.some((p) => p.a === focus && p.b === l.a)))
+/** The statement and records connected to one claim, in the order they are listed. */
+export function itemsFor(m: EvidenceMap, claim: string | null): NetworkNode[] {
+  const rank = (l: MapLink) => (l.status ? STATUS_ORDER.indexOf(l.status) : -1) // the statement has no status: first
+  const links = m.claimItem.filter((l) => l.a === claim).sort((x, y) => rank(x) - rank(y))
+  return [...new Set(links.map((l) => l.b))].map((id) => m.nodes.get(id)).filter((n): n is NetworkNode => !!n)
 }
 
 /** The items worth showing first: not those that only serve as background, unless there is nothing else. */
-export function mainItems(m: EvidenceMap, focus: string | null): NetworkNode[] {
-  const items = itemsFor(m, focus)
-  const main = items.filter((i) => {
-    const links = claimLinks(m, focus, i.id)
-    return i.type === 'statement' || links.some((l) => l.status !== 'context')
-  })
+export function mainItems(m: EvidenceMap, claim: string | null): NetworkNode[] {
+  const items = itemsFor(m, claim)
+  const main = items.filter((i) => i.type === 'statement' || m.claimItem.some((l) => l.a === claim && l.b === i.id && l.status !== 'context'))
   return main.some((i) => i.type === 'evidence') ? main : items
 }
 
-/** Everything directly related to the selected card, including the card itself. */
-export function relatedTo(m: EvidenceMap, selected: string): Set<string> {
-  const ids = new Set([selected])
-  for (const l of [...m.personClaim, ...m.claimItem, ...m.personItem]) {
-    if (l.a === selected) ids.add(l.b)
-    if (l.b === selected) ids.add(l.a)
-  }
-  const type = m.nodes.get(selected)?.type
-  if (type === 'person') for (const i of itemsFor(m, selected)) ids.add(i.id)
-  if (type === 'evidence' || type === 'statement')
-    for (const l of m.personClaim) if (ids.has(l.b)) ids.add(l.a) // the people behind the claims this record relates to
-  return ids
+/** Claims that say the most come first: possible conflicts, then matches, then other claims with records. The rest follow by number. */
+function claimRank(m: EvidenceMap, claim: NetworkNode): number {
+  const i = ['potential_contradiction', 'consistent'].indexOf(claim.data.finding_status)
+  if (i >= 0) return i
+  return m.claimItem.some((l) => l.a === claim.id && m.nodes.get(l.b)?.type === 'evidence') ? 2 : 3
 }
 
-/** The connector lines for the selected card: only its own links, never the whole case. */
-export function linesFor(m: EvidenceMap, selected: string): MapLink[] {
-  const type = m.nodes.get(selected)?.type
-  let out: MapLink[]
-  if (type === 'person') out = m.personClaim.filter((l) => l.a === selected)
-  else if (type === 'claim') out = [...m.personClaim.filter((l) => l.b === selected), ...m.claimItem.filter((l) => l.a === selected)]
-  else {
-    const right = m.claimItem.filter((l) => l.b === selected)
-    const claims = new Set(right.map((l) => l.a))
-    out = [...right, ...m.personClaim.filter((l) => claims.has(l.b))]
-  }
+export interface ClaimFilter {
+  person?: string | null
+  query?: string
+  /** A finding status, or 'none' for claims that have not been analysed. */
+  status?: string
+  reviewOnly?: boolean
+}
+
+/** The claims that match every filter, the most relevant first. */
+export function claimsFor(m: EvidenceMap, { person, query, status, reviewOnly }: ClaimFilter = {}): NetworkNode[] {
+  const own = person ? new Set(m.personClaim.filter((l) => l.a === person).map((l) => l.b)) : null
+  const words = (query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+  const rank = new Map(m.claims.map((c) => [c.id, claimRank(m, c)]))
+  return m.claims
+    .filter((c) => {
+      const text = `${c.label} ${c.sublabel ?? ''} ${c.data.original_sentence ?? ''}`.toLowerCase()
+      return (!own || own.has(c.id)) && words.every((w) => text.includes(w)) && (!status || (c.data.finding_status ?? 'none') === status) && (!reviewOnly || needsReview(c))
+    })
+    .sort((a, b) => rank.get(a.id)! - rank.get(b.id)!)
+}
+
+/** The people who made the claim's statement or are named in it. */
+export const peopleOf = (m: EvidenceMap, claim: string | null) => new Set(m.personClaim.filter((l) => l.b === claim).map((l) => l.a))
+
+/**
+ * The connector lines: only those of the selected claim, never the whole case.
+ * With `item`, only the path through that statement or record is left.
+ */
+export function linesFor(m: EvidenceMap, claim: string | null, item?: string | null): MapLink[] {
+  const right = m.claimItem.filter((l) => l.a === claim && (!item || l.b === item))
   const seen = new Set<string>() // one line per pair, even if a person both made and is named in a claim
-  return out.filter((l) => !seen.has(l.a + l.b) && seen.add(l.a + l.b))
+  return [...m.personClaim.filter((l) => l.b === claim), ...right].filter((l) => !seen.has(l.a + l.b) && seen.add(l.a + l.b))
 }
 
 /** True while an investigator still has to look at the claim, or at what the analysis found about it. */
 export const needsReview = (claim: NetworkNode) => claim.data.review_status === 'pending' || claim.data.finding_review_status === 'pending'
-
-/** What to show first: a claim with a potential contradiction, else the first claim, else the first person. */
-export function firstFocus(m: EvidenceMap): string | null {
-  return (m.claims.find((c) => c.data.finding_status === 'potential_contradiction') ?? m.claims[0] ?? m.people[0])?.id ?? null
-}

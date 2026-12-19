@@ -773,7 +773,7 @@ def _finish(draft: Draft, claim: Claim, ctx: Context, loc_name: str | None = Non
                 {
                     "attribute": "Source",
                     "claim_value": f"Statement sentence (chars {claim.char_start}–{claim.char_end})",
-                    "evidence_value": f"{src.evidence_code} · {src.original_filename} · row {primary.row_index}",
+                    "evidence_value": f"{src.label} · {src.original_filename} · row {primary.row_index}",
                     "result": "info",
                     "detail": f"SHA-256 {src.sha256[:16]}…",
                 }

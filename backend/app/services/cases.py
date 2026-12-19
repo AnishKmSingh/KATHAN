@@ -33,6 +33,7 @@ from app.schemas.cases import (
     case_status_label,
 )
 from app.services import access, audit, passwords, storage
+from app.services.evidence import current_records
 
 
 def list_cases(db: Session, user: User, q: str | None = None, status: str | None = None) -> list[Case]:
@@ -75,8 +76,8 @@ def case_stats(db: Session, case_id: str) -> CaseStats:
         claims_pending_review=count(
             select(func.count(Claim.id)).where(Claim.case_id == case_id, Claim.review_status == "pending")
         ),
-        evidence_items=count(select(func.count(EvidenceItem.id)).where(EvidenceItem.case_id == case_id)),
-        evidence_records=count(select(func.count(EvidenceRecord.id)).where(EvidenceRecord.case_id == case_id)),
+        evidence_items=count(select(func.count(EvidenceItem.id)).where(EvidenceItem.case_id == case_id, EvidenceItem.is_current)),
+        evidence_records=count(select(func.count()).select_from(current_records(case_id).subquery())),
         findings=count(findings_q),
         potential_contradictions=count(findings_q.where(Finding.status == "potential_contradiction")),
         findings_pending_review=count(findings_q.where(Finding.review_status == "pending")),

@@ -186,7 +186,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     locations = list(db.scalars(select(Location).where(Location.case_id == case.id)))
     statements = list(db.scalars(select(Statement).where(Statement.case_id == case.id).order_by(Statement.created_at)))
     claims = list(db.scalars(select(Claim).where(Claim.case_id == case.id).order_by(Claim.claim_code)))
-    items = list(db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id).order_by(EvidenceItem.evidence_code)))
+    items = list(db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.is_current).order_by(EvidenceItem.evidence_code)))
     run, findings = analysis.case_findings(db, case)
     details = [analysis.finding_detail(db, f) for f in findings]
     W = A4[0] - 36 * mm
@@ -306,7 +306,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     for i in items:
         period = f"{fmt_local(i.earliest_timestamp, tz, seconds=False)} – {fmt_local(i.latest_timestamp, tz, with_date=False, seconds=False)}" if i.earliest_timestamp else "—"
         rows.append([Paragraph(t(x), s["cell"]) for x in [
-            i.evidence_code, f"{i.title}\n{i.original_filename}", i.category, f"{i.record_count} ({i.processing_status})",
+            i.label, f"{i.title}\n{i.original_filename}", i.category, f"{i.record_count} ({i.processing_status})",
             period, i.sha256[:24] + "…",
         ]])
     story.append(_table(rows, [W * 0.08, W * 0.28, W * 0.1, W * 0.14, W * 0.2, W * 0.2]))

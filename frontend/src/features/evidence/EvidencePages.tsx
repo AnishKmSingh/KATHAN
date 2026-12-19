@@ -8,7 +8,9 @@ import { atLeast } from '@/lib/access'
 import { api } from '@/lib/api'
 import { CATEGORY_LABEL } from '@/lib/labels'
 import type { CaseSummary, EvidenceItem } from '@/types/api'
-import { CATEGORIES, EvidenceSheet, EvidenceTable, UploadEvidenceDialog } from './components'
+import { EvidenceSheet, EvidenceTable, UploadEvidenceDialog } from './components'
+import { CATEGORIES } from './constants'
+import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
 
 function Filters({ q, setQ, category, setCategory, children }: { q: string; setQ: (v: string) => void; category: string; setCategory: (v: string) => void; children?: ReactNode }) {
   return (
@@ -30,6 +32,17 @@ function Filters({ q, setQ, category, setCategory, children }: { q: string; setQ
   )
 }
 
+/** The Edit button of a table row opens the editor directly, without the side panel. */
+function useRowEditor(tz: (item: EvidenceItem) => string, onSaved: () => void) {
+  const [state, setState] = useState<{ item: EvidenceItem; mode: EditorMode } | null>(null)
+  return {
+    editing: (item: EvidenceItem) => setState({ item, mode: 'edit' }),
+    editor: state && (
+      <EvidenceEditor item={state.item} tz={tz(state.item)} mode={state.mode} onMode={(mode) => setState({ ...state, mode })} onClose={() => setState(null)} onSaved={onSaved} />
+    ),
+  }
+}
+
 export function EvidenceVaultPage() {
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
@@ -41,6 +54,11 @@ export function EvidenceVaultPage() {
     [q, category, caseId],
   )
   const tzFor = (id: string) => cases.data?.find((c) => c.id === id)?.timezone ?? 'UTC'
+  const { editing, editor } = useRowEditor((i) => tzFor(i.case_id), () => void reload())
+  const canEdit = (i: EvidenceItem) => {
+    const c = cases.data?.find((x) => x.id === i.case_id)
+    return !!c && atLeast(c, 'analyst')
+  }
   return (
     <>
       <PageHeader
@@ -63,10 +81,11 @@ export function EvidenceVaultPage() {
       {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence found">Upload GPS, call, Wi-Fi, device-activity or CCTV records.</EmptyState>}
       {data && data.length > 0 && (
         <Card className="scroll-thin overflow-x-auto">
-          <EvidenceTable items={data} tz={(i) => tzFor(i.case_id)} showCase onOpen={setOpen} />
+          <EvidenceTable items={data} tz={(i) => tzFor(i.case_id)} showCase onOpen={setOpen} canEdit={canEdit} onEdit={editing} />
         </Card>
       )}
-      <EvidenceSheet itemId={open?.id ?? null} tz={open ? tzFor(open.case_id) : 'UTC'} onClose={() => setOpen(null)} />
+      <EvidenceSheet itemId={open?.id ?? null} tz={open ? tzFor(open.case_id) : 'UTC'} onClose={() => setOpen(null)} canEdit={!!open && canEdit(open)} onChanged={reload} />
+      {editor}
     </>
   )
 }
@@ -76,22 +95,25 @@ export function EvidenceTab() {
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
   const [open, setOpen] = useState<string | null>(null)
+  const canEdit = atLeast(c, 'analyst')
   const { data, error, loading, reload } = useApi(
     () => api.get<EvidenceItem[]>(`/cases/${c.id}/evidence`, { params: { q: q || undefined, category: category || undefined } }).then((r) => r.data),
     [c.id, q, category],
   )
+  const changed = () => {
+    void reload()
+    void reloadCase()
+  }
+  const { editing, editor } = useRowEditor(() => c.timezone, changed)
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">Imported digital records. These are source data, kept separate from any system interpretation.</p>
-        {atLeast(c, 'analyst') && (
+        {canEdit && (
           <UploadEvidenceDialog
             caseId={c.id}
             tz={c.timezone}
-            onUploaded={() => {
-              void reload()
-              void reloadCase()
-            }}
+            onUploaded={changed}
           />
         )}
       </div>
@@ -101,10 +123,11 @@ export function EvidenceTab() {
       {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence in this case">Upload CSV or JSON records to correlate them with claims.</EmptyState>}
       {data && data.length > 0 && (
         <Card className="scroll-thin overflow-x-auto">
-          <EvidenceTable items={data} tz={c.timezone} onOpen={(i) => setOpen(i.id)} />
+          <EvidenceTable items={data} tz={c.timezone} onOpen={(i) => setOpen(i.id)} canEdit={() => canEdit} onEdit={canEdit ? editing : undefined} />
         </Card>
       )}
-      <EvidenceSheet itemId={open} tz={c.timezone} onClose={() => setOpen(null)} />
+      <EvidenceSheet itemId={open} tz={c.timezone} onClose={() => setOpen(null)} canEdit={canEdit} onChanged={changed} />
+      {editor}
     </div>
   )
 }

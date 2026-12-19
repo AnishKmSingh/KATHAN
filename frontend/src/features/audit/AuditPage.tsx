@@ -11,6 +11,7 @@ import {
   LogOut,
   Pencil,
   Play,
+  Replace,
   Scale,
   Search,
   ShieldCheck,
@@ -66,7 +67,7 @@ export function ActivityList({ entries, showCase, tz = 'Asia/Kolkata' }: { entri
     <ol className="divide-y divide-line">
       {entries.map((e) => {
         const group = e.action.split('.')[0]
-        const Icon = GONE.includes(e.action) ? Trash2 : e.action === 'evidence.integrity_checked' ? ShieldCheck : e.action === 'evidence.viewed' ? Eye : e.action === 'evidence.downloaded' ? Download : e.action === 'user.login' ? LogIn : e.action === 'user.logout' ? LogOut : ACTION_ICON[group] ?? History
+        const Icon = GONE.includes(e.action) ? Trash2 : e.action === 'evidence.integrity_checked' ? ShieldCheck : e.action === 'evidence.edited' ? Pencil : e.action === 'evidence.superseded' ? Replace : e.action === 'evidence.viewed' ? Eye : e.action === 'evidence.downloaded' ? Download : e.action === 'user.login' ? LogIn : e.action === 'user.logout' ? LogOut : ACTION_ICON[group] ?? History
         return (
           <li key={e.id} className="flex items-start gap-3 px-4 py-2.5">
             <div className="mt-0.5 rounded-md bg-subtle p-1.5 text-muted">

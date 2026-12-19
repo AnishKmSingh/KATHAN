@@ -32,7 +32,7 @@ def record_with_source(record: EvidenceRecord, item: EvidenceItem) -> RecordWith
     base = RecordWithSource.model_validate(
         {
             **{k: getattr(record, k) for k in RecordWithSource.model_fields if hasattr(record, k)},
-            "evidence_code": item.evidence_code,
+            "evidence_code": item.label,
             "evidence_title": item.title,
             "evidence_category": item.category,
             "original_filename": item.original_filename,

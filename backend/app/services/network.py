@@ -63,7 +63,8 @@ def build_network(db: Session, case: Case) -> NetworkOut:
 
     statements = list(db.scalars(select(Statement).where(Statement.case_id == case.id)))
     for st in statements:
-        sid = node(f"statement:{st.id}", "statement", st.title, st.source_type.upper(), statement_id=st.id)
+        sid = node(f"statement:{st.id}", "statement", st.title, st.source_type.upper(), statement_id=st.id,
+                   source_type=st.source_type, filename=st.original_filename or "")
         if st.person_id:
             edge(f"person:{st.person_id}", sid, "made", "investigator_confirmed", "Statement attributed to this person by the investigator.")
 
@@ -98,6 +99,7 @@ def build_network(db: Session, case: Case) -> NetworkOut:
             nodes[f"claim:{f.claim_id}"].data.update(
                 finding_id=f.id, finding_code=f.finding_code, finding_status=f.status,
                 finding_review_status=f.review_status, finding_explanation=f.explanation,
+                finding_uncertainty=f.uncertainty, finding_limitations="\n".join(f.limitations),
             )
             for link in f.evidence_links:
                 r = db.get(EvidenceRecord, link.evidence_record_id)
@@ -105,8 +107,8 @@ def build_network(db: Session, case: Case) -> NetworkOut:
                     continue
                 item = items[r.evidence_item_id]
                 rid = node(
-                    f"record:{r.id}", "evidence", f"{item.evidence_code} row {r.row_index}", describe_record(r),
-                    record_id=r.id, evidence_item_id=item.id, category=item.category,
+                    f"record:{r.id}", "evidence", f"{item.label} row {r.row_index}", describe_record(r),
+                    record_id=r.id, evidence_item_id=item.id, category=item.category, filename=item.original_filename,
                     timestamp=fmt_local(r.timestamp, case.timezone),
                 )
                 accepted = f.review_status == "accepted"
@@ -122,12 +124,12 @@ def build_network(db: Session, case: Case) -> NetworkOut:
                 # record -> device / phone / place (directly recorded or distance-derived)
                 if r.device_id:
                     did = device_owner.get(r.device_id.lower()) or node(f"device:{r.device_id.lower()}", "device", r.device_id, "Device")
-                    edge(rid, did, "recorded device", "recorded", f"Device ID present in {item.evidence_code}, row {r.row_index}.")
+                    edge(rid, did, "recorded device", "recorded", f"Device ID present in {item.label}, row {r.row_index}.")
                 for num, lbl in ((r.phone_from, "from number"), (r.phone_to, "to number")):
                     key = phone_key(num)
                     if key:
                         nid = phone_owner.get(key) or node(f"phone:{key}", "phone", num or key, "Phone number")
-                        edge(rid, nid, lbl, "recorded", f"Number present in {item.evidence_code}, row {r.row_index}.")
+                        edge(rid, nid, lbl, "recorded", f"Number present in {item.label}, row {r.row_index}.")
                 for loc in locations:
                     d = distance_to(r, loc)
                     if d is not None and d <= loc.radius_m + (r.accuracy_m or 0) + 50:

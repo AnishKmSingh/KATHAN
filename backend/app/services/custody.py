@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 from app.core.errors import NotFoundError
 from app.db.base import utcnow
 from app.models import AuditLog, EvidenceItem, User
-from app.schemas.evidence import CustodyEvent, CustodyOut
+from app.schemas.evidence import CustodyEvent, CustodyOut, EvidenceVersion, FieldChange
 from app.services import audit, storage
+from app.services import evidence as evidence_svc
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +25,9 @@ UPLOADED = "evidence.uploaded"
 VIEWED = "evidence.viewed"
 DOWNLOADED = "evidence.downloaded"
 CHECKED = "evidence.integrity_checked"
-CUSTODY_ACTIONS = (UPLOADED, VIEWED, DOWNLOADED, CHECKED)
+EDITED = "evidence.edited"
+SUPERSEDED = "evidence.superseded"
+CUSTODY_ACTIONS = (UPLOADED, VIEWED, DOWNLOADED, CHECKED, EDITED, SUPERSEDED)
 
 # Reopening the same item within this time is one viewing, not several.
 VIEW_WINDOW = timedelta(minutes=15)
@@ -52,7 +55,7 @@ def record_view(db: Session, item: EvidenceItem, user: User) -> None:
         .limit(1)
     )
     if not seen:
-        _record(db, item, user, VIEWED, f"Viewed evidence {item.evidence_code}", "opened")
+        _record(db, item, user, VIEWED, f"Viewed evidence {item.label}", "opened")
     db.commit()
 
 
@@ -64,12 +67,12 @@ def open_for_download(db: Session, item: EvidenceItem, user: User) -> Path:
             pass
     except (NotFoundError, OSError) as exc:
         _record(
-            db, item, user, DOWNLOADED, f"Download of evidence {item.evidence_code} failed: the stored file is unavailable",
+            db, item, user, DOWNLOADED, f"Download of evidence {item.label} failed: the stored file is unavailable",
             "failed", reason="The stored original file could not be opened.",
         )
         db.commit()
         raise NotFoundError("Stored file not found.") from exc
-    _record(db, item, user, DOWNLOADED, f"Downloaded the original file of evidence {item.evidence_code}", "file_sent")
+    _record(db, item, user, DOWNLOADED, f"Downloaded the original file of evidence {item.label}", "file_sent")
     db.commit()
     return path
 
@@ -100,7 +103,7 @@ def verify(db: Session, item: EvidenceItem, user: User) -> None:
         # VERIFIED only here: the whole file was read and its hash is the recorded one.
         result = "verified" if calculated == item.sha256 else "mismatch"
         outcome = "matches the hash recorded at upload" if result == "verified" else "MISMATCH, the file differs from the hash recorded at upload"
-    _record(db, item, user, CHECKED, f"Integrity check of evidence {item.evidence_code}: {outcome}", result, **hashes)
+    _record(db, item, user, CHECKED, f"Integrity check of evidence {item.label}: {outcome}", result, **hashes)
     db.commit()
 
 
@@ -128,6 +131,10 @@ def history(db: Session, item: EvidenceItem) -> CustodyOut:
             # Uploads are only logged once the file has been stored and hashed.
             result="stored" if a.action == UPLOADED else a.details.get("result", "unknown"),
             reason=a.details.get("reason"),
+            changes=[
+                FieldChange(field=k, before=v, after=(a.details.get("after") or {}).get(k))
+                for k, v in (a.details.get("before") or {}).items()
+            ],
             sha256=a.details.get("sha256") if a.action == UPLOADED else a.details.get("calculated_sha256"),
         )
         for a, badge_id in rows
@@ -140,3 +147,30 @@ def history(db: Session, item: EvidenceItem) -> CustodyOut:
         tracked_from_upload=any(a.action == UPLOADED and a.details.get("custody_tracked") is True for a, _ in rows),
         events=events,
     )
+
+
+def version_list(db: Session, item: EvidenceItem) -> list[EvidenceVersion]:
+    """Every version, newest first, with who replaced it and why (from its custody history)."""
+    items = evidence_svc.versions(db, item)
+    replaced = {
+        a.entity_id: a
+        for a in db.scalars(
+            select(AuditLog).where(
+                AuditLog.case_id == item.case_id, AuditLog.entity_type == "evidence", AuditLog.action == SUPERSEDED,
+                AuditLog.entity_id.in_([i.id for i in items]),
+            )
+        )
+    }
+    out = []
+    for i in items:
+        uploader = db.get(User, i.uploaded_by_id) if i.uploaded_by_id else None
+        a = replaced.get(i.id)
+        out.append(
+            EvidenceVersion(
+                id=i.id, version=i.version, is_current=i.is_current, original_filename=i.original_filename, category=i.category,
+                file_size=i.file_size, sha256=i.sha256, uploaded_at=i.created_at, uploaded_by_name=uploader.full_name if uploader else None,
+                replaced_at=a.created_at if a else None, replaced_by_name=a.actor_name if a else None,
+                replaced_reason=a.details.get("reason") if a else None,
+            )
+        )
+    return out

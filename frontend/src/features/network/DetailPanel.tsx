@@ -8,7 +8,7 @@ import { Badge } from '@/components/ui/primitives'
 import type { EvidenceMap, MapLink } from '@/lib/evidenceMap'
 import { CATEGORY_LABEL, EVENT_TYPE_LABEL, FINDING_STATUS, PERSON_ROLE, methodInfo } from '@/lib/labels'
 import type { FindingStatus, NetworkNode, ReviewStatus } from '@/types/api'
-import { BASIS } from './basis'
+import { BASIS, statementKind } from './basis'
 import { BasisTag, RelationBadge } from './parts'
 
 const ROLE_TONE = Object.fromEntries(Object.values(PERSON_ROLE).map((r) => [r.label, r.tone]))
@@ -28,7 +28,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** Each relationship with the reason it is shown. The reasons come from the stored relationship, word for word. */
-function Relations({ rows, onSelect }: { rows: { link: MapLink; other: NetworkNode }[]; onSelect: (id: string) => void }) {
+function Relations({ rows, onSelect, source }: { rows: { link: MapLink; other: NetworkNode }[]; onSelect: (id: string) => void; source: (n: NetworkNode) => ReactNode }) {
   const [all, setAll] = useState(false)
   return (
     <ul className="space-y-3">
@@ -42,11 +42,14 @@ function Relations({ rows, onSelect }: { rows: { link: MapLink; other: NetworkNo
             <RelationBadge status={link.status} />
             <BasisTag basis={link.basis} />
           </div>
+          {(other.data.timestamp || other.data.filename) && <p className="mt-0.5 break-all text-xs text-muted">{[other.data.timestamp, other.data.filename].filter(Boolean).join(' · ')}</p>}
           {link.edges.map((e) => (
             <p key={e.id} className="mt-1 break-words text-xs text-ink-2">
+              <span className="text-muted">Why: </span>
               {e.basis_detail}
             </p>
           ))}
+          <div className="mt-1 empty:hidden">{source(other)}</div>
         </li>
       ))}
       {!all && rows.length > 6 && (
@@ -89,14 +92,15 @@ function Attributes({ map, node }: { map: EvidenceMap; node: NetworkNode }) {
   )
 }
 
-export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, onInspect }: {
+export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, source }: {
   map: EvidenceMap
   node: NetworkNode
   caseId: string
   analysed: boolean
   onSelect: (id: string) => void
   onClose: () => void
-  onInspect: (recordId: string) => void
+  /** The View Source action of a statement or record. */
+  source: (node: NetworkNode) => ReactNode
 }) {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -111,7 +115,7 @@ export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, on
   const group = (heading: string, list: ReturnType<typeof rows>) =>
     list.length > 0 && (
       <Section key={`${node.id}-${heading}`} title={heading}>
-        <Relations rows={list} onSelect={onSelect} />
+        <Relations rows={list} onSelect={onSelect} source={source} />
       </Section>
     )
   const d = node.data
@@ -162,7 +166,7 @@ export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, on
               items={[
                 ['Type', EVENT_TYPE_LABEL[d.event_type] ?? d.event_type],
                 ['Extracted by', methodInfo(d.method).label],
-                ['Claim review', CLAIM_REVIEW[d.review_status] ?? d.review_status],
+                ['Investigator review', CLAIM_REVIEW[d.review_status] ?? d.review_status],
               ]}
             />
             <Section title="What the analysis found">
@@ -183,8 +187,22 @@ export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, on
                 </p>
               )}
             </Section>
+            {(d.finding_uncertainty || d.finding_limitations) && (
+              <Section title="Uncertainty and limitations">
+                <div className="space-y-1.5 text-[13px] leading-relaxed text-ink-2">
+                  {d.finding_uncertainty && <p>{d.finding_uncertainty}</p>}
+                  {d.finding_limitations && (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {d.finding_limitations.split('\n').map((l) => (
+                        <li key={l}>{l}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </Section>
+            )}
+            {group('Related digital evidence', rows(mine(map.claimItem), 'evidence'))}
             {group('Original statement', rows(mine(map.claimItem), 'statement'))}
-            {group('Related records', rows(mine(map.claimItem), 'evidence'))}
             {group('People', rows(mine(map.personClaim)))}
             <Attributes map={map} node={node} />
             <Link to={`/cases/${caseId}/claims`} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand hover:underline">
@@ -199,10 +217,8 @@ export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, on
               <p className="text-xs text-muted">{CATEGORY_LABEL[d.category] ?? 'Record'}</p>
               <h3 className="mt-1 break-words text-[15px] font-semibold leading-snug text-ink">{node.sublabel}</h3>
             </div>
-            <KeyValue items={[['Source', <span key="s" className="font-mono text-xs">{node.label}</span>], ['Timestamp', d.timestamp || 'Not recorded']]} />
-            <Button size="sm" variant="secondary" onClick={() => onInspect(d.record_id)}>
-              <ExternalLink /> Inspect source record
-            </Button>
+            <KeyValue items={[['Source', <span key="s" className="font-mono text-xs">{node.label}</span>], ['File', <span key="f" className="break-all">{d.filename}</span>], ['Timestamp', d.timestamp || 'Not recorded']]} />
+            {source(node)}
             {group('Claims', rows(mine(map.claimItem)))}
             {group('People', rows(mine(map.personItem)))}
             <Attributes map={map} node={node} />
@@ -212,12 +228,11 @@ export function DetailPanel({ map, node, caseId, analysed, onSelect, onClose, on
         {node.type === 'statement' && (
           <>
             <div className="pr-8">
-              <p className="text-xs text-muted">Statement · {node.sublabel}</p>
+              <p className="text-xs text-muted">{statementKind(d.source_type).label}</p>
               <h3 className="mt-1 break-words text-[15px] font-semibold leading-snug text-ink">{node.label}</h3>
             </div>
-            <Link to={`/cases/${caseId}/statements?id=${d.statement_id}`} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand hover:underline">
-              <ExternalLink className="size-3.5" /> Open statement
-            </Link>
+            {d.filename && <p className="break-all text-[13px] text-muted">{d.filename}</p>}
+            {source(node)}
             {group('Made by', rows(mine(map.personItem)))}
             {group('Claims from this statement', rows(mine(map.claimItem)))}
           </>

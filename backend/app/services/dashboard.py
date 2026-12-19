@@ -57,7 +57,7 @@ def _evidence_distribution(db: Session, case_ids) -> dict[str, int]:  # noqa: AN
     out = dict.fromkeys(EVIDENCE_KINDS, 0)
     rows = db.execute(
         select(EvidenceItem.category, EvidenceItem.processing_status, func.count(EvidenceItem.id))
-        .where(EvidenceItem.case_id.in_(case_ids))
+        .where(EvidenceItem.case_id.in_(case_ids), EvidenceItem.is_current)
         .group_by(EvidenceItem.category, EvidenceItem.processing_status)
     )
     for category, processing, n in rows:
@@ -112,8 +112,8 @@ def build_dashboard(db: Session, user: User) -> DashboardOut:
         total_cases=len(mine),
         active_cases=sum(1 for c in cases if c.status == "active"),
         cases_awaiting_review=awaiting_review,
-        evidence_items=count(EvidenceItem),
-        evidence_records=count(EvidenceRecord),
+        evidence_items=count(EvidenceItem, EvidenceItem.is_current),
+        evidence_records=count(EvidenceRecord, EvidenceRecord.item.has(EvidenceItem.is_current)),
         statements_processed=count(Statement, Statement.extraction_status == "completed"),
         statements_total=count(Statement),
         claims_extracted=count(Claim, Claim.review_status != "rejected"),

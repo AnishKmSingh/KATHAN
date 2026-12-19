@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, CreatedAtMixin, IdMixin
@@ -11,9 +11,14 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
     """An uploaded evidence file. The original bytes are stored once and never modified."""
 
     __tablename__ = "evidence_items"
+    __table_args__ = (UniqueConstraint("case_id", "evidence_code", "version"),)
 
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
-    evidence_code: Mapped[str] = mapped_column(String(20))  # e.g. EV-001 (unique within case)
+    evidence_code: Mapped[str] = mapped_column(String(20))  # e.g. EV-001 (one item; its versions share it)
+    # Replacing a file adds a row with the next version. The earlier row, its file, hash, records and
+    # custody history stay exactly as they were; it is only no longer current.
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     category: Mapped[str] = mapped_column(String(30), index=True)  # gps | call | wifi | device | cctv | video | other
     title: Mapped[str] = mapped_column(String(255))
     source_description: Mapped[str] = mapped_column(Text, default="")
@@ -32,6 +37,9 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
     rejected_row_count: Mapped[int] = mapped_column(Integer, default=0)
     earliest_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     latest_timestamp: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Entered by an investigator; the two above are read from the file and are what the analysis uses.
+    period_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     text_preview: Mapped[str | None] = mapped_column(Text)
 
     # Optional details of a video recording, as entered by the investigator.
@@ -45,6 +53,13 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
     records: Mapped[list["EvidenceRecord"]] = relationship(
         back_populates="item", cascade="all, delete-orphan", order_by="EvidenceRecord.row_index"
     )
+
+    @property
+    def label(self) -> str:
+        """The code as cited elsewhere. Findings made before a replacement still cite the earlier version."""
+        if not self.is_current:
+            return f"{self.evidence_code} v{self.version} (replaced)"
+        return self.evidence_code if self.version == 1 else f"{self.evidence_code} v{self.version}"
 
 
 class EvidenceRecord(IdMixin, Base):
