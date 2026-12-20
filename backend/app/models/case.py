@@ -11,7 +11,6 @@ class Case(IdMixin, CreatedAtMixin, Base):
     """An investigation. Every other entity belongs to exactly one case."""
 
     __tablename__ = "cases"
-    __table_args__ = (CheckConstraint("visibility IN ('private', 'verified')", name="visibility"),)
 
     case_number: Mapped[str] = mapped_column(String(50), unique=True, index=True)
     title: Mapped[str] = mapped_column(String(255))
@@ -28,9 +27,7 @@ class Case(IdMixin, CreatedAtMixin, Base):
     location: Mapped[str | None] = mapped_column(String(255))
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
-    # private = members only | verified = every verified investigator may also read it. See services/access.py.
-    visibility: Mapped[str] = mapped_column(String(20), default="private", server_default="private")
-    # Who created the case (history). It never decides access.
+    # Who created the case (history). Access is decided by CaseMember, never by this column.
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -45,7 +42,7 @@ class Case(IdMixin, CreatedAtMixin, Base):
 
 
 class CaseMember(IdMixin, CreatedAtMixin, Base):
-    """An investigator's access to a case. Without a row here, only a verified investigator can see it, and only if it is shared."""
+    """An investigator's access to a case. Without a row here, an investigator cannot see the case."""
 
     __tablename__ = "case_members"
     __table_args__ = (

@@ -1,7 +1,7 @@
 import { Bot, Cpu, KeyRound, LockKeyhole, Mail, Mic, ShieldCheck, UserRound } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { ErrorState, KeyValue, LoadingBlock, PageHeader, Spinner, VerifiedBadge } from '@/components/common'
+import { ErrorState, KeyValue, LoadingBlock, PageHeader, Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Badge, Card, CardHeader, Field } from '@/components/ui/primitives'
@@ -88,7 +88,7 @@ export function SettingsPage() {
               {user && (
                 <KeyValue
                   items={[
-                    ['Name', user.is_verified ? <span className="flex flex-wrap items-center gap-2">{user.full_name} <VerifiedBadge /></span> : user.full_name],
+                    ['Name', user.full_name],
                     ['Email', user.email],
                     ['Role', user.role],
                     ['Investigator ID', user.badge_id ?? '—'],

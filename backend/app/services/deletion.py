@@ -68,7 +68,7 @@ def mistake_blockers(db: Session, case: Case) -> list[str]:
     if case.hold_type:
         out.append(f"{HOLD_LABELS[case.hold_type]} in place: {case.hold_reason}. The records must be kept until it is released.")
     members = db.scalar(select(func.count(CaseMember.id)).where(CaseMember.case_id == case.id)) or 0
-    shared = db.scalar(select(AuditLog.id).where(AuditLog.case_id == case.id, AuditLog.action.in_(("access.added", "access.owner_transferred", "access.visibility_changed"))).limit(1))
+    shared = db.scalar(select(AuditLog.id).where(AuditLog.case_id == case.id, AuditLog.action.in_(("access.added", "access.owner_transferred"))).limit(1))
     if members > 1 or shared:
         out.append("The case has been shared with another investigator.")
     if db.scalar(select(Report.id).where(Report.case_id == case.id).limit(1)):

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, text
+from sqlalchemy import Boolean, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedAtMixin, IdMixin
@@ -21,8 +21,6 @@ class User(IdMixin, CreatedAtMixin, Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # password sign-in paused until
     # Goes up when the password is changed or reset: sessions with an older number are refused.
     session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    # Checked by a server administrator (app/verify_investigator.py). Signing up never sets it.
-    is_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

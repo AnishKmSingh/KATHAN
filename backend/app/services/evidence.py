@@ -81,11 +81,9 @@ def get_record(db: Session, record_id: str, user: User, role: str = "viewer") ->
 def list_items(
     db: Session, user: User, case_id: str | None = None, category: str | None = None, q: str | None = None
 ) -> list[EvidenceItem]:
-    stmt = select(EvidenceItem).where(EvidenceItem.is_current).order_by(EvidenceItem.created_at.desc())
+    stmt = select(EvidenceItem).where(EvidenceItem.case_id.in_(access.member_case_ids(user)), EvidenceItem.is_current).order_by(EvidenceItem.created_at.desc())
     if case_id:
-        stmt = stmt.where(EvidenceItem.case_id == case_id, access.readable(EvidenceItem.case_id, user))
-    else:
-        stmt = stmt.where(EvidenceItem.case_id.in_(access.member_case_ids(user)))
+        stmt = stmt.where(EvidenceItem.case_id == case_id)
     if category:
         stmt = stmt.where(EvidenceItem.category == category)
     if q:

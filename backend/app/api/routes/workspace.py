@@ -77,7 +77,7 @@ def audit_log(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> AuditPage:
-    stmt = select(AuditLog).where(access.visible_audit(user, case_id))
+    stmt = select(AuditLog).where(access.visible_audit(user))
     if case_id:
         stmt = stmt.where(AuditLog.case_id == case_id)
     if action:

@@ -1,7 +1,7 @@
 import { Crown, Lock, Trash2, UserRoundPlus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { ErrorState, LoadingBlock, Spinner, VerifiedBadge } from '@/components/common'
+import { ErrorState, LoadingBlock, Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Badge, Card, CardHeader, Field, Input, NativeSelect } from '@/components/ui/primitives'
@@ -10,7 +10,7 @@ import { useAction, useApi } from '@/hooks/useApi'
 import { ASSIGNABLE_ROLES, atLeast, ROLE_INFO } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { formatDate } from '@/lib/format'
-import type { CaseDetail, CaseMember, CaseRole, CaseVisibility } from '@/types/api'
+import type { CaseMember, CaseRole } from '@/types/api'
 import { useCase } from './CaseLayout'
 import { PasswordConfirmDialog } from './PasswordConfirmDialog'
 
@@ -66,66 +66,6 @@ function AddInvestigator({ caseId, onAdded }: { caseId: string; onAdded: () => P
   )
 }
 
-const VISIBILITY: Record<CaseVisibility, { label: string; description: string }> = {
-  private: { label: 'Private', description: 'Only the people listed below can open this case.' },
-  verified: { label: 'All verified investigators', description: 'Every verified investigator can also open this case and read everything in it, but not change it.' },
-}
-
-function Visibility({ c, owner, onChanged }: { c: CaseDetail; owner: boolean; onChanged: () => Promise<void> }) {
-  const [next, setNext] = useState<CaseVisibility | null>(null)
-  const { busy, run } = useAction()
-  const save = () =>
-    run(async () => {
-      try {
-        await api.post(`/cases/${c.id}/visibility`, { visibility: next, confirm: true })
-        toast.success(next === 'verified' ? 'Shared with all verified investigators' : 'The case is private again')
-      } catch (e) {
-        toast.error(errorMessage(e))
-      }
-      setNext(null)
-      await onChanged()
-    })
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line p-4">
-      <div className="min-w-0 flex-1 basis-56">
-        <p className="text-sm font-semibold text-ink">Who can open this case</p>
-        <p className="mt-0.5 text-xs text-muted">{VISIBILITY[c.visibility].description}</p>
-      </div>
-      {owner ? (
-        <NativeSelect className="w-56" aria-label="Who can open this case" value={c.visibility} disabled={busy} onChange={(e) => setNext(e.target.value as CaseVisibility)}>
-          {(['private', 'verified'] as const).map((v) => (
-            <option key={v} value={v}>
-              {VISIBILITY[v].label}
-            </option>
-          ))}
-        </NativeSelect>
-      ) : (
-        <Badge className="bg-subtle text-ink-2">{VISIBILITY[c.visibility].label}</Badge>
-      )}
-      <Dialog open={!!next} onOpenChange={(o) => !o && setNext(null)}>
-        <DialogContent title={next === 'private' ? 'Make this case private?' : 'Share with all verified investigators?'} description={`${c.title} · ${c.case_number}`}>
-          {next === 'private' ? (
-            <p className="text-[13.5px] leading-relaxed text-ink-2">Verified investigators who are not listed here will immediately lose access, including to videos they have open. The people listed keep theirs.</p>
-          ) : (
-            <div className="space-y-3 text-[13.5px] leading-relaxed text-ink-2">
-              <p className="rounded-md bg-warn-soft px-3.5 py-2.5 text-warn">The details of victims and witnesses will become visible to every verified investigator: names, phone numbers, photographs, statements and recordings.</p>
-              <p>They can read and download everything in the case, including evidence and reports, but cannot change anything. You can make the case private again at any time, but files already downloaded stay with them.</p>
-            </div>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setNext(null)}>
-              Cancel
-            </Button>
-            <Button disabled={busy} onClick={() => void save()}>
-              {busy && <Spinner />} {next === 'private' ? 'Make private' : 'Share case'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
-
 export function AccessTab() {
   const { caseData: c, reloadCase } = useCase()
   const { user } = useAuth()
@@ -167,11 +107,10 @@ export function AccessTab() {
             c.is_synthetic
               ? 'This fictional demonstration case is shared with every investigator.'
               : owner
-                ? 'Choose who can open this case and what they can do.'
+                ? 'Only the people listed here can open this case.'
                 : 'Only the owner of the case can change who has access.'
           }
         />
-        {!c.is_synthetic && <Visibility c={c} owner={owner} onChanged={reloadCase} />}
         {owner && !c.is_synthetic && <AddInvestigator caseId={c.id} onAdded={reload} />}
         {error && <div className="p-4"><ErrorState message={error} onRetry={reload} /></div>}
         {loading && !data && <div className="p-4"><LoadingBlock rows={2} /></div>}
@@ -182,8 +121,8 @@ export function AccessTab() {
               return (
                 <li key={m.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
                   <div className="min-w-0 flex-1 basis-56">
-                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-ink">
-                      {m.full_name} {m.is_verified && <VerifiedBadge />} {m.user_id === user?.id && <span className="font-normal text-muted">(you)</span>}
+                    <p className="text-sm font-semibold text-ink">
+                      {m.full_name} {m.user_id === user?.id && <span className="font-normal text-muted">(you)</span>}
                     </p>
                     <p className="mt-0.5 break-words text-xs text-muted">
                       {[m.investigator_id, m.email].filter(Boolean).join(' · ')}
@@ -253,10 +192,7 @@ export function AccessTab() {
         {removing && (
           <DialogContent title={`Remove ${removing.full_name}?`}>
             <p className="text-[13.5px] leading-relaxed text-ink-2">
-              {c.visibility === 'verified' && removing.is_verified
-                ? `They can no longer work in ${c.case_number}, but can still read it, because it is shared with all verified investigators.`
-                : `They will immediately lose access to ${c.case_number} and all its statements, evidence and reports.`}{' '}
-              Work they have already done stays in the case.
+              They will immediately lose access to {c.case_number} and all its statements, evidence and reports. Work they have already done stays in the case.
             </p>
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setRemoving(null)}>

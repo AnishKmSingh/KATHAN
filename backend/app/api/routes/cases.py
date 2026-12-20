@@ -16,7 +16,6 @@ from app.schemas.cases import (
     CaseTitleMatch,
     CaseUpdate,
     CaseUrgency,
-    CaseVisibilityChange,
     DeletionCheck,
     DeletionConfirm,
     DeletionVerified,
@@ -59,12 +58,9 @@ def categories(_user: CurrentUser) -> list[str]:
 
 
 @router.get("/cases", response_model=list[CaseSummary])
-def list_cases(
-    db: DB, user: CurrentUser, q: str | None = None, status_: str | None = Query(None, alias="status"), shared: bool = False
-) -> list[CaseSummary]:
-    """The investigator's own cases, or with shared=true those shared with all verified investigators."""
+def list_cases(db: DB, user: CurrentUser, q: str | None = None, status_: str | None = Query(None, alias="status")) -> list[CaseSummary]:
     out = []
-    for case in svc.list_cases(db, user, q, status_, shared):
+    for case in svc.list_cases(db, user, q, status_):
         summary = CaseSummary.model_validate(case)
         summary.stats = svc.case_stats(db, case.id)
         summary.my_role = access.role_in(db, case.id, user)
@@ -74,7 +70,7 @@ def list_cases(
 
 @router.get("/cases/same-title", response_model=list[CaseTitleMatch])
 def same_title(title: str, db: DB, user: CurrentUser) -> list[CaseTitleMatch]:
-    """Cases the investigator can already open with this title, to warn before creating another one."""
+    """The investigator's cases with this title, to warn before creating another one."""
     return [CaseTitleMatch.model_validate(c) for c in svc.same_title(db, user, title)]
 
 
@@ -88,8 +84,7 @@ def create_case(data: CaseCreate, db: DB, user: CurrentUser) -> CaseDetail:
 
 @router.get("/cases/{case_id}", response_model=CaseDetail)
 def get_case(case: ViewCase, db: DB, user: CurrentUser) -> CaseDetail:
-    if access.member_role(db, case.id, user):  # a shared viewer does not change the members' "Last opened"
-        svc.touch_case(db, case)
+    svc.touch_case(db, case)
     return _detail(db, case, user)
 
 
@@ -232,19 +227,12 @@ def _member_out(db, member, member_user: User, viewer_is_owner: bool) -> MemberO
         user_id=member.user_id,
         full_name=member_user.full_name,
         investigator_id=member_user.badge_id,
-        is_verified=member_user.is_verified,
         email=member_user.email if viewer_is_owner else None,
         role=member.role,
         added_by_name=added_by.full_name if added_by else None,
         created_at=member.created_at,
         updated_at=member.updated_at,
     )
-
-
-@router.post("/cases/{case_id}/visibility", response_model=CaseDetail)
-def change_visibility(case: OwnedCase, data: CaseVisibilityChange, db: DB, user: CurrentUser) -> CaseDetail:
-    """Share the case, read-only, with all verified investigators, or make it private again."""
-    return _detail(db, access.set_visibility(db, case, user, data.visibility, data.confirm), user)
 
 
 @router.get("/cases/{case_id}/members", response_model=list[MemberOut])
@@ -279,6 +267,4 @@ def transfer_owner(case: OwnedCase, data: OwnerTransfer, db: DB, user: CurrentUs
 @router.delete("/cases/{case_id}/members/{member_id}", response_model=Message)
 def remove_member(case: OwnedCase, member_id: str, db: DB, user: CurrentUser) -> Message:
     removed = access.remove_member(db, case, user, member_id)
-    if access.role_in(db, case.id, removed):
-        return Message(message=f"{removed.full_name} is no longer a member, but can still view the case because it is shared with all verified investigators.")
     return Message(message=f"{removed.full_name} no longer has access.")

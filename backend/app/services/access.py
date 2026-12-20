@@ -8,17 +8,14 @@ Roles are ordered; each one includes everything the roles before it may do:
 
 An archived case is read-only for everyone until it is restored.
 
-The owner may share a case with all verified investigators (visibility "verified"). They may then read it
-as a viewer without being members. It stays out of their own lists and totals.
-
-Someone without access gets exactly the same answer as for an ID that does not exist,
+Someone who is not a member gets exactly the same answer as for an ID that does not exist,
 so a guessed ID reveals nothing. A member whose role is too low gets a 403.
 """
 
-from sqlalchemy import Select, false, func, or_, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationFailed
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.models import AuditLog, Case, CaseMember, User
 from app.services import audit
 
@@ -31,14 +28,6 @@ ARCHIVED_MESSAGE = "This case is archived and read-only. Restore it before makin
 
 
 def role_in(db: Session, case_id: str, user: User) -> str | None:
-    """The user's role: as a member or, in a case shared with verified investigators, as a viewer."""
-    role = member_role(db, case_id, user)
-    if role is None and db.scalar(shared_case_ids(user).where(Case.id == case_id)):
-        return "viewer"
-    return role
-
-
-def member_role(db: Session, case_id: str, user: User) -> str | None:
     return db.scalar(select(CaseMember.role).where(CaseMember.case_id == case_id, CaseMember.user_id == user.id))
 
 
@@ -67,72 +56,19 @@ def member_case_ids(user: User) -> Select[tuple[str]]:
     return select(CaseMember.case_id).where(CaseMember.user_id == user.id)
 
 
-def shared_case_ids(user: User) -> Select[tuple[str]]:
-    """Cases the user may only read because they are shared with all verified investigators."""
-    return select(Case.id).where(
-        Case.visibility == "verified" if user.is_verified else false(), Case.id.not_in(member_case_ids(user))
-    )
-
-
-def readable(column, user: User):  # noqa: ANN001, ANN201
-    """Condition: `column` is the ID of a case the user may open, as a member or because it is shared."""
-    return or_(column.in_(member_case_ids(user)), column.in_(shared_case_ids(user)))
-
-
 def unarchived_case_ids(user: User) -> Select[tuple[str]]:
     """The user's cases that are not archived: what they are working on."""
     return select(Case.id).where(Case.status != "archived", Case.id.in_(member_case_ids(user)))
 
 
-def visible_audit(user: User, case_id: str | None = None):  # noqa: ANN201
-    """Activity in the user's cases, in cases they permanently deleted, and their own account.
-
-    Activity in a shared case is only included when that case is asked for.
-    """
+def visible_audit(user: User):  # noqa: ANN201
+    """Activity in the user's cases, in cases they permanently deleted, and their own sign-ins."""
     erased_by_me = select(AuditLog.case_id).where(AuditLog.action == "case.erased", AuditLog.user_id == user.id)
     return or_(
-        readable(AuditLog.case_id, user) if case_id else AuditLog.case_id.in_(member_case_ids(user)),
+        AuditLog.case_id.in_(member_case_ids(user)),
         AuditLog.case_id.in_(erased_by_me),
         AuditLog.case_id.is_(None) & (AuditLog.user_id == user.id),
-        AuditLog.action.in_(("user.verified", "user.unverified")) & (AuditLog.entity_id == user.id),
     )
-
-
-# ---- visibility -------------------------------------------------------------
-
-
-def set_visibility(db: Session, case: Case, owner: User, visibility: str, confirm: bool) -> Case:
-    if case.is_synthetic:
-        raise ConflictError("The demonstration case is already shared with every investigator.")
-    db.refresh(case, with_for_update=True)
-    if visibility == case.visibility:
-        return case
-    if visibility == "verified" and not confirm:
-        raise ValidationFailed("Confirm that every verified investigator may see this case, including victims' and witnesses' details.")
-    before, case.visibility = case.visibility, visibility
-    audit.record(
-        db, action="access.visibility_changed", user=owner, case_id=case.id, entity_type="case", entity_id=case.id,
-        summary="Shared the case, read-only, with all verified investigators" if visibility == "verified" else "Made the case private",
-        details={"before": before, "after": visibility},
-    )
-    db.commit()
-    db.refresh(case)
-    return case
-
-
-def set_verified(db: Session, identifier: str, verified: bool) -> User:
-    """Server administrators only (see app/verify_investigator.py)."""
-    user = _find_investigator(db, identifier, active_only=verified)
-    if user.is_verified == verified:
-        raise ConflictError(f"{user.full_name} is {'already' if verified else 'not'} verified.")
-    user.is_verified = verified
-    audit.record(
-        db, action="user.verified" if verified else "user.unverified", user=None, entity_type="user", entity_id=user.id,
-        summary=f"Server administrator {'verified' if verified else 'removed the verified status of'} {_label(user)}",
-        details={"investigator_id": user.badge_id, "before": not verified, "after": verified},
-    )
-    db.commit()
-    return user
 
 
 # ---- membership -------------------------------------------------------------
@@ -161,10 +97,10 @@ def list_members(db: Session, case: Case, user: User) -> list[tuple[CaseMember, 
     return sorted(rows, key=lambda r: -ROLES.index(r[0].role))
 
 
-def _find_investigator(db: Session, identifier: str, active_only: bool = True) -> User:
+def _find_investigator(db: Session, identifier: str) -> User:
     ident = identifier.strip()
     match = User.email == ident.lower() if "@" in ident else func.upper(User.badge_id) == ident.upper()
-    user = db.scalar(select(User).where(match, User.is_active | (not active_only), User.is_demo.is_(False)))
+    user = db.scalar(select(User).where(match, User.is_active, User.is_demo.is_(False)))
     if user is None:
         raise NotFoundError("No registered investigator has that email or Investigator ID. They need to create an account first.")
     return user
@@ -187,7 +123,7 @@ def _label(user: User) -> str:
 
 def add_member(db: Session, case: Case, owner: User, identifier: str, role: str) -> tuple[CaseMember, User]:
     user = _find_investigator(db, identifier)
-    if member_role(db, case.id, user):
+    if role_in(db, case.id, user):
         raise ConflictError(f"{user.full_name} already has access to this case.")
     member = CaseMember(case_id=case.id, user_id=user.id, role=role, added_by_id=owner.id)
     db.add(member)

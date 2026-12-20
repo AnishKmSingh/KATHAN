@@ -4,7 +4,6 @@ import { Link } from 'react-router'
 import { CaseStatusBadge, EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge, UrgentBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Badge, Card, Input } from '@/components/ui/primitives'
-import { useAuth } from '@/features/auth/AuthContext'
 import { useApi } from '@/hooks/useApi'
 import { atLeast, ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
@@ -15,29 +14,25 @@ import type { CaseStatus, CaseSummary } from '@/types/api'
 import { ArchiveCaseDialog } from './CaseArchive'
 
 export function CasesPage() {
-  const { user } = useAuth()
   const [q, setQ] = useState('')
-  const [status, setStatus] = useState<CaseStatus | '' | 'shared'>('')
+  const [status, setStatus] = useState<CaseStatus | ''>('')
   const [archiving, setArchiving] = useState<CaseSummary | null>(null)
   // The status filter is applied here, so each filter can show how many cases it holds.
-  const own = useApi(() => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined } }).then((r) => r.data), [q])
-  // Cases of others that are open to all verified investigators. Kept apart from the investigator's own.
-  const shared = useApi(() => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined, shared: true } }).then((r) => r.data), [q])
-  const inShared = status === 'shared'
-  const { error, loading, reload } = inShared ? shared : own
-  const all = own.data
-  const data = inShared ? shared.data : all && (status ? all.filter((c) => c.status === status) : all)
-  const filters: { value: typeof status; label: string; n: number; dot?: string }[] = [
+  const { data: all, error, loading, reload } = useApi(
+    () => api.get<CaseSummary[]>('/cases', { params: { q: q || undefined } }).then((r) => r.data),
+    [q],
+  )
+  const data = all && (status ? all.filter((c) => c.status === status) : all)
+  const filters: { value: CaseStatus | ''; label: string; n: number; dot?: string }[] = [
     { value: '', label: 'All cases', n: all?.length ?? 0 },
     ...SETTABLE_STATUSES.map((st) => ({ value: st, label: CASE_STATUS[st].label, n: all?.filter((c) => c.status === st).length ?? 0, dot: CASE_STATUS[st].dot })),
-    ...(user?.is_verified || shared.data?.length || inShared ? [{ value: 'shared' as const, label: 'Shared with me', n: shared.data?.length ?? 0 }] : []),
   ]
 
   return (
     <>
       <PageHeader
         title="Cases"
-        description="Cases you own and cases other investigators have added you to."
+        description="Cases you own and cases other investigators have shared with you."
         actions={
           <Button asChild>
             <Link to="/cases/new">
@@ -57,7 +52,7 @@ export function CasesPage() {
           </Link>
         </Button>
       </div>
-      <div className="scroll-thin mb-4 flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filter cases">
+      <div className="scroll-thin mb-4 flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filter by status">
         {filters.map((f) => (
           <button
             key={f.value || 'all'}
@@ -77,12 +72,7 @@ export function CasesPage() {
       </div>
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock rows={5} />}
-      {data && data.length === 0 && inShared && (
-        <EmptyState icon={FolderOpen} title={q ? 'No matching cases' : 'No shared cases'}>
-          Cases that their owners share with all verified investigators appear here. You can read them, but not change them.
-        </EmptyState>
-      )}
-      {data && data.length === 0 && status !== 'shared' && (
+      {data && data.length === 0 && (
         <EmptyState icon={FolderOpen} title={q ? 'No matching cases' : status ? `No ${CASE_STATUS[status].label.toLowerCase()} cases` : 'No cases yet'} action={<Button asChild size="sm"><Link to="/cases/new"><Plus /> Create a case</Link></Button>}>
           Cases group statements, evidence and analysis for one investigation.
         </EmptyState>

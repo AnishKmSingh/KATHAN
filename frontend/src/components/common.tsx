@@ -11,7 +11,6 @@ import {
   Clock,
   Cpu,
   FileText,
-  BadgeCheck,
   FlaskConical,
   Loader2,
   LockKeyhole,
@@ -205,16 +204,6 @@ export function ProvenanceBadge({ kind, label }: { kind: 'ai' | 'fallback' | 'so
 export function MethodBadge({ method }: { method: string | null | undefined }) {
   const m = methodInfo(method)
   return <ProvenanceBadge kind={m.kind} label={m.label} />
-}
-
-export function VerifiedBadge() {
-  return (
-    <Tooltip content="Verified by a server administrator.">
-      <Badge className="bg-brand-soft text-brand-strong">
-        <BadgeCheck /> Verified
-      </Badge>
-    </Tooltip>
-  )
 }
 
 export function SyntheticBadge() {
