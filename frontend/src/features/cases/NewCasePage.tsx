@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { ErrorState, PageHeader, Spinner } from '@/components/common'
@@ -37,6 +37,24 @@ export function NewCasePage() {
   const { busy, run } = useAction()
 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+
+  // A warning only: two cases may have the same title, and the Case ID tells them apart.
+  const title = form.title.trim()
+  const [sameTitle, setSameTitle] = useState<{ title: string; ids: string[] }>({ title: '', ids: [] })
+  useEffect(() => {
+    if (title.length < 3) return
+    let current = true
+    const timer = setTimeout(() => {
+      api
+        .get<{ case_number: string }[]>('/cases/same-title', { params: { title } })
+        .then((r) => current && setSameTitle({ title, ids: r.data.map((c) => c.case_number) }))
+        .catch(() => {}) // the warning is optional; creating the case still works
+    }, 300)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [title])
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -81,6 +99,11 @@ export function NewCasePage() {
             </Field>
             <Field label="Title" className="sm:col-span-2">
               <Input required minLength={3} value={form.title} onChange={set('title')} placeholder="Short descriptive title" />
+              {sameTitle.title === title && sameTitle.ids.length > 0 && (
+                <p role="status" className="mt-2 rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">
+                  You can already open a case with this title: <span className="font-mono">{sameTitle.ids.join(', ')}</span>. You can still create this one.
+                </p>
+              )}
             </Field>
             <Field label="Description" className="sm:col-span-2">
               <Textarea rows={3} value={form.description} onChange={set('description')} placeholder="What is this investigation about?" />

@@ -7,6 +7,8 @@ export interface User {
   role: string
   badge_id: string | null
   department: string | null
+  /** Set only by a server administrator. */
+  is_verified: boolean
   is_demo: boolean
   last_login_at: string | null
   created_at: string
@@ -37,6 +39,7 @@ export interface TokenResponse {
   user: User
 }
 
+export type CaseVisibility = 'private' | 'verified'
 export type CaseRole = 'viewer' | 'analyst' | 'editor' | 'owner'
 
 export interface CaseMember {
@@ -44,6 +47,7 @@ export interface CaseMember {
   user_id: string
   full_name: string
   investigator_id: string | null
+  is_verified: boolean
   /** Only sent to the owner of the case. */
   email: string | null
   role: CaseRole
@@ -148,6 +152,8 @@ export interface CaseLocation {
 
 export interface CaseDetail extends CaseSummary {
   description: string
+  /** 'verified': every verified investigator may also read it. */
+  visibility: CaseVisibility
   created_by_name: string | null
   status_changed_by_name: string | null
   hold_reason: string | null

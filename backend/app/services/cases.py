@@ -36,9 +36,15 @@ from app.services import access, audit, passwords, storage
 from app.services.evidence import current_records
 
 
-def list_cases(db: Session, user: User, q: str | None = None, status: str | None = None) -> list[Case]:
-    """The user's cases. Archived ones are only included when asked for with status="archived"."""
-    ids = access.member_case_ids(user) if status == "archived" else access.unarchived_case_ids(user)
+def list_cases(db: Session, user: User, q: str | None = None, status: str | None = None, shared: bool = False) -> list[Case]:
+    """The user's cases, or with `shared` the cases of others they may read as a verified investigator.
+
+    Archived cases of their own are only included when asked for with status="archived".
+    """
+    if shared:
+        ids = access.shared_case_ids(user)
+    else:
+        ids = access.member_case_ids(user) if status == "archived" else access.unarchived_case_ids(user)
     stmt = select(Case).where(Case.id.in_(ids)).order_by(Case.updated_at.desc())
     if q:
         like = f"%{q.strip()}%"
@@ -46,6 +52,15 @@ def list_cases(db: Session, user: User, q: str | None = None, status: str | None
     if status:
         stmt = stmt.where(Case.status == status)
     return list(db.scalars(stmt))
+
+
+def same_title(db: Session, user: User, title: str) -> list[Case]:
+    """Cases the user can open that already have this title, ignoring case and extra spaces."""
+    def plain(value):  # noqa: ANN001, ANN202
+        return func.lower(func.trim(func.regexp_replace(value, r"\s+", " ", "g")))
+
+    stmt = select(Case).where(plain(Case.title) == plain(title), access.readable(Case.id, user))
+    return list(db.scalars(stmt.order_by(Case.case_number).limit(5)))
 
 
 def lock_case(db: Session, case: Case) -> Case:
@@ -96,7 +111,7 @@ def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = 
     number = data.case_number.strip().upper()
     clash = db.scalar(select(Case).where(func.upper(Case.case_number) == number))
     if clash:
-        mine = access.role_in(db, clash.id, user)
+        mine = access.member_role(db, clash.id, user)
         where = " It is in Archived cases." if mine and clash.status == "archived" else ""
         raise ConflictError(f"The Case ID {number} is already in use. Choose another one.{where}")
     case = Case(

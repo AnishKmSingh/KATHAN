@@ -28,6 +28,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/system/config"): None,
     ("GET", "/api/analysis/defaults"): None,
     ("GET", "/api/cases/categories"): None,
+    ("GET", "/api/cases/same-title"): None,  # only names cases the user can open: tested below
     ("GET", "/api/evidence/categories"): None,
     ("POST", "/api/cases"): None,
     # Lists across cases: tested in test_lists_only_contain_the_users_cases
@@ -86,6 +87,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases/{case_id}/members"): "owner",
     ("PATCH", "/api/cases/{case_id}/members/{member_id}"): "owner",
     ("DELETE", "/api/cases/{case_id}/members/{member_id}"): "owner",
+    ("POST", "/api/cases/{case_id}/visibility"): "owner",
     ("POST", "/api/cases/{case_id}/archive"): "editor",
     ("POST", "/api/cases/{case_id}/restore"): "editor",
     ("POST", "/api/cases/{case_id}/hold"): "editor",
@@ -118,6 +120,7 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/claims/{claim_id}/review"): {"json": {"decision": "accept"}},
     ("POST", "/api/cases/{case_id}/members"): {"json": {"identifier": "NOBODY-1", "role": "viewer"}},
     ("PATCH", "/api/cases/{case_id}/members/{member_id}"): {"json": {"role": "viewer"}},
+    ("POST", "/api/cases/{case_id}/visibility"): {"json": {"visibility": "private"}},
     ("POST", "/api/cases/{case_id}/archive"): {"json": {"confirm": True}},
     ("POST", "/api/cases/{case_id}/hold"): {"json": {"type": "legal", "reason": "Court order"}},
     ("POST", "/api/cases/{case_id}/hold/release"): {"json": {"password": "x"}},
@@ -256,6 +259,23 @@ def test_an_outsider_gets_the_same_answer_as_for_a_made_up_id(world: SimpleNames
         assert real.json() == fake.json(), f"{method} {path} reveals that the ID exists"
 
 
+def _set_visibility(owner: TestClient, case_id: str, visibility: str) -> None:
+    r = owner.post(f"/api/cases/{case_id}/visibility", json={"visibility": visibility, "confirm": True})
+    assert r.status_code == 200 and r.json()["visibility"] == visibility, r.text
+
+
+def test_a_shared_case_is_closed_to_everyone_who_is_not_verified(world: SimpleNamespace) -> None:
+    _set_visibility(world.owner, world.ids["case_id"], "verified")
+    test_an_outsider_gets_the_same_answer_as_for_a_made_up_id(world)
+    test_lists_only_contain_the_users_cases(world)
+
+
+def test_a_verified_investigator_is_an_outsider_to_a_private_case(world: SimpleNamespace) -> None:
+    world.stranger = _investigator("VER-1", is_verified=True)
+    test_an_outsider_gets_the_same_answer_as_for_a_made_up_id(world)
+    assert world.stranger.get("/api/cases?shared=true").json() == []
+
+
 def test_nothing_works_without_signing_in(world: SimpleNamespace) -> None:
     from app.main import app
 
@@ -263,9 +283,13 @@ def test_nothing_works_without_signing_in(world: SimpleNamespace) -> None:
         assert _send(TestClient(app), method, path, world.ids).status_code == 401, f"{method} {path}"
 
 
-@pytest.mark.parametrize("role", ["viewer", "analyst", "editor"])
+@pytest.mark.parametrize("role", ["viewer", "analyst", "editor", "shared"])
 def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: str) -> None:
-    c = getattr(world, role)
+    if role == "shared":  # a verified investigator in a shared case can do what a Viewer can, and no more
+        _set_visibility(world.owner, world.ids["case_id"], "verified")
+        c, role = _investigator("VER-1", is_verified=True), "viewer"
+    else:
+        c = getattr(world, role)
     # Deletions last, so that earlier requests still find what they need.
     for (method, path), needed in sorted(CASE_ENDPOINTS.items(), key=lambda e: e[0][0] == "DELETE"):
         r = _send(c, method, path, world.ids)
@@ -447,3 +471,179 @@ def test_a_server_administrator_can_assign_an_owner(world: SimpleNamespace) -> N
     assert world.owner.get(url).json()["my_role"] == "editor"
     entry = world.editor.get(f"/api/audit?case_id={world.ids['case_id']}&action=access.owner").json()["items"][0]
     assert entry["actor_name"] == "KATHAN system"
+
+
+# ---- sharing with all verified investigators --------------------------------
+
+
+def _verify(identifier: str, verified: bool = True) -> None:
+    from app.services import access
+
+    with _session() as db:
+        access.set_verified(db, identifier, verified)
+
+
+def test_only_a_server_administrator_can_verify_an_account(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys) -> None:  # noqa: ANN001
+    from app import verify_investigator
+    from app.core.errors import ConflictError, NotFoundError
+    from app.services import mailer
+
+    codes: list[str] = []
+    monkeypatch.setattr(mailer, "send_otp", lambda to, name, code, purpose, case_number=None: codes.append(code) or "email")
+    body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": "new@test.local", "password": "Teal-Lantern-42", "is_verified": True}
+    ch = world.owner.post("/api/auth/signup/request-otp", json=body).json()["challenge_id"]
+    assert world.owner.post("/api/auth/verify-otp", json={"challenge_id": ch, "code": codes[0]}).json()["user"]["is_verified"] is False
+
+    monkeypatch.setattr("sys.argv", ["verify_investigator", "str-1"])
+    verify_investigator.main()
+    assert "now a verified investigator" in capsys.readouterr().out
+    assert world.stranger.get("/api/auth/me").json()["is_verified"] is True
+    with pytest.raises(ConflictError):
+        _verify("STR-1")
+    with pytest.raises(NotFoundError):
+        _verify("NOBODY-1")
+    monkeypatch.setattr("sys.argv", ["verify_investigator", "str-1", "--remove"])
+    verify_investigator.main()
+    assert world.stranger.get("/api/auth/me").json()["is_verified"] is False
+    log = world.stranger.get("/api/audit?action=user.").json()["items"]
+    assert [(e["action"], e["actor_name"]) for e in log] == [("user.unverified", "KATHAN system"), ("user.verified", "KATHAN system")]
+    assert not world.editor.get("/api/audit?q=STR-1").json()["items"]
+
+
+def test_a_disabled_account_can_lose_but_not_gain_verification(client: TestClient) -> None:
+    from app.core.errors import NotFoundError
+
+    _investigator("OFF-1", is_active=False, is_verified=True)
+    _verify("OFF-1", False)
+    with pytest.raises(NotFoundError):
+        _verify("OFF-1")
+
+
+def test_only_the_owner_changes_visibility_and_must_confirm_sharing(world: SimpleNamespace) -> None:
+    url = f"/api/cases/{world.ids['case_id']}"
+    assert world.owner.get(url).json()["visibility"] == "private"  # the default
+    assert world.owner.post(f"{url}/visibility", json={"visibility": "verified"}).status_code == 422
+    assert world.owner.post(f"{url}/visibility", json={"visibility": "public", "confirm": True}).status_code == 422
+    assert world.editor.patch(url, json={"visibility": "verified", "title": "Edited"}).json()["visibility"] == "private"
+    assert world.owner.get(f"{url}/deletion").status_code == 200
+    _set_visibility(world.owner, world.ids["case_id"], "verified")
+    _set_visibility(world.owner, world.ids["case_id"], "verified")  # no change: not recorded again
+    _set_visibility(world.owner, world.ids["case_id"], "private")
+    log = world.owner.get(f"/api/audit?case_id={world.ids['case_id']}&action=access.visibility").json()["items"]
+    assert [(e["summary"], e["actor_name"]) for e in log] == [
+        ("Made the case private", "Test Investigator"),
+        ("Shared the case, read-only, with all verified investigators", "Test Investigator"),
+    ]
+
+
+def test_shared_cases_stay_out_of_ones_own_lists(world: SimpleNamespace) -> None:
+    cid = world.ids["case_id"]
+    before = world.owner.get(f"/api/cases/{cid}").json()["last_accessed_at"]
+    _set_visibility(world.owner, cid, "verified")
+    reader = _investigator("VER-1", is_verified=True)
+    (c,) = reader.get("/api/cases?shared=true").json()
+    assert c["case_number"] == "SECRET-1" and c["my_role"] == "viewer"
+    for url in ("/api/cases", "/api/evidence", "/api/findings", "/api/reports"):
+        assert reader.get(url).json() == [], url
+    assert reader.get("/api/audit?q=Confidential").json()["total"] == 0
+    d = reader.get("/api/dashboard").json()
+    assert not any(d["metrics"].values()) and d["recent_cases"] == [] and d["recent_activity"] == []
+    # Inside the case everything is there, and looking does not change the members' "Last opened".
+    assert reader.get(f"/api/audit?case_id={cid}").json()["total"] > 5
+    assert len(reader.get(f"/api/evidence?case_id={cid}").json()) == 2
+    assert reader.get(f"/api/cases/{cid}").json()["last_accessed_at"] == before
+    # A member sees it among their own cases only.
+    _verify("EDITOR-1")
+    assert world.editor.get("/api/cases?shared=true").json() == []
+    assert len(world.editor.get("/api/cases").json()) == 1
+
+
+def test_a_member_keeps_the_higher_role_and_a_shared_viewer_can_be_made_a_member(world: SimpleNamespace) -> None:
+    url = f"/api/cases/{world.ids['case_id']}"
+    _set_visibility(world.owner, world.ids["case_id"], "verified")
+    _verify("EDITOR-1")
+    _verify("STR-1")
+    assert world.editor.get(url).json()["my_role"] == "editor"
+    assert world.editor.patch(url, json={"title": "Still an editor"}).status_code == 200
+    assert world.stranger.get(url).json()["my_role"] == "viewer"
+    member = _share(world.owner, world.ids["case_id"], "STR-1", "analyst")
+    assert world.stranger.get(url).json()["my_role"] == "analyst"
+    assert {m["investigator_id"] for m in world.owner.get(f"{url}/members").json() if m["is_verified"]} == {"EDITOR-1", "STR-1"}
+    assert "can still view" in world.owner.delete(f"{url}/members/{member}").json()["message"]
+    assert world.stranger.get(url).json()["my_role"] == "viewer"
+
+
+@pytest.mark.parametrize("end", ["private", "unverified"])
+def test_access_ends_at_once_including_open_video_links(world: SimpleNamespace, end: str) -> None:
+    cid, video = world.ids["case_id"], world.ids["video_id"]
+    _set_visibility(world.owner, cid, "verified")
+    reader = _investigator("VER-1", is_verified=True)
+    token = reader.post(f"/api/evidence/{video}/media-link").json()["token"]
+    link = f"/api/evidence/{video}/media?token={token}"
+    assert TestClient(reader.app).get(link).status_code == 200
+    assert reader.get(f"/api/evidence/{video}/file").status_code == 200
+    if end == "private":
+        _set_visibility(world.owner, cid, "private")
+    else:
+        _verify("VER-1", False)
+    made_up = reader.get(f"/api/cases/{uuid.uuid4()}")
+    gone = reader.get(f"/api/cases/{cid}")
+    assert (gone.status_code, gone.json()) == (made_up.status_code, made_up.json())
+    assert TestClient(reader.app).get(link).status_code == 404
+    assert reader.get(f"/api/evidence/{video}/file").status_code == 404
+    assert reader.get("/api/cases?shared=true").json() == []
+    assert reader.get(f"/api/audit?case_id={cid}").json()["total"] == 0
+    # What was viewed and downloaded stays in the chain of custody.
+    done = {(e["action"], e["actor_name"]) for e in world.owner.get(f"/api/audit?case_id={cid}&action=evidence").json()["items"]}
+    assert {("evidence.viewed", "Investigator VER-1"), ("evidence.downloaded", "Investigator VER-1")} <= done
+
+
+@pytest.mark.parametrize("asgi", ["2.3", "2.4"])  # the framework sends files differently for each
+def test_a_playing_video_stops_when_access_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asgi: str) -> None:
+    import asyncio
+
+    from app.core import streaming
+
+    monkeypatch.setattr(streaming, "CHECK_SECONDS", 0)
+    path = tmp_path / "v.mp4"
+    path.write_bytes(b"x" * 1_000_000)
+    answers = iter([True, True, False])
+    sent: list[int] = []
+
+    async def send(message: dict) -> None:
+        sent.append(len(message.get("body", b"")))
+
+    async def receive() -> dict:
+        await asyncio.sleep(60)  # the player stays connected
+        return {"type": "http.disconnect"}
+
+    response = streaming.GuardedFileResponse(lambda: next(answers), path)
+    asyncio.run(response({"type": "http", "method": "GET", "headers": [(b"range", b"bytes=0-")], "asgi": {"spec_version": asgi}}, receive, send))
+    assert 0 < sum(sent) < 1_000_000
+
+
+def test_the_same_title_warning_only_names_cases_one_can_open(world: SimpleNamespace) -> None:
+    def matches(c: TestClient, title: str = "  confidential   TITLE ") -> list[str]:
+        return [m["case_number"] for m in c.get("/api/cases/same-title", params={"title": title}).json()]
+
+    assert matches(world.owner) == matches(world.viewer) == ["SECRET-1"]
+    assert matches(world.owner, "Confidential") == matches(world.stranger) == []
+    _verify("STR-1")
+    assert matches(world.stranger) == []
+    _set_visibility(world.owner, world.ids["case_id"], "verified")
+    assert matches(world.stranger) == ["SECRET-1"]
+    r = world.stranger.post("/api/cases", json={"case_number": "OTHER-1", "title": "Confidential title", "category": "Theft"})
+    assert r.status_code == 201  # a warning, never a refusal
+
+
+def test_a_case_that_was_shared_was_not_created_by_mistake(client: TestClient) -> None:
+    cid = client.post("/api/cases", json={"case_number": "OOPS-1", "title": "Oops", "category": "Theft"}).json()["id"]
+    from app.models import Case
+    from app.services.deletion import mistake_blockers
+
+    with _session() as db:
+        assert mistake_blockers(db, db.get(Case, cid)) == []
+    _set_visibility(client, cid, "verified")
+    _set_visibility(client, cid, "private")
+    with _session() as db:
+        assert mistake_blockers(db, db.get(Case, cid)) == ["The case has been shared with another investigator."]

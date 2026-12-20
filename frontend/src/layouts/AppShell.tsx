@@ -3,7 +3,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Suspense, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Wordmark } from '@/components/brand/KathanMark'
-import { LoadingBlock } from '@/components/common'
+import { LoadingBlock, VerifiedBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menu'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -143,7 +143,9 @@ export function AppShell() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
                 <div className="px-2 py-2">
-                  <p className="text-sm font-medium text-ink">{user?.full_name}</p>
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
+                    {user?.full_name} {user?.is_verified && <VerifiedBadge />}
+                  </p>
                   <p className="truncate text-xs text-muted">{user?.email}</p>
                   {user?.badge_id && <p className="mt-1 text-xs text-muted">Investigator ID {user.badge_id}</p>}
                 </div>

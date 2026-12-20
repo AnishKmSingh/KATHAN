@@ -18,6 +18,7 @@ HOLD_LABELS: dict[str, str] = {"legal": "Legal hold", "investigation": "Investig
 
 def case_status_label(status: str) -> str:
     return CASE_STATUS_LABELS.get(status, status.replace("_", " ").capitalize())
+CaseVisibility = Literal["private", "verified"]
 CaseRole = Literal["viewer", "analyst", "editor", "owner"]
 AssignableRole = Literal["viewer", "analyst", "editor"]  # ownership moves only through OwnerTransfer
 PersonRole = Literal["complainant", "victim", "witness", "person_of_interest", "other"]
@@ -191,6 +192,7 @@ class CaseSummary(ORMModel):
 
 class CaseDetail(CaseSummary):
     description: str
+    visibility: CaseVisibility
     created_by_name: str | None = None
     status_changed_by_name: str | None = None
     hold_reason: str | None = None
@@ -198,6 +200,16 @@ class CaseDetail(CaseSummary):
     hold_placed_by_name: str | None = None
     persons: list[PersonOut]
     locations: list[LocationOut]
+
+
+class CaseTitleMatch(ORMModel):
+    id: str
+    case_number: str
+
+
+class CaseVisibilityChange(BaseModel):
+    visibility: CaseVisibility
+    confirm: bool = Field(default=False, description="Needed to share: it shows victims' and witnesses' details to others")
 
 
 class CaseArchive(BaseModel):
@@ -275,6 +287,7 @@ class MemberOut(BaseModel):
     user_id: str
     full_name: str
     investigator_id: str | None
+    is_verified: bool
     email: str | None  # only shown to the owner
     role: CaseRole
     added_by_name: str | None

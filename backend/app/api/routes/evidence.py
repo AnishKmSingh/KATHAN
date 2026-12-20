@@ -7,6 +7,8 @@ from sqlalchemy import select
 from app.api.deps import DB, AnalystCase, CurrentSession, CurrentUser, ViewCase
 from app.core.errors import NotFoundError
 from app.core.security import TokenError, create_media_token, decode_media_token
+from app.core.streaming import GuardedFileResponse
+from app.db.session import get_sessionmaker
 from app.models import Case, EvidenceItem, RevokedSession, User
 from app.schemas.evidence import (
     CustodyOut,
@@ -179,13 +181,7 @@ def media_link(item_id: str, db: DB, user: CurrentUser, session: CurrentSession)
     return MediaLink(token=token, expires_at=expires)
 
 
-@router.get("/evidence/{item_id}/media", include_in_schema=False)
-def stream_video(item_id: str, token: str, db: DB) -> FileResponse:
-    """Serve the stored video with HTTP range support, so the player can seek.
-
-    The link token is checked like a sign-in: signed out, password changed or case access
-    removed means no video, even before the link expires.
-    """
+def _linked_video(db, item_id: str, token: str) -> EvidenceItem:  # noqa: ANN001
     unauthorised = HTTPException(status.HTTP_401_UNAUTHORIZED, "This video link is not valid. Reopen the video.")
     try:
         media = decode_media_token(token, item_id)
@@ -194,8 +190,28 @@ def stream_video(item_id: str, token: str, db: DB) -> FileResponse:
     user = db.get(User, media.user_id)
     if not user or not user.is_active or media.version != user.session_version or db.get(RevokedSession, media.session_id):
         raise unauthorised
-    item = _video(db, item_id, user)
-    return FileResponse(
+    return _video(db, item_id, user)
+
+
+@router.get("/evidence/{item_id}/media", include_in_schema=False)
+def stream_video(item_id: str, token: str, db: DB) -> FileResponse:
+    """Serve the stored video with HTTP range support, so the player can seek.
+
+    The link token is checked like a sign-in: signed out, password changed or case access
+    removed means no video, even before the link expires or while it is playing.
+    """
+    item = _linked_video(db, item_id, token)
+
+    def allowed() -> bool:
+        with get_sessionmaker()() as fresh:
+            try:
+                _linked_video(fresh, item_id, token)
+            except (HTTPException, NotFoundError):
+                return False
+        return True
+
+    return GuardedFileResponse(
+        allowed,
         storage.absolute_path(item.stored_path),
         media_type="video/mp4",
         content_disposition_type="inline",

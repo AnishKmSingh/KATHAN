@@ -20,7 +20,7 @@ KATHAN breaks witness and suspect statements into individual, time-bound **claim
 | **Sign-up / sign-in** | Investigators register with Investigator ID, name, email and a password, and confirm the email once with a 6-digit code. After that they sign in with their email or Investigator ID and password. An emailed code is still available to reset a forgotten password, or to sign in instead. Signing out ends the session on the server |
 | **Overview** | Live metrics, cases awaiting review, recent activity |
 | **Cases** | Create, list and open cases. Each case workspace has these tabs: Overview, Statements, Evidence, Claims, Analysis, Timeline, Evidence Map, Reports, Activity |
-| **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, transfer ownership, change the Case ID, permanently delete). Enforced by the server on every request and recorded in the audit log |
+| **Case access** | Only the owner and the investigators they add can see a case. Roles: **Viewer** (read only), **Analyst** (+ upload evidence, run analysis, review findings, reports), **Editor** (+ case details, statements, claims), **Owner** (+ manage access, transfer ownership, change the Case ID, permanently delete). Optionally, the owner can share a case with **all verified investigators**, who can then read it but not change it; they find it under **Shared with me** in Cases. Enforced by the server on every request and recorded in the audit log |
 | **Case status** | Active, Under review, Solved or Archived, colour-coded everywhere, with filters on the Cases page. Only an investigator changes it: marking a case Solved needs an explicit confirmation, and the analysis never changes the status. Cases can also be marked Urgent by hand. Every change is in the audit log |
 | **Archiving a case** | An Editor or the owner can archive a solved case. It moves to **Archived cases** with every record kept, is read-only, and can be restored |
 | **Holds** | A legal or investigation hold stops a case from being permanently deleted. An Editor or the owner can place one; only the owner can release it, with their password |
@@ -170,10 +170,16 @@ If the owner of a case can no longer sign in, a server administrator can give th
 docker compose exec backend python -m app.assign_owner CASE-ID INVESTIGATOR-ID
 ```
 
+Accounts are not verified when they sign up. Once you have checked who an investigator is, mark the account as verified (add `--remove` to undo it). They can then read every case shared with all verified investigators:
+
+```bash
+docker compose exec backend python -m app.verify_investigator INVESTIGATOR-ID
+```
+
 ## Testing
 
 ```bash
-docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (247 tests)
+docker compose exec backend python -m pytest -q -p no:cacheprovider         # backend (261 tests)
 docker compose run --rm --no-deps frontend sh -c 'npm run lint && npm run build && npm test'
 ```
 

@@ -60,6 +60,7 @@ class UserOut(ORMModel):
     role: str
     badge_id: str | None
     department: str | None
+    is_verified: bool
     is_demo: bool
     last_login_at: datetime | None
     created_at: datetime
