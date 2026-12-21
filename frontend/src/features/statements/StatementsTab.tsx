@@ -19,7 +19,7 @@ import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
-import { api, downloadFile, errorMessage, TRANSCRIPTION_TIMEOUT } from '@/lib/api'
+import { api, downloadFile, errorMessage, EXTRACTION_TIMEOUT, TRANSCRIPTION_TIMEOUT } from '@/lib/api'
 import { formatBytes, formatDate, formatDateTime, formatTime, isoToLocalInput, localInputToIso, tzAbbrev } from '@/lib/format'
 import { EVENT_TYPE_LABEL, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
@@ -315,7 +315,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
   const runExtraction = () =>
     extract.run(async () => {
       try {
-        const { data } = await api.post<ExtractionResult>(`/statements/${st.id}/extract-claims`)
+        const { data } = await api.post<ExtractionResult>(`/statements/${st.id}/extract-claims`, null, { timeout: EXTRACTION_TIMEOUT })
         toast.success(`${data.claims_created} claims extracted — ${data.method_label}`)
         data.warnings.forEach((w) => toast.warning(w))
         await reload()
