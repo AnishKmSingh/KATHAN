@@ -2,6 +2,7 @@
 import {
   AlertTriangle,
   Archive,
+  AudioLines,
   Bot,
   Cctv,
   CircleCheck,
@@ -235,6 +236,7 @@ export const CATEGORY_ICON: Record<string, LucideIcon> = {
   device_event: Smartphone,
   cctv: Cctv,
   video: Video,
+  audio: AudioLines,
   other: FileText,
   statement: FileText,
 }
