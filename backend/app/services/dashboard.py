@@ -7,6 +7,7 @@ from app.models import AuditLog, Case, Claim, EvidenceItem, EvidenceRecord, Stat
 from app.schemas.misc import AuditLogOut, DashboardMetrics, DashboardOut
 from app.services import access, analysis
 from app.services.cases import case_stats
+from app.services.evidence import AUDIO_EXT
 
 OPEN_STATUSES = ("active", "under_review")
 CASE_STATUSES = ("active", "under_review", "solved", "archived")
@@ -56,13 +57,13 @@ def _case_row(db: Session, c: Case, last_activity: dict) -> dict:
 def _evidence_distribution(db: Session, case_ids) -> dict[str, int]:  # noqa: ANN001
     out = dict.fromkeys(EVIDENCE_KINDS, 0)
     rows = db.execute(
-        select(EvidenceItem.category, EvidenceItem.processing_status, func.count(EvidenceItem.id))
+        select(EvidenceItem.category, EvidenceItem.file_type, EvidenceItem.processing_status, func.count(EvidenceItem.id))
         .where(EvidenceItem.case_id.in_(case_ids), EvidenceItem.is_current)
-        .group_by(EvidenceItem.category, EvidenceItem.processing_status)
+        .group_by(EvidenceItem.category, EvidenceItem.file_type, EvidenceItem.processing_status)
     )
-    for category, processing, n in rows:
-        # Video files count as audio/video; documents (PDF / text) are stored for reading, not parsed.
-        if category == "video":
+    for category, file_type, processing, n in rows:
+        # Video and audio files count as audio/video; documents (PDF / text) are stored for reading, not parsed.
+        if category == "video" or file_type in AUDIO_EXT:
             kind = "audio_video"
         elif processing == "stored_only":
             kind = "document"

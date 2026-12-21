@@ -11,7 +11,7 @@ import { api, downloadFile, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api
 import { formatBytes, formatDateTime, localInputToIso, tzAbbrev, videoTime } from '@/lib/format'
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
-import { CATEGORIES, maxUploadMb, MB } from './constants'
+import { CATEGORIES, EVIDENCE_ACCEPT, isAudioFile, maxUploadMb, MB } from './constants'
 import { CustodySection } from './CustodySection'
 import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
 import type { CaseSummary, EvidenceItem, EvidenceRecord, EvidenceVersion, RecordWithSource, VideoEvent } from '@/types/api'
@@ -25,6 +25,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
   const { busy, run } = useAction()
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const video = form.category === 'video'
+  const audio = !!file && isAudioFile(file.name)
   const zone = tz ?? cases.data?.find((c) => c.id === form.case_id)?.timezone ?? 'Asia/Kolkata'
   const maxMb = maxUploadMb(video)
   const tooBig = !!file && file.size > maxMb * MB
@@ -33,6 +34,8 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
     setFile(f)
     // An MP4 can only be video evidence; choosing one selects the category.
     if (f && /\.mp4$/i.test(f.name)) setForm((x) => ({ ...x, category: 'video' }))
+    // Audio holds no records: keep it with the calls if chosen, else under other.
+    else if (f && isAudioFile(f.name)) setForm((x) => ({ ...x, category: x.category === 'call' ? 'call' : 'other' }))
     else if (f && video) setForm((x) => ({ ...x, category: 'gps' }))
   }
 
@@ -60,6 +63,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
         const status = PROCESSING_LABEL[data.processing_status]?.label ?? data.processing_status
         if (data.processing_status === 'failed') toast.error(`${data.evidence_code}: ${status}. ${data.processing_notes.join(' ')}`)
         else if (data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
+        else if (isAudioFile(data.original_filename)) toast.success(`${data.evidence_code} uploaded — audio stored unchanged`)
         else toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
         setOpen(false)
         setFile(null)
@@ -78,7 +82,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
       <Button onClick={() => setOpen(true)}>
         <Upload /> Upload evidence
       </Button>
-      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; MP4 videos are stored for viewing.">
+      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; MP4 videos and MP3 audio are stored unchanged.">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
           {!caseId && (
             <Field label="Case" className="sm:col-span-2">
@@ -128,7 +132,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
           )}
           <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-canvas px-4 py-7 text-center hover:border-brand sm:col-span-2">
             <FileUp className="size-6 text-muted" />
-            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose an MP4 video' : 'Choose a CSV, JSON, TXT, PDF or MP4 file'}</span>
+            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose an MP4 video' : 'Choose a CSV, JSON, TXT, PDF, MP3 or MP4 file'}</span>
             <span className={cn('text-xs', tooBig ? 'text-danger' : 'text-muted')}>
               {file
                 ? tooBig
@@ -138,7 +142,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
                   ? 'Up to 200 MB. CCTV events whose video_filename matches this file name are linked to it.'
                   : 'Up to 25 MB (MP4 video up to 200 MB). Column names such as timestamp, device_id, latitude, caller, callee are detected automatically.'}
             </span>
-            <input type="file" className="sr-only" required accept={video ? '.mp4,video/mp4' : '.csv,.json,.txt,.pdf,.mp4'} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+            <input type="file" className="sr-only" required accept={video ? '.mp4,video/mp4' : EVIDENCE_ACCEPT} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
           </label>
           {progress !== null && (
             <div className="h-1.5 overflow-hidden rounded-full bg-subtle sm:col-span-2">
@@ -148,7 +152,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
           <div className="sm:col-span-2">
             <DialogFooter>
               <Button type="submit" disabled={busy || !file || tooBig}>
-                {busy && <Spinner />} {video ? 'Upload video' : 'Upload and parse'}
+                {busy && <Spinner />} {video ? 'Upload video' : audio ? 'Upload audio' : 'Upload and parse'}
               </Button>
             </DialogFooter>
           </div>
