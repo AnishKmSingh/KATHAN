@@ -144,7 +144,7 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
                 type="file"
                 className="sr-only"
                 required
-                accept=".txt,.pdf,.mp3,.wav,.m4a,.ogg,.flac,.aac,.mp4,.webm,.mov,.mkv"
+                accept=".txt,.pdf,.mp3,.wav,.m4a,.ogg,.flac,.aac,.mpga,.mpeg,.mp4,.webm,.mov,.mkv"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
             </label>
