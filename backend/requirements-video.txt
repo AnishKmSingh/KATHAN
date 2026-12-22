@@ -1,0 +1,9 @@
+# Extra dependencies of the video-worker (AI Video Intelligence). Not needed by the main backend.
+# Installed only in the video-worker image (Dockerfile.video). CPU builds: Docker on a Mac cannot use the Apple GPU.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu          # Neural-network runtime used by YOLO (CPU build)
+torchvision==0.29.2+cpu    # Image operations used by YOLO (CPU build)
+ultralytics==8.4.253       # YOLO object detection + ByteTrack tracking (AGPL-3.0, see VIDEO_INTELLIGENCE.md)
+lap==0.5.14                # Assignment solver ByteTrack needs (otherwise Ultralytics tries to install it at run time)
+psutil==7.2.2              # Memory and CPU measurements for the benchmark report
+opencv-python==5.1.0.95     # Reading video frames, images (installed by Ultralytics; pinned here)

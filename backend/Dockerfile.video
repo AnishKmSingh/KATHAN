@@ -1,0 +1,23 @@
+# KATHAN video-worker image: analyses CCTV video evidence in the background (AI Video Intelligence).
+# Same code as the backend (mounted at runtime), plus FFmpeg, OpenCV, PyTorch (CPU) and Ultralytics YOLO.
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore \
+    YOLO_CONFIG_DIR=/tmp/ultralytics
+
+# ffmpeg/ffprobe: video metadata, playable copies and clips. libgl1/libglib2.0-0: needed by OpenCV.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg libgl1 libglib2.0-0 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace/backend
+
+COPY requirements.txt requirements-dev.txt requirements-video.txt ./
+RUN pip install --no-cache-dir -r requirements-dev.txt -r requirements-video.txt
+
+COPY . .
+
+CMD ["python", "-m", "app.video.worker"]

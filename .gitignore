@@ -33,3 +33,7 @@ storage/*
 .vscode/*
 !.vscode/extensions.json
 *.log
+
+# ---- AI Video Intelligence: model weights and test datasets (large, never in Git) ----
+video_models/
+video_testdata/

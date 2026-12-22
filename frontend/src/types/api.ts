@@ -688,3 +688,150 @@ export interface PhotoChoice {
   case_title: string
   photo_updated_at: string | null
 }
+
+// ---- AI Video Intelligence ----
+
+export type VideoJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type VideoReviewStatus = 'unreviewed' | 'confirmed' | 'rejected' | 'needs_review'
+
+export interface VideoInfo {
+  container: string | null
+  duration_seconds: number | null
+  width: number | null
+  height: number | null
+  fps: number | null
+  frame_count: number | null
+  codec: string | null
+  has_audio: boolean
+  file_creation_time: string | null
+}
+
+export interface VideoWorker {
+  online: boolean
+  name: string | null
+  last_seen: string | null
+  details: { device?: string; model?: string; cpus?: number; ultralytics?: string; torch?: string; sample_fps?: number }
+  queued_jobs: number
+}
+
+export interface VideoJobStats {
+  frames_read?: number
+  frames_analysed?: number
+  frames_reused_identical?: number
+  sample_every_n_frames?: number
+  source_fps?: number | null
+  processing_seconds?: number
+  frames_analysed_per_second?: number | null
+  frames_read_per_second?: number | null
+  peak_memory_mb?: number
+  tracking_ids?: number
+  appearances?: number
+  appearances_dropped_too_brief?: number
+  timestamps_from_frame_index?: number
+  playable_copy_seconds?: number
+  model?: { weights?: string; tracker?: string; image_size?: number; device?: string; torch_threads?: number; ultralytics?: string }
+}
+
+export interface VideoJob {
+  id: string
+  case_id: string
+  evidence_item_id: string
+  kind: 'analysis' | 'clip'
+  status: VideoJobStatus
+  stage: string
+  settings: { model?: string; sample_fps?: number; image_size?: number; device?: string }
+  params: { start?: number; end?: number; appearance_id?: string; number?: number }
+  cancel_requested: boolean
+  video_info: VideoInfo | null
+  frames_total: number | null
+  frames_read: number
+  frames_analysed: number
+  attempts: number
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  progress_at: string | null
+  error: string | null
+  source_sha256: string
+  hash_before_ok: boolean | null
+  hash_after_ok: boolean | null
+  stats: VideoJobStats
+  has_playable_copy: boolean
+  has_output: boolean
+  output_sha256: string | null
+  requested_by_name: string | null
+  percent: number | null
+  seconds_remaining: number | null
+  counts: Record<string, number>
+}
+
+export interface VideoItem {
+  id: string
+  evidence_code: string
+  label: string
+  title: string
+  original_filename: string
+  file_type: string
+  file_size: number
+  sha256: string
+  camera_id: string | null
+  camera_location: string | null
+  recording_started_at: string | null
+  created_at: string
+  approval_status: string
+  analysis: VideoJob | null
+  active_job: VideoJob | null
+}
+
+export interface VideoAppearance {
+  id: string
+  job_id: string
+  evidence_item_id: string
+  number: number
+  track_id: number
+  category: 'person' | 'vehicle'
+  label: string
+  start_seconds: number
+  end_seconds: number
+  start_frame: number
+  end_frame: number
+  detection_count: number
+  max_confidence: number
+  mean_confidence: number
+  best_frame: number
+  best_seconds: number
+  best_box: number[]
+  review_status: VideoReviewStatus
+  reviewed_at: string | null
+  review_note: string | null
+  reviewed_by_name: string | null
+  recorded_start: string | null
+  recorded_end: string | null
+  has_crop: boolean
+  has_frame: boolean
+  explanation: string
+}
+
+export interface VideoAppearancePage {
+  total: number
+  counts: Record<string, number>
+  items: VideoAppearance[]
+}
+
+export interface VideoDetection {
+  appearance_id: string
+  track_id: number
+  frame_number: number
+  seconds: number
+  label: string
+  confidence: number
+  box: number[]
+}
+
+export interface VideoReviewEntry {
+  at: string
+  by: string
+  from: VideoReviewStatus | null
+  to: VideoReviewStatus | null
+  note: string | null
+}

@@ -50,6 +50,19 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/cross-case/activity"): None,
     ("GET", "/api/cross-case/photos"): None,
     ("POST", "/api/cross-case/verifications"): None,
+    ("GET", "/api/video/worker"): None,  # whether a video-worker is running; no case data
+    ("GET", "/api/video/cases/{case_id}/videos"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}/appearances"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}/detections"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}/clip"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/image"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/reviews"): "viewer",
+    ("POST", "/api/video/videos/{item_id}/analyse"): "analyst",
+    ("POST", "/api/video/jobs/{job_id}/cancel"): "analyst",
+    ("POST", "/api/video/appearances/{appearance_id}/review"): "analyst",
+    ("POST", "/api/video/appearances/{appearance_id}/clip"): "analyst",
     ("GET", "/api/cases/{case_id}"): "viewer",
     ("GET", "/api/cases/{case_id}/members"): "viewer",
     ("GET", "/api/cases/{case_id}/statements"): "viewer",
@@ -138,6 +151,8 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/cases/{case_id}/case-number"): {"json": {"case_number": "SECRET-2", "password": "x"}},
     ("POST", "/api/cases/{case_id}/owner"): {"json": {"member_id": "x", "password": "x"}},
     ("POST", "/api/cases/{case_id}/deletion/verify"): {"json": {"password": "x"}},
+    ("GET", "/api/video/jobs/{job_id}/detections"): {"params": {"start": 0, "end": 30}},
+    ("POST", "/api/video/appearances/{appearance_id}/review"): {"json": {"status": "confirmed"}},
     ("POST", "/api/cases/{case_id}/deletion/confirm"): {"json": {"verification_token": "x", "case_number": "SECRET-1", "confirm": True}},
 }
 CASE_ENDPOINTS = {k: v for k, v in ENDPOINTS.items() if v}
@@ -188,8 +203,12 @@ def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: 
         else _photo() if (method, path) == ("POST", "/api/persons/{person_id}/photo")
         else BODIES.get((method, path), {})
     )
-    if path.endswith(("/media-link", "/video-events")):  # video routes address the case's video
+    if path.endswith(("/media-link", "/video-events", "/analyse")):  # video routes address the case's video
         ids = ids | {"item_id": ids["video_id"]}
+    if path.endswith("/cancel"):  # a queued clip job (cancelling it does not stop anything else)
+        ids = ids | {"job_id": ids["clip_job_id"]}
+    if path.endswith("/clip") and method == "GET":
+        ids = ids | {"job_id": ids["done_clip_id"]}
     return c.request(method, path.format(**ids), **kwargs)
 
 
@@ -229,7 +248,32 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
         "finding_id": overview.json()["findings"][0]["id"],
         "report_id": owner.post(f"/api/cases/{cid}/reports").json()["id"],
         "member_id": owner.get(f"/api/cases/{cid}/members").json()[0]["id"],
+        **_video_results(cid, video.json()["id"]),
     }
+
+
+def _video_results(case_id: str, video_id: str) -> dict[str, str]:
+    """A finished analysis with one appearance, a queued clip and a finished clip, as the video-worker leaves them."""
+    from app.models import VideoAppearance, VideoJob
+    from app.services import storage
+
+    with _session() as db:
+        common = {"case_id": case_id, "evidence_item_id": video_id, "source_sha256": "0" * 64, "settings": {}, "stats": {}}
+        done = VideoJob(kind="analysis", status="completed", stage="completed", params={}, **common)
+        queued = VideoJob(kind="clip", status="queued", stage="queued", params={"start": 0, "end": 5}, **common)
+        clip = VideoJob(kind="clip", status="completed", stage="completed", params={"start": 0, "end": 5}, **common)
+        db.add_all([done, queued, clip])
+        db.flush()
+        clip.output_path = f"cases/{case_id}/video/{clip.id}/clip.mp4"
+        storage.save_bytes(b"clip", clip.output_path)
+        a = VideoAppearance(job_id=done.id, case_id=case_id, evidence_item_id=video_id, number=1, track_id=1, category="person",
+                            label="person", start_seconds=1, end_seconds=4, start_frame=25, end_frame=100, detection_count=4,
+                            max_confidence=0.9, mean_confidence=0.8, best_frame=50, best_seconds=2, best_box=[0, 0, 10, 20],
+                            crop_path=f"cases/{case_id}/video/{done.id}/00001_crop.jpg")
+        storage.save_bytes(b"jpeg", a.crop_path)
+        db.add(a)
+        db.commit()
+        return {"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id}
 
 
 def _share(owner: TestClient, case_id: str, badge: str, role: str) -> str:

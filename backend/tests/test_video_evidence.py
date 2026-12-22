@@ -57,7 +57,8 @@ def test_the_real_file_type_and_category_are_checked(client: TestClient) -> None
     assert wrong_category.status_code == 422
     csv_as_video = client.post(f"/api/cases/{case_id}/evidence", data={"category": "video"}, files={"file": ("a.csv", b"a,b\n1,2\n", "text/csv")})
     assert csv_as_video.status_code == 422
-    other_video = client.post(f"/api/cases/{case_id}/evidence", data={"category": "video"}, files={"file": ("a.mov", MP4, "video/quicktime")})
+    # MP4, MOV, AVI and MKV are accepted (tests/test_video_intelligence.py); other video formats are not.
+    other_video = client.post(f"/api/cases/{case_id}/evidence", data={"category": "video"}, files={"file": ("a.webm", MP4, "video/webm")})
     assert other_video.status_code == 422
 
 

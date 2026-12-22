@@ -2,6 +2,7 @@
 # All configuration comes from the root .env file.
 #
 #   Start everything:   docker compose up -d --build
+#   Video worker logs:  docker compose logs -f video-worker
 #   Open the app:       http://localhost:5173
 #   Follow logs:        docker compose logs -f backend frontend
 #   Stop:               docker compose down        (data is kept in the "kathan_pgdata" volume)
@@ -50,6 +51,31 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  # AI Video Intelligence: analyses CCTV videos in the background (CPU; Docker on a Mac cannot use the Apple GPU).
+  # The first build downloads about 2.5 GB. To run KATHAN without it:  docker compose up -d db backend frontend
+  video-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.video
+    container_name: kathan-video-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      STORAGE_DIR: /workspace/storage
+      VIDEO_MODELS_DIR: /workspace/video_models
+    volumes:
+      - ./backend:/workspace/backend:ro # the worker cannot change the code
+      - ./storage:/workspace/storage # reads originals; writes thumbnails, playable copies and clips next to them
+      - ./video_models:/workspace/video_models # model weights, downloaded once
+    stop_grace_period: 30s # time to hand a running job back to the queue
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_started # the backend applies the database migrations
 
   frontend:
     build: ./frontend

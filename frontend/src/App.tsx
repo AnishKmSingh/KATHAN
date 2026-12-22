@@ -25,6 +25,7 @@ const EvidenceVaultPage = lazy(() => import('@/features/evidence/EvidencePages')
 const NetworkView = lazy(() => import('@/features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
 const AboutPage = lazy(() => import('@/features/public/AboutPage').then((m) => ({ default: m.AboutPage })))
 const HowItWorksPage = lazy(() => import('@/features/public/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })))
+const VideoIntelligencePage = lazy(() => import('@/features/videoIntel/VideoIntelligencePage').then((m) => ({ default: m.VideoIntelligencePage })))
 const SearchAcrossCasesPage = lazy(() => import('@/features/crossCase/SearchAcrossCasesPage').then((m) => ({ default: m.SearchAcrossCasesPage })))
 const ReportsPage = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsPage })))
 const ReportsTab = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsTab })))
@@ -109,6 +110,7 @@ const router = createBrowserRouter([
         ),
       },
       { path: 'search', element: <SearchAcrossCasesPage /> },
+      { path: 'video', element: <VideoIntelligencePage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'audit', element: <AuditPage /> },
       { path: 'settings', element: <SettingsPage /> },

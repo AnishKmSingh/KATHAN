@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction } from '@/hooks/useApi'
 import { api, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api'
+import { isVideoFile } from '@/lib/evidenceGroups'
 import { formatBytes, isoToLocalInput, localInputToIso, tzAbbrev } from '@/lib/format'
 import { CATEGORY_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
@@ -78,7 +79,7 @@ function EditDetails({ item, tz, onReplace, onClose, onSaved }: { item: Evidence
         <Field label="Title">
           <Input required maxLength={255} value={form.title} onChange={set('title')} />
         </Field>
-        <Field label="Evidence category" hint={video ? 'An MP4 file always belongs here.' : rowsReread ? 'The rows will be read again from the original file.' : undefined}>
+        <Field label="Evidence category" hint={video ? 'A video file always belongs here.' : rowsReread ? 'The rows will be read again from the original file.' : undefined}>
           <NativeSelect value={form.category} onChange={set('category')} disabled={video}>
             {CATEGORIES.filter((c) => video || c !== 'video').map((c) => (
               <option key={c} value={c}>
@@ -132,13 +133,13 @@ function ReplaceFile({ item, onClose, onSaved }: { item: EvidenceItem; onClose: 
   const [confirming, setConfirming] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const { busy, run } = useAction()
-  const video = file ? /\.mp4$/i.test(file.name) : item.category === 'video'
+  const video = file ? isVideoFile(file.name) : item.category === 'video'
   const tooBig = !!file && file.size > maxUploadMb(video) * MB
 
   const pick = (f: File | null) => {
     setFile(f)
     if (!f) return
-    const mp4 = /\.mp4$/i.test(f.name)
+    const mp4 = isVideoFile(f.name)
     if (mp4) setCategory('video')
     else if (category === 'video') setCategory(item.category === 'video' ? 'other' : item.category)
   }
@@ -219,7 +220,7 @@ function ReplaceFile({ item, onClose, onSaved }: { item: EvidenceItem; onClose: 
           <FileUp className="size-6 text-muted" />
           <span className="text-sm font-medium break-all text-ink">{file ? file.name : 'Choose the correct file'}</span>
           <span className={cn('text-xs', tooBig ? 'text-danger' : 'text-muted')}>
-            {!file ? 'CSV, JSON, TXT, PDF or MP3 up to 25 MB, MP4 up to 200 MB' : tooBig ? `${formatBytes(file.size)}, larger than the ${maxUploadMb(video)} MB limit` : formatBytes(file.size)}
+            {!file ? 'CSV, JSON, TXT, PDF or MP3 up to 25 MB, video (MP4, MOV, AVI, MKV) up to 2 GB' : tooBig ? `${formatBytes(file.size)}, larger than the ${maxUploadMb(video)} MB limit` : formatBytes(file.size)}
           </span>
           <input type="file" className="sr-only" accept={EVIDENCE_ACCEPT} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
         </label>

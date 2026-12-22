@@ -5,7 +5,7 @@ import type { EvidenceItem } from '@/types/api'
  * its own ID, file, hash and custody history, and the category the server stores does not change.
  */
 export const EVIDENCE_GROUPS = [
-  { id: 'cctv', label: 'CCTV Footage & Metadata', hint: 'MP4 footage and camera event lists', upload: 'video' },
+  { id: 'cctv', label: 'CCTV Footage & Metadata', hint: 'Video footage (MP4, MOV, AVI, MKV) and camera event lists', upload: 'video' },
   { id: 'call', label: 'Call Recordings', hint: 'MP3 recordings and call detail records', upload: 'call' },
   { id: 'gps', label: 'GPS / Location Records', hint: 'Location history and GPS exports', upload: 'gps' },
   { id: 'wifi', label: 'Wi-Fi Connection Logs', hint: 'Network connection and disconnection logs', upload: 'wifi' },
@@ -18,7 +18,7 @@ export type EvidenceGroupId = (typeof EVIDENCE_GROUPS)[number]['id']
 
 /** MP3 audio; WhatsApp and others save it as .mpeg. */
 export const isAudioFile = (name: string) => /\.(mp3|mpeg|mpga)$/i.test(name)
-export const isVideoFile = (name: string) => /\.mp4$/i.test(name)
+export const isVideoFile = (name: string) => /\.(mp4|mov|avi|mkv)$/i.test(name)
 
 type Grouped = Pick<EvidenceItem, 'category' | 'original_filename'>
 
@@ -64,7 +64,7 @@ export const hasRecords = (item: Pick<EvidenceItem, 'record_count' | 'file_type'
 
 /** The upload category after a file is picked, starting from the one the investigator chose. */
 export function categoryForFile(name: string, chosen: string): string {
-  if (isVideoFile(name)) return 'video' // an MP4 can only be video evidence
+  if (isVideoFile(name)) return 'video' // a video file can only be video evidence
   if (isAudioFile(name)) return chosen === 'call' ? 'call' : 'audio' // audio holds no records: a call, or plain audio
   if (chosen === 'video') return 'cctv'
   return chosen === 'audio' ? 'other' : chosen
@@ -73,8 +73,8 @@ export function categoryForFile(name: string, chosen: string): string {
 /** Why this file cannot be uploaded under this category, or null. The server checks again. */
 export function categoryProblem(name: string, category: string): string | null {
   if (category === 'audio' && !isAudioFile(name)) return 'Audio evidence must be an MP3 file. Choose another category for this file.'
-  if (category === 'video' && !isVideoFile(name)) return 'CCTV / video must be an MP4 file. Use CCTV metadata for event lists.'
-  if (category !== 'video' && isVideoFile(name)) return 'MP4 files belong under CCTV / video.'
+  if (category === 'video' && !isVideoFile(name)) return 'CCTV / video must be a video file (MP4, MOV, AVI or MKV). Use CCTV metadata for event lists.'
+  if (category !== 'video' && isVideoFile(name)) return 'Video files (MP4, MOV, AVI, MKV) belong under CCTV / video.'
   return null
 }
 

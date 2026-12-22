@@ -22,7 +22,8 @@ from app.schemas.evidence import EvidenceUpdate
 from app.services import access, audit, storage
 
 RECORD_EXT = {"csv", "json", "txt", "pdf"}
-VIDEO_EXT = {"mp4"}
+VIDEO_EXT = {"mp4", "mov", "avi", "mkv"}  # CCTV recordings; AI Video Intelligence makes a playable copy of AVI/MKV
+VIDEO_MIME = {"mp4": "video/mp4", "mov": "video/quicktime", "avi": "video/x-msvideo", "mkv": "video/x-matroska"}
 AUDIO_EXT = {"mp3", "mpeg", "mpga"}  # all MP3 audio; WhatsApp and others save it as .mpeg
 EVIDENCE_EXT = RECORD_EXT | VIDEO_EXT | AUDIO_EXT
 CATEGORIES = {"gps", "call", "wifi", "device", "cctv", "video", "other"}
@@ -56,11 +57,23 @@ def current_records(case_id: str) -> Select[tuple[EvidenceRecord]]:
     )
 
 
-def _looks_like_mp4(stream: BinaryIO) -> bool:
-    """An MP4 file starts with an 'ftyp' box: 4 bytes of size, then b'ftyp'. Reads, then rewinds."""
-    head = stream.read(12)
+def _looks_like_video(stream: BinaryIO, extension: str) -> bool:
+    """Check the file's first bytes match its extension. Reads, then rewinds.
+
+    MP4/MOV start with a box: 4 bytes of size, then 'ftyp' (or, in older QuickTime files, 'moov', 'mdat',
+    'wide', 'free' or 'skip'). AVI is a RIFF file of type 'AVI '. MKV starts with the EBML header 1A 45 DF A3.
+    """
+    head = stream.read(16)
     stream.seek(0)
-    return len(head) >= 12 and head[4:8] == b"ftyp"
+    if extension == "mp4":
+        return len(head) >= 12 and head[4:8] == b"ftyp"
+    if extension == "mov":
+        return len(head) >= 12 and head[4:8] in {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"}
+    if extension == "avi":
+        return head[:4] == b"RIFF" and head[8:12] == b"AVI "
+    if extension == "mkv":
+        return head[:4] == b"\x1a\x45\xdf\xa3"
+    return False
 
 
 def _looks_like_mp3(stream: BinaryIO) -> bool:
@@ -174,12 +187,12 @@ def _create_item(
     is_audio = extension in AUDIO_EXT
     if is_video != (category == "video"):
         raise ValidationFailed(
-            "Upload MP4 video files under 'CCTV / video'."
+            "Upload video files (MP4, MOV, AVI, MKV) under 'CCTV / video'."
             if is_video
-            else "'CCTV / video' accepts MP4 files only. Upload CCTV event lists (CSV or JSON) under 'CCTV metadata'."
+            else "'CCTV / video' accepts MP4, MOV, AVI and MKV videos only. Upload CCTV event lists (CSV or JSON) under 'CCTV metadata'."
         )
-    if is_video and not _looks_like_mp4(file):
-        raise ValidationFailed("This file is not a valid MP4 video, although its name ends in .mp4.")
+    if is_video and not _looks_like_video(file, extension):
+        raise ValidationFailed(f"This file is not a valid {extension.upper()} video, although its name ends in .{extension}.")
     if is_audio and not _looks_like_mp3(file):
         raise ValidationFailed(f"This file is not valid MP3 audio, although its name ends in .{extension}.")
     if camera_id and len(camera_id.strip()) > 100:
@@ -212,7 +225,7 @@ def _create_item(
         original_filename=stored.original_filename,
         stored_path=stored.relative_path,
         file_type=stored.extension,
-        mime_type="video/mp4" if is_video else "audio/mpeg" if is_audio else mime_type,
+        mime_type=VIDEO_MIME[extension] if is_video else "audio/mpeg" if is_audio else mime_type,
         camera_id=(camera_id or "").strip() or None,
         camera_location=(camera_location or "").strip() or None,
         recording_started_at=recording_started_at,
@@ -295,7 +308,7 @@ def _change_category(db: Session, item: EvidenceItem, category: str) -> None:
     if category not in CATEGORIES:
         raise ValidationFailed(f"Unknown evidence category '{category}'.")
     if (category == "video") != (item.file_type in VIDEO_EXT):
-        raise ValidationFailed("MP4 files belong under 'CCTV / video', and only MP4 files do. If this is the wrong file, use Replace File.")
+        raise ValidationFailed("Video files belong under 'CCTV / video', and only video files do. If this is the wrong file, use Replace File.")
     item.category = category
     if item.file_type not in {"csv", "json"}:
         return
@@ -465,10 +478,11 @@ def _process(db: Session, item: EvidenceItem, case: Case) -> None:
     path = storage.absolute_path(item.stored_path)
     notes = list(item.processing_notes)
     if item.file_type in VIDEO_EXT:
-        # Video is kept exactly as uploaded. KATHAN does not analyse what the video shows.
+        # Video is kept exactly as uploaded. Its content is only analysed on request, by AI Video Intelligence,
+        # which reads the stored file and writes its results separately.
         notes.append(
-            "Video stored unchanged for viewing. Its content is not analysed. CCTV event records whose "
-            "video_filename matches this file name are linked to it."
+            "Video stored unchanged. CCTV event records whose video_filename matches this file name are linked to it. "
+            "To search it for people or vehicles, run AI Video Intelligence."
         )
         item.processing_status = "stored_only"
         item.processing_notes = notes

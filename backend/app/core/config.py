@@ -71,8 +71,20 @@ class Settings(BaseSettings):
     sample_data_dir: Path = PROJECT_ROOT / "sample_data"
     max_upload_mb: int = 25
     max_photo_mb: int = 5  # person profile photographs
-    max_video_mb: int = 200  # MP4 video evidence (CCTV recordings)
+    max_video_mb: int = 2048  # video evidence (CCTV recordings: MP4, MOV, AVI, MKV)
     media_link_minutes: int = 120  # how long a video playback link works
+
+    # ---- AI Video Intelligence (the video-worker service; everything runs locally) ----
+    video_models_dir: Path = PROJECT_ROOT / "video_models"  # downloaded model weights
+    video_model: str = "yolo26n.pt"  # detector weights; yolo26s.pt is slower and finds more small objects
+    video_device: str = "cpu"  # "cpu"; "mps" only when the worker runs directly on a Mac, not in Docker
+    video_sample_fps: float = Field(default=5.0, gt=0, le=60)  # frames analysed per second of video
+    video_image_size: int = Field(default=960, ge=320, le=1920)  # detector input size; larger finds smaller objects
+    video_confidence: float = Field(default=0.1, ge=0.01, le=0.9)  # lowest score passed to the tracker
+    video_track_seconds: float = Field(default=3.0, gt=0, le=30)  # how long a hidden object keeps its tracking ID
+    video_gap_seconds: float = Field(default=2.0, gt=0, le=60)  # unseen longer than this = a new appearance
+    video_max_attempts: int = 3  # restarts of a job interrupted by a crash before it is marked failed
+    video_worker_name: str = ""  # defaults to the host name
 
     # ---- AI claim extraction ----
     llm_provider: Literal["none", "openai", "gemini"] = "none"

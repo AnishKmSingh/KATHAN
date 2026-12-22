@@ -1,5 +1,6 @@
 import { Download, Eye, FileUp, History, Pencil, Play, Replace, Search } from 'lucide-react'
 import { Fragment, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -99,7 +100,7 @@ export function UploadEvidenceDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; MP4 videos and MP3 audio are stored unchanged.">
+      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; videos and MP3 audio are stored unchanged.">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
           {!caseId && (
             <Field label="Case" className="sm:col-span-2">
@@ -155,7 +156,7 @@ export function UploadEvidenceDialog({
           )}
           <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-canvas px-4 py-7 text-center hover:border-brand sm:col-span-2">
             <FileUp className="size-6 text-muted" />
-            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose an MP4 video, or a CSV or JSON event list' : form.category === 'audio' ? 'Choose an MP3 file' : 'Choose a CSV, JSON, TXT, PDF, MP3 or MP4 file'}</span>
+            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose a video (MP4, MOV, AVI, MKV), or a CSV or JSON event list' : form.category === 'audio' ? 'Choose an MP3 file' : 'Choose a CSV, JSON, TXT, PDF, MP3 or video file'}</span>
             <span className={cn('text-xs', tooBig || problem ? 'text-danger' : 'text-muted')}>
               {file
                 ? problem
@@ -165,7 +166,7 @@ export function UploadEvidenceDialog({
                   : formatBytes(file.size)
                 : video
                   ? 'Up to 200 MB. CCTV events whose video_filename matches this file name are linked to it.'
-                  : 'Up to 25 MB (MP4 video up to 200 MB). Column names such as timestamp, device_id, latitude, caller, callee are detected automatically.'}
+                  : 'Up to 25 MB (video up to 2 GB). Column names such as timestamp, device_id, latitude, caller, callee are detected automatically.'}
             </span>
             <input type="file" className="sr-only" required accept={EVIDENCE_ACCEPT} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
           </label>
@@ -358,7 +359,10 @@ function VideoPlayer({ item, tz, startAt }: { item: EvidenceItem; tz: string; st
         ) : (
           <div className="aspect-video w-full animate-pulse rounded-md bg-subtle" />
         )}
-        <p className="mt-2 text-xs text-muted">Shown as stored. KATHAN does not analyse or identify anyone in video.</p>
+        <p className="mt-2 text-xs text-muted">
+          Shown as stored. To search it for people or vehicles, use{' '}
+          <Link to={`/video?case=${item.case_id}&video=${item.id}`} className="font-medium text-brand hover:underline">AI Video Intelligence</Link>. Nothing in a video is identified automatically.
+        </p>
       </div>
       <div className="min-w-0">
         <h4 className="mb-2 text-[13px] font-semibold text-ink">Linked CCTV events</h4>
