@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { Wordmark } from '@/components/brand/KathanMark'
 import { Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
+import { emptyPosting } from '@/types/api'
+import { PostingFields } from './PostingFields'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Field, Input } from '@/components/ui/primitives'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -64,6 +66,7 @@ export function AuthPanel({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<Mode>('signin')
   const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
+  const [posting, setPosting] = useState(emptyPosting)
   const [details, setDetails] = useState({ investigator_id: '', full_name: '', email: '' })
   const [newPassword, setNewPassword] = useState({ password: '', confirm: '' })
   const [challenge, setChallenge] = useState<OtpChallenge | null>(null)
@@ -96,7 +99,7 @@ export function AuthPanel({ onDone }: { onDone: () => void }) {
     run(async () => {
       const ch =
         mode === 'signup'
-          ? await requestSignupCode({ ...details, password: newPassword.password })
+          ? await requestSignupCode({ ...details, posting, password: newPassword.password })
           : mode === 'reset'
             ? await requestResetCode(identifier)
             : await requestLoginCode(identifier)
@@ -276,6 +279,7 @@ export function AuthPanel({ onDone }: { onDone: () => void }) {
           <Field label="Email">
             <Input className="h-11" type="email" autoComplete="email" value={details.email} onChange={set('email')} placeholder="e.g. investigator@agency.gov.in" required maxLength={255} />
           </Field>
+          <PostingFields value={posting} change={setPosting} />
           {newPasswordFields}
           {errorBox}
           <Button type="submit" size="xl" className="w-full" disabled={busy}>

@@ -272,6 +272,7 @@ class MemberRoleUpdate(BaseModel):
 
 
 class MemberAdd(MemberRoleUpdate):
+    role: AssignableRole = "viewer"
     identifier: str = Field(min_length=3, max_length=255, description="Email or Investigator ID of a registered investigator")
 
 

@@ -90,9 +90,13 @@ export function SettingsPage() {
                   items={[
                     ['Name', user.full_name],
                     ['Email', user.email],
-                    ['Role', user.role],
+                    ['Account type', user.role],
+                    ['Default case access', 'Viewer when assigned'],
                     ['Investigator ID', user.badge_id ?? '—'],
-                    ['Unit', user.department ?? '—'],
+                    ['Station / unit', user.posting?.station ?? '-'],
+                    ['Rank', user.posting?.rank ?? '-'],
+                    ['Designation', user.posting?.designation ?? '-'],
+                    ['Department', user.department ?? '—'],
                     ['Sign-in method', user.has_password ? 'Password (email code as a backup)' : 'Email code only — set a password below'],
                     ['Last sign-in', formatDateTime(user.last_login_at, 'Asia/Kolkata')],
                   ]}

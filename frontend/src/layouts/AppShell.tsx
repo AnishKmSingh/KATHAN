@@ -1,12 +1,14 @@
-import { Archive, ChevronDown, FileText, FolderOpen, GanttChart, History, LayoutDashboard, LogOut, Menu, Network, Plus, ScanSearch, Settings, UserRound, X, type LucideIcon } from 'lucide-react'
+import { Users, Bell, Archive, ChevronDown, FileText, FolderOpen, GanttChart, History, LayoutDashboard, LogOut, Menu, Network, Plus, ScanSearch, Settings, UserRound, X, type LucideIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
 import { Wordmark } from '@/components/brand/KathanMark'
 import { LoadingBlock } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/menu'
 import { useAuth } from '@/features/auth/AuthContext'
+import { api } from '@/lib/api'
+import { useApi } from '@/hooks/useApi'
 import { cn } from '@/lib/utils'
 
 interface NavEntry {
@@ -21,6 +23,7 @@ const NAV: { heading: string; items: NavEntry[] }[] = [
     heading: 'Workspace',
     items: [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/department', label: 'My Department', icon: Users },
       { to: '/cases', label: 'Cases', icon: FolderOpen },
       { to: '/evidence', label: 'Evidence Vault', icon: Archive },
     ],
@@ -80,8 +83,48 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
+interface EvidenceNotice {
+  id: string
+  case_id: string | null
+  item_id: string | null
+  message: string
+  read_at: string | null
+}
+
+function Notifications() {
+  const navigate = useNavigate()
+  const { data, reload, error } = useApi(() => api.get<EvidenceNotice[]>('/notifications').then((r) => r.data))
+  useEffect(() => {
+    const timer = window.setInterval(reload, 60000)
+    return () => window.clearInterval(timer)
+  }, [reload])
+  const unread = data?.filter((notice) => !notice.read_at).length ?? 0
+  return (
+    <DropdownMenu onOpenChange={(open) => { if (open) void reload() }}>
+      <DropdownMenuTrigger aria-label={`Notifications, ${unread} unread`} className="relative rounded-md p-2 hover:bg-subtle">
+        <Bell className="size-5" />
+        {unread > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-brand px-1.5 text-xs text-white">{unread}</span>}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-96 w-80 max-w-[90vw] overflow-y-auto">
+        <p className="px-2 py-2 text-sm font-semibold">Notifications</p>
+        <DropdownMenuSeparator />
+        {error ? <p className="p-2 text-sm text-danger">{error}</p> : data?.length ? data.map((notice) => (
+          <DropdownMenuItem key={notice.id} className={cn('whitespace-normal break-words py-3', !notice.read_at && 'bg-brand-soft font-semibold')}
+            onSelect={() => {
+              navigate(notice.item_id ? `/cases/${notice.case_id}/evidence?item=${notice.item_id}`
+                : notice.case_id ? `/cases/${notice.case_id}` : '/department')
+              if (!notice.read_at) void api.post(`/notifications/${notice.id}/read`).then(reload, reload)
+            }}>
+            {notice.message}
+          </DropdownMenuItem>
+        )) : <p className="p-2 text-sm text-muted">{data ? 'No notifications yet' : 'Loading...'}</p>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function AppShell() {
-  const { user, logout } = useAuth()
+  const { user, logout, canCreate } = useAuth()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const parts = (user?.full_name ?? '?').split(' ').filter(Boolean)
@@ -127,11 +170,12 @@ export function AppShell() {
           <p className="hidden text-[13px] text-muted lg:block">Investigation workspace</p>
 
           <div className="ml-auto flex items-center gap-2 sm:gap-3">
-            <Button asChild size="sm" variant="secondary" className="hidden sm:inline-flex">
+            {canCreate && <Button asChild size="sm" variant="secondary" className="hidden sm:inline-flex">
               <Link to="/cases/new">
                 <Plus /> New case
               </Link>
-            </Button>
+            </Button>}
+            <Notifications key={user?.id} />
             <DropdownMenu>
               <DropdownMenuTrigger aria-label="Account menu" className="flex items-center gap-2.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring">
                 <span className="flex size-9 items-center justify-center rounded-full bg-brand-strong text-xs font-semibold uppercase text-white">{initials}</span>

@@ -15,6 +15,10 @@ ROLES = ["viewer", "analyst", "editor", "owner"]
 # Who may use each endpoint: the lowest role, or None for endpoints that are not about one case.
 # test_every_endpoint_is_listed fails if an endpoint is added without deciding this.
 ENDPOINTS: dict[tuple[str, str], str | None] = {
+    ("GET", "/api/department/catalogue"): None,
+    ("POST", "/api/department/posting"): None,
+    ("GET", "/api/department/staff"): None,
+    ("POST", "/api/department/staff/{staff_id}"): None,
     ("POST", "/api/auth/signup/request-otp"): None,
     ("POST", "/api/auth/login/request-otp"): None,
     ("POST", "/api/auth/verify-otp"): None,
@@ -29,6 +33,9 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/analysis/defaults"): None,
     ("GET", "/api/cases/categories"): None,
     ("GET", "/api/cases/same-title"): None,  # only names the user's own cases: tested below
+    ("GET", "/api/notifications"): None,
+    ("POST", "/api/notifications/{notification_id}/read"): None,
+    ("POST", "/api/evidence/{item_id}/decision"): "owner",
     ("GET", "/api/evidence/categories"): None,
     ("POST", "/api/cases"): None,
     # Lists across cases: tested in test_lists_only_contain_the_users_cases
@@ -102,6 +109,7 @@ NEEDS_OTHER_STATUS = ("/archive", "/restore")
 BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/findings/{finding_id}/review"): {"json": {"action": "reviewed"}},
     ("POST", "/api/cases/{case_id}/analysis/run"): {"json": {}},
+    ("POST", "/api/evidence/{item_id}/decision"): {"json": {"approve": True}},
     ("PATCH", "/api/evidence/{item_id}"): {"json": {"title": "Corrected title"}},
     ("POST", "/api/evidence/{item_id}/replace"): {
         "data": {"reason": "Wrong file uploaded", "confirm": "true"},
@@ -421,16 +429,41 @@ def test_the_demo_case_is_shared_but_does_not_list_other_investigators(client: T
 
     seed.seed()
     (demo,) = client.get("/api/cases").json()
-    assert demo["is_synthetic"] and demo["my_role"] == "editor"  # investigators who already existed
+    assert demo["is_synthetic"] and demo["my_role"] == "viewer"  # investigators who already existed
     codes: list[str] = []
     monkeypatch.setattr(mailer, "send_otp", lambda to, name, code, purpose, case_number=None: codes.append(code) or "email")
     body = {"investigator_id": "NEW-1", "full_name": "New Person", "email": "new@test.local", "password": "Teal-Lantern-42"}
     ch = client.post("/api/auth/signup/request-otp", json=body).json()["challenge_id"]
     token = client.post("/api/auth/verify-otp", json={"challenge_id": ch, "code": codes[0]}).json()["access_token"]
     new = {"Authorization": f"Bearer {token}"}
-    assert [c["case_number"] for c in client.get("/api/cases", headers=new).json()] == ["CASE-2026-001"]  # and nothing else
+    assert client.get("/api/cases", headers=new).json() == []
     assert "New Person" not in client.get(f"/api/cases/{demo['id']}/members").text
     assert client.post(f"/api/cases/{demo['id']}/members", json={"identifier": "NEW-1", "role": "viewer"}).status_code == 403
+
+
+def test_demo_editors_cannot_review_even_their_own_submission(client: TestClient) -> None:
+    from app import seed
+
+    other = _investigator("OTHER-11")
+    seed.seed()
+    demo, = client.get("/api/cases").json()
+    from sqlalchemy import update
+    from app.models import CaseMember
+
+    assert client.post(f"/api/cases/{demo['id']}/evidence", **_csv()).status_code == 403
+    # Simulate pre-existing demo Editors, whose explicit access is preserved.
+    with _session() as db:
+        db.execute(update(CaseMember).where(CaseMember.case_id == demo["id"], CaseMember.role == "viewer").values(role="editor"))
+        db.commit()
+    item = client.post(f"/api/cases/{demo['id']}/evidence", **_csv()).json()
+    assert item["approval_status"] == "pending" and not item["is_current"]
+    assert client.get("/api/notifications").json() == []
+    assert other.get("/api/notifications").json() == []
+    url = f"/api/evidence/{item['id']}"
+    for editor in (client, other):
+        for approve in (True, False):
+            assert editor.post(url + "/decision", json={"approve": approve, "note": "Wrong file"}).status_code == 403
+    assert client.get(url).json()["approval_status"] == "pending"
 
 
 def test_a_server_administrator_can_assign_an_owner(world: SimpleNamespace) -> None:
@@ -495,3 +528,119 @@ def test_the_same_title_warning_only_names_ones_own_cases(world: SimpleNamespace
     assert matches(world.owner, "Confidential") == matches(world.stranger) == []
     r = world.owner.post("/api/cases", json={"case_number": "OTHER-1", "title": "Confidential title", "category": "Theft"})
     assert r.status_code == 201  # a warning, never a refusal
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_editor_submission(world: SimpleNamespace, approve: bool) -> None:
+    owner, editor = world.owner, world.editor
+    path = f"/api/cases/{world.ids['case_id']}/evidence"
+    assert owner.get("/api/notifications").json() == []
+    item = editor.post(path, **_csv()).json()
+    assert item["approval_status"] == "pending" and not item["is_current"]
+    url = f"/api/evidence/{item['id']}"
+    assert owner.get("/api/dashboard").json()["metrics"]["evidence_items"] == 2
+    notice, = owner.get("/api/notifications").json()
+    assert notice["item_id"] == item["id"] and notice["read_at"] is None
+    read = f"/api/notifications/{notice['id']}/read"
+    assert editor.post(read).status_code == 404
+    assert owner.post(read).status_code == 204
+    assert owner.get("/api/notifications").json()[0]["read_at"]
+    assert owner.get(url).json()["approval_status"] == "pending"
+    viewer = world.viewer
+    record_id = owner.get(url + "/records").json()["items"][0]["id"]
+    for endpoint in (path, "/api/evidence"):
+        assert item["id"] in {i["id"] for i in owner.get(endpoint).json()}
+        assert item["id"] not in {i["id"] for i in viewer.get(endpoint).json()}
+    for suffix in ("", "/file", "/versions", "/custody", "/records"):
+        assert viewer.get(url + suffix).status_code == 404
+    assert viewer.get(f"/api/records/{record_id}").status_code == 404
+    assert viewer.post(url + "/verify").status_code == 404
+    assert item["id"] not in viewer.get("/api/audit").text
+    assert item["id"] not in viewer.get("/api/dashboard").text
+    decision = url + "/decision"
+    assert owner.post(decision, json={"approve": False}).is_error
+    body = {"approve": approve, "note": "Incorrect source"}
+    result = owner.post(decision, json=body).json()
+    status = "approved" if approve else "rejected"
+    assert result["approval_status"] == status and result["is_current"] == approve
+    assert (item["id"] in {i["id"] for i in viewer.get(path).json()}) == approve
+    assert viewer.get(url + "/file").status_code == (200 if approve else 404)
+    assert viewer.get(f"/api/records/{record_id}").status_code == (200 if approve else 404)
+    assert (item["id"] in viewer.get("/api/audit").text) == approve
+    assert owner.post(decision, json=body).status_code == 409
+    assert owner.get("/api/dashboard").json()["metrics"]["evidence_items"] == 2 + int(approve)
+    assert owner.get(url + "/file").status_code == 200
+    message = editor.get("/api/notifications").json()[0]["message"]
+    assert any(event["action"] == f"evidence.{status}" for event in owner.get(url + "/custody").json()["events"])
+    assert status in message
+    if not approve:
+        assert "Incorrect source" in message
+
+
+def test_department_two_devices(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.main import app
+    from app.models import User
+    from app.services import departments, mailer
+
+    codes = []
+    monkeypatch.setattr(mailer, "send_otp", lambda *a, **kw: codes.append(a[2]) or "email")
+    posting = dict(state="Telangana", district="Hyderabad", station="Training A",
+                   department="Cyber Crime Cell", rank="Inspector", designation="SHO")
+    supervisor = client.post("/api/department/posting", json=posting).json()
+    assert client.get("/api/department/staff").status_code == 403
+    with _session() as db:
+        departments.set_supervisor(db, db.get(User, supervisor["id"]), True)
+    device = TestClient(app)
+    catalogue = device.get("/api/department/catalogue").json()
+    assert len(catalogue["departments"]) == 15
+    assert all(catalogue["ranks"][d] for d in catalogue["departments"])
+    assert "Technical Analyst" in catalogue["ranks"]["Cyber Crime Cell"]
+    assert "Inspector" not in catalogue["ranks"]["Legal and Prosecution"]
+    assert device.post("/api/auth/signup/request-otp", json=dict(
+        investigator_id="BAD-12", full_name="Invalid Rank", email="invalid@test.local",
+        password="Teal-Lantern-42", posting=posting | {"rank": "Public Prosecutor"},
+    )).status_code == 422
+    assert catalogue["units"] == [{k: posting[k] for k in ("state", "district", "station", "department")}]
+    signup = dict(investigator_id="UNIT-55", full_name="Test Worker", email="worker@test.local",
+                  password="Teal-Lantern-42", posting=posting)
+    ch = device.post("/api/auth/signup/request-otp", json=signup).json()
+    result = device.post("/api/auth/verify-otp", json=dict(challenge_id=ch["challenge_id"], code=codes[0])).json()
+    device.headers["Authorization"] = "Bearer " + result["access_token"]
+    uid = result["user"]["id"]
+    assert device.get("/api/cases").json() == []
+    assert device.get("/api/department/staff").status_code == 403
+    assert device.post("/api/department/posting", json=posting).status_code == 409
+    outsider = _investigator("OUT-21")
+    other = outsider.post("/api/department/posting", json=posting | {"station": "Training B"}).json()
+    assert other["id"] not in client.get("/api/department/staff").text
+    assert client.post("/api/department/staff/" + other["id"], json={"status":"verified"}).status_code == 404
+    case = client.post("/api/cases", json=dict(case_number="ABC-12", title="Assignment test", category="Theft")).json()
+    members = "/api/cases/" + case["id"] + "/members"
+    assert client.post(members, json=dict(identifier="UNIT-55", role="editor")).status_code == 403
+    review = "/api/department/staff/" + uid
+    first = client.post("/api/cases", json=dict(case_number="ABC-11", title="First assignment", category="Theft")).json()
+    grant = {"status": "verified", "case_ids": [first["id"]]}
+    assert client.post(review, json=grant | {"case_ids": [first["id"], "unknown"]}).status_code == 404
+    assert device.get("/api/cases").json() == []
+    assert device.get("/api/auth/me").json()["posting_status"] == "pending"
+    assert client.post(review, json=grant).status_code == 200
+    assigned, = device.get("/api/cases").json()
+    assert assigned["id"] == first["id"] and assigned["my_role"] == "viewer"
+    assert client.post(members, json=dict(identifier="OUT-21", role="viewer")).status_code == 403
+    added = client.post(members, json={"identifier": "UNIT-55"})
+    assert added.status_code == 201 and added.json()["role"] == "viewer"
+    path = members + "/" + added.json()["id"]
+    assert device.get("/api/cases").json()[0]["my_role"] == "viewer"
+    assert device.patch(path, json={"role": "editor"}).status_code == 403
+    assert client.patch(path, json={"role": "owner"}).status_code == 422
+    assert client.patch(path, json={"role": "editor"}).status_code == 200
+    second = TestClient(app)
+    login = second.post("/api/auth/login", json=dict(identifier="UNIT-55", password=signup["password"])).json()
+    second.headers["Authorization"] = "Bearer " + login["access_token"]
+    profile = second.get("/api/auth/me").json()
+    assert profile["id"] == uid and profile["posting_status"] == "verified"
+    assert profile["posting"]["station"] == "Training A" and not profile["is_supervisor"]
+    roles = {c["id"]: c["my_role"] for c in second.get("/api/cases").json()}
+    assert roles == {first["id"]: "viewer", case["id"]: "editor"}
+    assert "ABC-12" in second.get("/api/notifications").text
+    assert device.get("/api/auth/me").json()["posting_status"] == "verified"

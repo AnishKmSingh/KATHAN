@@ -12,6 +12,8 @@ import { cn } from '@/lib/utils'
 import type { Custody, CustodyEvent, EvidenceItem } from '@/types/api'
 
 const ACTION: Record<string, { label: string; icon: LucideIcon }> = {
+  'evidence.approved': { label: 'Approved', icon: ShieldCheck },
+  'evidence.rejected': { label: 'Rejected', icon: ShieldX },
   'evidence.uploaded': { label: 'Uploaded', icon: Upload },
   'evidence.viewed': { label: 'Viewed', icon: Eye },
   'evidence.downloaded': { label: 'Original downloaded', icon: Download },

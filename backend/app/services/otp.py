@@ -20,7 +20,8 @@ from app.core.config import get_settings
 from app.core.errors import ConflictError, DomainError, ForbiddenError, NotFoundError, TooManyRequests
 from app.db.base import utcnow
 from app.models import OtpChallenge, User
-from app.services import access, audit, mailer
+from app.schemas.auth import Posting
+from app.services import audit, mailer, departments
 
 HOURLY_LIMIT = 10
 PASSWORD_RESET = "pw_reset"
@@ -70,7 +71,7 @@ def _check_rate(db: Session, email: str, purpose: str) -> None:
         raise TooManyRequests("Too many codes requested for this email. Try again in an hour.")
 
 
-def _issue(db: Session, *, purpose: str, email: str, name: str, **fields: str | None) -> OtpChallenge:
+def _issue(db: Session, *, purpose: str, email: str, name: str, **fields: str | dict | None) -> OtpChallenge:
     s = get_settings()
     _check_rate(db, email, purpose)
     # Only the newest code is valid.
@@ -96,7 +97,7 @@ def _issue(db: Session, *, purpose: str, email: str, name: str, **fields: str | 
     return challenge
 
 
-def request_signup(db: Session, investigator_id: str, full_name: str, email: str, password_hash: str | None = None) -> OtpChallenge:
+def request_signup(db: Session, investigator_id: str, full_name: str, email: str, password_hash: str | None = None, posting: Posting | None = None) -> OtpChallenge:
     email = normalize_email(email)
     investigator_id = normalize_investigator_id(investigator_id)
     full_name = " ".join(full_name.split())
@@ -111,7 +112,7 @@ def request_signup(db: Session, investigator_id: str, full_name: str, email: str
     if db.scalar(select(User.id).where(func.upper(User.badge_id) == investigator_id)):
         raise ConflictError("This Investigator ID is already registered. Sign in instead.")
     return _issue(
-        db, purpose="signup", email=email, name=full_name, investigator_id=investigator_id, full_name=full_name, password_hash=password_hash
+        db, purpose="signup", email=email, name=full_name, investigator_id=investigator_id, full_name=full_name, password_hash=password_hash, posting=posting.model_dump() if posting else None
     )
 
 
@@ -172,7 +173,11 @@ def verify(db: Session, challenge_id: str, code: str, purpose: str | None = None
         ch.password_hash = None
         db.add(user)
         db.flush()
-        access.share_demo_case(db, user)
+        user.posting_status = "incomplete"
+        db.flush()
+        if ch.posting:
+            departments.submit(db, user, Posting.model_validate(ch.posting))
+            ch.posting = None
         audit.record(db, action="user.signup", summary=f"Investigator account created for {user.full_name} ({user.badge_id})", user=user)
         return user
 

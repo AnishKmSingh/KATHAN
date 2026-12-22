@@ -27,7 +27,7 @@ DOWNLOADED = "evidence.downloaded"
 CHECKED = "evidence.integrity_checked"
 EDITED = "evidence.edited"
 SUPERSEDED = "evidence.superseded"
-CUSTODY_ACTIONS = (UPLOADED, VIEWED, DOWNLOADED, CHECKED, EDITED, SUPERSEDED)
+CUSTODY_ACTIONS = (UPLOADED, VIEWED, DOWNLOADED, CHECKED, EDITED, SUPERSEDED, "evidence.approved", "evidence.rejected")
 
 # Reopening the same item within this time is one viewing, not several.
 VIEW_WINDOW = timedelta(minutes=15)
@@ -167,7 +167,7 @@ def version_list(db: Session, item: EvidenceItem) -> list[EvidenceVersion]:
         a = replaced.get(i.id)
         out.append(
             EvidenceVersion(
-                id=i.id, version=i.version, is_current=i.is_current, original_filename=i.original_filename, category=i.category,
+                id=i.id, version=i.version, is_current=i.is_current, approval_status=i.approval_status, original_filename=i.original_filename, category=i.category,
                 file_size=i.file_size, sha256=i.sha256, uploaded_at=i.created_at, uploaded_by_name=uploader.full_name if uploader else None,
                 replaced_at=a.created_at if a else None, replaced_by_name=a.actor_name if a else None,
                 replaced_reason=a.details.get("reason") if a else None,

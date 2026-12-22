@@ -16,7 +16,7 @@ import { CustodySection } from './CustodySection'
 import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
 import type { CaseSummary, EvidenceItem, EvidenceRecord, EvidenceVersion, RecordWithSource, VideoEvent } from '@/types/api'
 
-export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: string; tz?: string; onUploaded: () => void }) {
+export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { caseId?: string; needsReview?: boolean; tz?: string; onUploaded: () => void }) {
   const [open, setOpen] = useState(false)
   const cases = useApi(() => (caseId ? Promise.resolve([] as CaseSummary[]) : api.get<CaseSummary[]>('/cases').then((r) => r.data)), [caseId])
   const [form, setForm] = useState({ case_id: caseId ?? '', category: 'gps', title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' })
@@ -25,7 +25,9 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
   const { busy, run } = useAction()
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const video = form.category === 'video'
-  const zone = tz ?? cases.data?.find((c) => c.id === form.case_id)?.timezone ?? 'Asia/Kolkata'
+  const selectedCase = cases.data?.find((c) => c.id === form.case_id)
+  const pending = needsReview ?? (selectedCase?.my_role === 'editor')
+  const zone = tz ?? selectedCase?.timezone ?? 'Asia/Kolkata'
   const maxMb = maxUploadMb(video)
   const tooBig = !!file && file.size > maxMb * MB
 
@@ -58,9 +60,10 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
           onUploadProgress: (p) => setProgress(p.total ? Math.round((p.loaded / p.total) * 100) : null),
         })
         const status = PROCESSING_LABEL[data.processing_status]?.label ?? data.processing_status
+        if (data.approval_status === 'pending') toast.success('Sent to the case owner for approval')
         if (data.processing_status === 'failed') toast.error(`${data.evidence_code}: ${status}. ${data.processing_notes.join(' ')}`)
-        else if (data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
-        else toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
+        else if (data.approval_status !== 'pending' && data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
+        else if (data.approval_status !== 'pending') toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
         setOpen(false)
         setFile(null)
         setForm((f) => ({ ...f, title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' }))
@@ -148,7 +151,7 @@ export function UploadEvidenceDialog({ caseId, tz, onUploaded }: { caseId?: stri
           <div className="sm:col-span-2">
             <DialogFooter>
               <Button type="submit" disabled={busy || !file || tooBig}>
-                {busy && <Spinner />} {video ? 'Upload video' : 'Upload and parse'}
+                {busy && <Spinner />} {pending ? 'Submit for owner approval' : video ? 'Upload video' : 'Upload and parse'}
               </Button>
             </DialogFooter>
           </div>
@@ -163,6 +166,8 @@ export function EvidenceTable({
   tz,
   showCase,
   onOpen,
+  canReview,
+  onReviewed,
   canEdit,
   onEdit,
 }: {
@@ -170,6 +175,8 @@ export function EvidenceTable({
   tz: string | ((item: EvidenceItem) => string)
   showCase?: boolean
   onOpen: (item: EvidenceItem) => void
+  canReview: (item: EvidenceItem) => boolean
+  onReviewed: () => void
   canEdit?: (item: EvidenceItem) => boolean
   onEdit?: (item: EvidenceItem) => void
 }) {
@@ -193,11 +200,17 @@ export function EvidenceTable({
           <tr key={item.id} className="cursor-pointer hover:bg-canvas" onClick={() => onOpen(item)}>
             <td className="px-4 py-3">
               <div className="flex items-center gap-2">
+                {item.approval_status === 'pending' && <Badge className="bg-warn-soft text-warn">Waiting for approval</Badge>}
                 <span className="font-mono text-xs text-muted">{item.evidence_code}</span>
                 {item.version > 1 && <Badge className="bg-brand-soft text-brand-strong">v{item.version}</Badge>}
                 {item.is_synthetic && <SyntheticBadge />}
               </div>
               <p className="mt-0.5 font-medium text-ink">{item.title}</p>
+              {item.approval_status === 'pending' && canReview(item) && (
+                <div className="mt-2 w-fit cursor-default" onClick={(event) => event.stopPropagation()}>
+                  <ReviewEvidence compact item={item} onDone={onReviewed} />
+                </div>
+              )}
             </td>
             {showCase && <td className="px-3 py-3 font-mono text-xs text-ink-2">{item.case_number}</td>}
             <td className="px-3 py-3">
@@ -234,7 +247,7 @@ export function EvidenceTable({
             </td>
             {onEdit && (
               <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                {canEdit?.(item) && (
+                {item.is_current && canEdit?.(item) && (
                   <Button size="icon-sm" variant="ghost" title="Edit evidence" aria-label={`Edit evidence ${item.evidence_code}`} onClick={() => onEdit(item)}>
                     <Pencil />
                   </Button>
@@ -405,11 +418,51 @@ function Versions({ item, tz, onOpen }: { item: EvidenceItem; tz: string; onOpen
   )
 }
 
+function ReviewEvidence({ item, onDone, compact = false }: { item: EvidenceItem; onDone: () => void; compact?: boolean }) {
+  const [reason, setReason] = useState<string | null>(null)
+  const { busy, run } = useAction()
+  const decide = (approve: boolean) => run(async () => {
+    try {
+      await api.post(`/evidence/${item.id}/decision`, { approve, note: reason ?? '' })
+      toast.success(approve ? 'Evidence approved' : 'Evidence rejected')
+      onDone()
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  })
+  return (
+    <div className={compact ? 'space-y-2' : 'space-y-3 rounded-md border border-line bg-subtle p-4 text-sm'}>
+      <p className={compact ? 'text-xs text-muted' : undefined}>
+        Submitted by {item.uploaded_by_name ?? 'an editor'}
+        {!compact && '. This file stays out of analysis until approved.'}
+      </p>
+      {reason !== null && (
+        <Textarea aria-label="Reason for rejection" placeholder="Reason for rejection (5 to 500 characters)"
+          maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
+      )}
+      <div className="flex gap-2">
+        {reason === null ? (
+          <>
+            <Button size="sm" disabled={busy} onClick={() => decide(true)}>Approve</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setReason('')}>Reject</Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" disabled={busy || reason.trim().length < 5} onClick={() => decide(false)}>Confirm rejection</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setReason(null)}>Cancel</Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function EvidenceSheet({
   itemId: openedId,
   tz,
   onClose,
   startAt,
+  reviewCaseId,
   canEdit = false,
   onChanged,
 }: {
@@ -417,6 +470,7 @@ export function EvidenceSheet({
   tz: string
   onClose: () => void
   startAt?: number
+  reviewCaseId?: string
   canEdit?: boolean
   onChanged?: () => void
 }) {
@@ -467,7 +521,7 @@ export function EvidenceSheet({
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge className={it.is_current ? 'bg-brand-soft text-brand-strong' : 'bg-warn-soft text-warn'}>
-                Version {it.version} · {it.is_current ? 'Current version' : 'Previous version'}
+                Version {it.version} · {it.approval_status === 'pending' ? 'Waiting for approval' : it.approval_status === 'rejected' ? 'Rejected' : it.is_current ? 'Current version' : 'Previous version'}
               </Badge>
               {it.is_synthetic && <SyntheticBadge />}
               {canEdit && it.is_current && (
@@ -481,7 +535,10 @@ export function EvidenceSheet({
                 </div>
               )}
             </div>
-            {(it.version > 1 || !it.is_current) && <Versions key={it.id} item={it} tz={tz} onOpen={showVersion} />}
+            {reviewCaseId === it.case_id && it.approval_status === 'pending' && (
+              <ReviewEvidence key={it.id} item={it} onDone={() => { onChanged?.(); close() }} />
+            )}
+            {it.approval_status === 'approved' && (it.version > 1 || !it.is_current) && <Versions key={it.id} item={it} tz={tz} onOpen={showVersion} />}
             {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[

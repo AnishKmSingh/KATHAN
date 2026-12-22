@@ -37,6 +37,7 @@ class EvidenceItemOut(ORMModel):
     case_number: str | None = None
     evidence_code: str
     version: int
+    approval_status: str
     is_current: bool
     category: str
     title: str
@@ -88,6 +89,7 @@ class EvidenceUpdate(BaseModel):
 class EvidenceVersion(BaseModel):
     id: str
     version: int
+    approval_status: str
     is_current: bool
     original_filename: str
     category: str
@@ -163,3 +165,17 @@ class RecordWithSource(EvidenceRecordOut):
     evidence_category: str
     original_filename: str
     is_synthetic: bool
+
+
+class EvidenceDecision(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+class NotificationOut(BaseModel):
+    id: str
+    item_id: str | None
+    case_id: str | None
+    message: str
+    read_at: datetime | None
+    created_at: datetime

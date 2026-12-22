@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router'
 import { Archive, Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { EmptyState, ErrorState, LoadingBlock, PageHeader } from '@/components/common'
@@ -55,6 +56,9 @@ export function EvidenceVaultPage() {
   )
   const tzFor = (id: string) => cases.data?.find((c) => c.id === id)?.timezone ?? 'UTC'
   const { editing, editor } = useRowEditor((i) => tzFor(i.case_id), () => void reload())
+  const canReview = (item: EvidenceItem) => !!cases.data?.some(
+    (c) => c.id === item.case_id && c.my_role === 'owner' && c.status !== 'archived',
+  )
   const canEdit = (i: EvidenceItem) => {
     const c = cases.data?.find((x) => x.id === i.case_id)
     return !!c && atLeast(c, 'analyst')
@@ -81,10 +85,17 @@ export function EvidenceVaultPage() {
       {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence found">Upload GPS, call, Wi-Fi, device-activity or CCTV records.</EmptyState>}
       {data && data.length > 0 && (
         <Card className="scroll-thin overflow-x-auto">
-          <EvidenceTable items={data} tz={(i) => tzFor(i.case_id)} showCase onOpen={setOpen} canEdit={canEdit} onEdit={editing} />
+          <EvidenceTable items={data} tz={(i) => tzFor(i.case_id)} showCase canReview={canReview} onReviewed={reload} onOpen={setOpen} canEdit={canEdit} onEdit={editing} />
         </Card>
       )}
-      <EvidenceSheet itemId={open?.id ?? null} tz={open ? tzFor(open.case_id) : 'UTC'} onClose={() => setOpen(null)} canEdit={!!open && canEdit(open)} onChanged={reload} />
+      <EvidenceSheet
+        itemId={open?.id ?? null}
+        tz={open ? tzFor(open.case_id) : 'UTC'}
+        onClose={() => setOpen(null)}
+        canEdit={!!open && canEdit(open)}
+        reviewCaseId={open && canReview(open) ? open.case_id : undefined}
+        onChanged={reload}
+      />
       {editor}
     </>
   )
@@ -94,8 +105,16 @@ export function EvidenceTab() {
   const { caseData: c, reloadCase } = useCase()
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
-  const [open, setOpen] = useState<string | null>(null)
+  const [params, setParams] = useSearchParams()
+  const open = params.get('item')
+  const setOpen = (id: string | null) => {
+    const next = new URLSearchParams(params)
+    if (id) next.set('item', id)
+    else next.delete('item')
+    setParams(next, { replace: true })
+  }
   const canEdit = atLeast(c, 'analyst')
+  const canReview = canEdit && c.my_role === 'owner'
   const { data, error, loading, reload } = useApi(
     () => api.get<EvidenceItem[]>(`/cases/${c.id}/evidence`, { params: { q: q || undefined, category: category || undefined } }).then((r) => r.data),
     [c.id, q, category],
@@ -112,6 +131,7 @@ export function EvidenceTab() {
         {canEdit && (
           <UploadEvidenceDialog
             caseId={c.id}
+            needsReview={c.my_role === 'editor'}
             tz={c.timezone}
             onUploaded={changed}
           />
@@ -123,10 +143,10 @@ export function EvidenceTab() {
       {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence in this case">Upload CSV or JSON records to correlate them with claims.</EmptyState>}
       {data && data.length > 0 && (
         <Card className="scroll-thin overflow-x-auto">
-          <EvidenceTable items={data} tz={c.timezone} onOpen={(i) => setOpen(i.id)} canEdit={() => canEdit} onEdit={canEdit ? editing : undefined} />
+          <EvidenceTable items={data} tz={c.timezone} canReview={() => canReview} onReviewed={changed} onOpen={(i) => setOpen(i.id)} canEdit={() => canEdit} onEdit={canEdit ? editing : undefined} />
         </Card>
       )}
-      <EvidenceSheet itemId={open} tz={c.timezone} onClose={() => setOpen(null)} canEdit={canEdit} onChanged={changed} />
+      <EvidenceSheet key={open} itemId={open} reviewCaseId={canReview ? c.id : undefined} tz={c.timezone} onClose={() => setOpen(null)} canEdit={canEdit} onChanged={changed} />
       {editor}
     </div>
   )

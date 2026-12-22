@@ -8,10 +8,13 @@ from app.api.deps import DB, AnalystCase, CurrentSession, CurrentUser, ViewCase
 from app.core.errors import NotFoundError
 from app.core.security import TokenError, create_media_token, decode_media_token
 from app.core.streaming import GuardedFileResponse
+from app.db.base import utcnow
 from app.db.session import get_sessionmaker
-from app.models import Case, EvidenceItem, RevokedSession, User
+from app.models import Case, CaseMember, EvidenceItem, EvidenceNotification, RevokedSession, User
 from app.schemas.evidence import (
     CustodyOut,
+    EvidenceDecision,
+    NotificationOut,
     EvidenceItemDetail,
     EvidenceItemOut,
     EvidenceRecordOut,
@@ -22,7 +25,8 @@ from app.schemas.evidence import (
     RecordWithSource,
     VideoEvent,
 )
-from app.services import analysis, custody
+from app.models.user import StaffNotice
+from app.services import access, analysis, custody
 from app.services import evidence as svc
 from app.services import storage
 
@@ -249,3 +253,51 @@ def video_events(item_id: str, db: DB, user: CurrentUser) -> list[VideoEvent]:
 def get_record(record_id: str, db: DB, user: CurrentUser) -> RecordWithSource:
     record = svc.get_record(db, record_id, user)
     return analysis.record_with_source(record, svc.get_item(db, record.evidence_item_id, user))
+
+
+@router.post("/evidence/{item_id}/decision")
+def review_evidence(item_id: str, data: EvidenceDecision, db: DB, user: CurrentUser) -> EvidenceItemDetail:
+    return _out(db, svc.decide(db, item_id, user, data.approve, data.note), detail=True)
+
+
+@router.get("/notifications")
+def notifications(db: DB, user: CurrentUser) -> list[NotificationOut]:
+    stmt = (
+        select(EvidenceNotification, EvidenceItem.case_id)
+        .join(EvidenceItem, EvidenceNotification.item_id == EvidenceItem.id)
+        .join(CaseMember, (CaseMember.case_id == EvidenceItem.case_id) & (CaseMember.user_id == user.id))
+        .where(
+            EvidenceNotification.user_id == user.id,
+            (CaseMember.role != "viewer") | (EvidenceItem.approval_status == "approved"),
+            # Hide obsolete self-review prompts and requests after ownership changes.
+            ~EvidenceNotification.message.startswith("Demo: review your submission "),
+            (EvidenceItem.approval_status != "pending") | (CaseMember.role == "owner"),
+        )
+        .order_by(EvidenceNotification.created_at.desc()).limit(30)
+    )
+    result = [
+        NotificationOut(id=n.id, item_id=n.item_id, case_id=case_id, message=n.message,
+                        created_at=n.created_at, read_at=n.read_at)
+        for n, case_id in db.execute(stmt)
+    ]
+    notices = select(StaffNotice).where(
+        StaffNotice.user_id == user.id,
+        StaffNotice.case_id.is_(None) | StaffNotice.case_id.in_(access.member_case_ids(user)),
+    ).order_by(StaffNotice.created_at.desc()).limit(30)
+    result.extend(NotificationOut(id=n.id, case_id=n.case_id, item_id=None, message=n.message,
+                                  read_at=n.read_at, created_at=n.created_at) for n in db.scalars(notices))
+    return sorted(result, key=lambda n: n.created_at, reverse=True)[:30]
+
+
+@router.post("/notifications/{notification_id}/read", status_code=204)
+def mark_read(notification_id: str, db: DB, user: CurrentUser) -> None:
+    notice = db.scalar(select(EvidenceNotification).where(
+        EvidenceNotification.id == notification_id, EvidenceNotification.user_id == user.id,
+    ))
+    if notice is None:
+        notice = db.scalar(select(StaffNotice).where(StaffNotice.id == notification_id, StaffNotice.user_id == user.id))
+    if notice is None:
+        raise NotFoundError("Notification not found.")
+    if notice.read_at is None:
+        notice.read_at = utcnow()
+        db.commit()
