@@ -6,7 +6,7 @@ import { EmptyState, ErrorState, LoadingBlock, MethodBadge, Spinner } from '@/co
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Tooltip } from '@/components/ui/menu'
-import { Badge, Card, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { Badge, Card, DateTime12Input, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
@@ -143,10 +143,10 @@ function EditClaimDialog({ claim, c, onSaved }: { claim: Claim; c: CaseDetail; o
             <Input required maxLength={200} value={form.subject} onChange={set('subject')} />
           </Field>
           <Field label={`Time start (${c.timezone})`}>
-            <Input type="datetime-local" value={form.time_start} onChange={set('time_start')} />
+            <DateTime12Input value={form.time_start} onChange={set('time_start')} />
           </Field>
           <Field label={`Time end (${c.timezone})`} hint="For ranges only">
-            <Input type="datetime-local" value={form.time_end} onChange={set('time_end')} />
+            <DateTime12Input value={form.time_end} onChange={set('time_end')} />
           </Field>
           <div className="sm:col-span-2">
             <DialogFooter>

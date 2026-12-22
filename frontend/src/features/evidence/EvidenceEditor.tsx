@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
-import { Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { DateTime12Input, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction } from '@/hooks/useApi'
 import { api, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api'
 import { formatBytes, isoToLocalInput, localInputToIso, tzAbbrev } from '@/lib/format'
@@ -37,7 +37,7 @@ function EditDetails({ item, tz, onReplace, onClose, onSaved }: { item: Evidence
     period_to: isoToLocalInput(item.period_to, tz),
     camera_id: item.camera_id ?? '',
     camera_location: item.camera_location ?? '',
-    recording_started_at: isoToLocalInput(item.recording_started_at, tz),
+    recording_started_at: isoToLocalInput(item.recording_started_at, tz, true),
   }
   type Key = keyof typeof initial
   const [form, setForm] = useState(initial)
@@ -91,10 +91,10 @@ function EditDetails({ item, tz, onReplace, onClose, onSaved }: { item: Evidence
           <Textarea rows={2} maxLength={5000} value={form.source_description} onChange={set('source_description')} />
         </Field>
         <Field label={`Source period from (${tzAbbrev(tz)})`}>
-          <Input type="datetime-local" value={form.period_from} onChange={set('period_from')} />
+          <DateTime12Input value={form.period_from} onChange={set('period_from')} />
         </Field>
         <Field label={`Source period to (${tzAbbrev(tz)})`}>
-          <Input type="datetime-local" min={form.period_from || undefined} value={form.period_to} onChange={set('period_to')} />
+          <DateTime12Input value={form.period_to} onChange={set('period_to')} />
         </Field>
         {item.earliest_timestamp && <p className="-mt-2 text-xs text-muted sm:col-span-2">The analysis always uses the times written in the file’s rows, not the period entered here.</p>}
         {video && (
@@ -106,7 +106,7 @@ function EditDetails({ item, tz, onReplace, onClose, onSaved }: { item: Evidence
               <Input maxLength={255} value={form.camera_location} onChange={set('camera_location')} />
             </Field>
             <Field label={`Recording started at (${tzAbbrev(tz)})`}>
-              <Input type="datetime-local" value={form.recording_started_at} onChange={set('recording_started_at')} />
+              <DateTime12Input seconds value={form.recording_started_at} onChange={set('recording_started_at')} />
             </Field>
           </>
         )}

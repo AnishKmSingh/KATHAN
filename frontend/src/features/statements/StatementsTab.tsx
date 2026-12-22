@@ -15,7 +15,7 @@ import {
 } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
-import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { Badge, Card, CardHeader, DateTime12Input, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
@@ -120,7 +120,7 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
               <Input type="date" value={form.reference_date} onChange={set('reference_date')} />
             </Field>
             <Field label={`Statement recorded on (optional, ${tzAbbrev(c.timezone)})`} hint="When the person gave this statement.">
-              <Input type="datetime-local" value={form.statement_date} onChange={set('statement_date')} />
+              <DateTime12Input value={form.statement_date} onChange={set('statement_date')} />
             </Field>
             <Field label="Language">
               <NativeSelect value={form.language} onChange={set('language')}>
@@ -255,7 +255,7 @@ function EditStatementDialog({ st, onSaved }: { st: StatementDetail; onSaved: (d
             <Input type="date" value={form.reference_date} onChange={set('reference_date')} />
           </Field>
           <Field label={`Statement recorded on (${tzAbbrev(c.timezone)})`} hint="When the person gave this statement.">
-            <Input type="datetime-local" value={form.statement_date} onChange={set('statement_date')} />
+            <DateTime12Input value={form.statement_date} onChange={set('statement_date')} />
           </Field>
           <Field label="Language">
             <NativeSelect value={form.language} onChange={set('language')}>
