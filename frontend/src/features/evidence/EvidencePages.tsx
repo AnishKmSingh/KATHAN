@@ -1,17 +1,18 @@
 import { useSearchParams } from 'react-router'
-import { Archive, Search } from 'lucide-react'
+import { Archive, Search, Upload } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { EmptyState, ErrorState, LoadingBlock, PageHeader } from '@/components/common'
-import { Card, Input, NativeSelect } from '@/components/ui/primitives'
+import { Button } from '@/components/ui/button'
+import { Input, NativeSelect } from '@/components/ui/primitives'
 import { useCase } from '@/features/cases/CaseLayout'
 import { useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
 import { api } from '@/lib/api'
-import { CATEGORY_LABEL } from '@/lib/labels'
+import { EVIDENCE_GROUPS, groupOf, type EvidenceGroupId } from '@/lib/evidenceGroups'
 import type { CaseSummary, EvidenceItem } from '@/types/api'
-import { EvidenceSheet, EvidenceTable, UploadEvidenceDialog } from './components'
-import { CATEGORIES } from './constants'
+import { EvidenceSheet, UploadEvidenceDialog } from './components'
 import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
+import { EvidenceGroups } from './EvidenceGroups'
 
 function Filters({ q, setQ, category, setCategory, children }: { q: string; setQ: (v: string) => void; category: string; setCategory: (v: string) => void; children?: ReactNode }) {
   return (
@@ -20,11 +21,11 @@ function Filters({ q, setQ, category, setCategory, children }: { q: string; setQ
         <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-faint" />
         <Input className="pl-9" placeholder="Search title, file name, code or source" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
-      <NativeSelect className="w-48" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
+      <NativeSelect className="w-56" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Category">
         <option value="">All categories</option>
-        {CATEGORIES.map((c) => (
-          <option key={c} value={c}>
-            {CATEGORY_LABEL[c]}
+        {EVIDENCE_GROUPS.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.label}
           </option>
         ))}
       </NativeSelect>
@@ -33,7 +34,7 @@ function Filters({ q, setQ, category, setCategory, children }: { q: string; setQ
   )
 }
 
-/** The Edit button of a table row opens the editor directly, without the side panel. */
+/** The Edit button of an item opens the editor directly, without the side panel. */
 function useRowEditor(tz: (item: EvidenceItem) => string, onSaved: () => void) {
   const [state, setState] = useState<{ item: EvidenceItem; mode: EditorMode } | null>(null)
   return {
@@ -44,15 +45,20 @@ function useRowEditor(tz: (item: EvidenceItem) => string, onSaved: () => void) {
   }
 }
 
+/** A search without a match. Categories without files stay listed otherwise, so files can be added to them. */
+const nothing = (items: EvidenceItem[], q: string, category: string) => !!q.trim() && !items.some((i) => !category || groupOf(i) === category)
+
 export function EvidenceVaultPage() {
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('')
   const [caseId, setCaseId] = useState('')
   const [open, setOpen] = useState<EvidenceItem | null>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
+  const [reveal, setReveal] = useState<{ group: EvidenceGroupId } | null>(null)
   const cases = useApi(() => api.get<CaseSummary[]>('/cases').then((r) => r.data))
   const { data, error, loading, reload } = useApi(
-    () => api.get<EvidenceItem[]>('/evidence', { params: { q: q || undefined, category: category || undefined, case_id: caseId || undefined } }).then((r) => r.data),
-    [q, category, caseId],
+    () => api.get<EvidenceItem[]>('/evidence', { params: { q: q || undefined, case_id: caseId || undefined } }).then((r) => r.data),
+    [q, caseId],
   )
   const tzFor = (id: string) => cases.data?.find((c) => c.id === id)?.timezone ?? 'UTC'
   const { editing, editor } = useRowEditor((i) => tzFor(i.case_id), () => void reload())
@@ -63,12 +69,18 @@ export function EvidenceVaultPage() {
     const c = cases.data?.find((x) => x.id === i.case_id)
     return !!c && atLeast(c, 'analyst')
   }
+  // The filtered case is preselected for an upload, if this investigator may add to it.
+  const uploadCase = cases.data?.some((c) => c.id === caseId && atLeast(c, 'analyst')) ? caseId : ''
   return (
     <>
       <PageHeader
         title="Evidence Vault"
         description="Uploaded evidence from your cases. Originals are preserved and hashed; parsed records keep a link to their source row."
-        actions={<UploadEvidenceDialog onUploaded={reload} />}
+        actions={
+          <Button onClick={() => setUploading('gps')}>
+            <Upload /> Upload evidence
+          </Button>
+        }
       />
       <Filters q={q} setQ={setQ} category={category} setCategory={setCategory}>
         <NativeSelect className="w-60" value={caseId} onChange={(e) => setCaseId(e.target.value)} aria-label="Case">
@@ -82,11 +94,34 @@ export function EvidenceVaultPage() {
       </Filters>
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock />}
-      {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence found">Upload GPS, call, Wi-Fi, device-activity or CCTV records.</EmptyState>}
-      {data && data.length > 0 && (
-        <Card className="scroll-thin overflow-x-auto">
-          <EvidenceTable items={data} tz={(i) => tzFor(i.case_id)} showCase canReview={canReview} onReviewed={reload} onOpen={setOpen} canEdit={canEdit} onEdit={editing} />
-        </Card>
+      {data && nothing(data, q, category) && <EmptyState icon={Archive} title="No evidence found">Nothing matches these filters. Try another search, category or case.</EmptyState>}
+      {data && !nothing(data, q, category) && (
+        <EvidenceGroups
+          items={data}
+          only={category}
+          searching={!!q.trim()}
+          reveal={reveal}
+          canUpload={(cases.data ?? []).some((c) => atLeast(c, 'analyst'))}
+          onUpload={setUploading}
+          tz={(i) => tzFor(i.case_id)}
+          showCase
+          canReview={canReview}
+          onReviewed={reload}
+          onOpen={setOpen}
+          canEdit={canEdit}
+          onEdit={editing}
+        />
+      )}
+      {uploading && (
+        <UploadEvidenceDialog
+          defaultCaseId={uploadCase}
+          category={uploading}
+          onClose={() => setUploading(null)}
+          onUploaded={(item) => {
+            setReveal({ group: groupOf(item) })
+            void reload()
+          }}
+        />
       )}
       <EvidenceSheet
         itemId={open?.id ?? null}
@@ -113,11 +148,13 @@ export function EvidenceTab() {
     else next.delete('item')
     setParams(next, { replace: true })
   }
+  const [uploading, setUploading] = useState<string | null>(null)
+  const [reveal, setReveal] = useState<{ group: EvidenceGroupId } | null>(null)
   const canEdit = atLeast(c, 'analyst')
   const canReview = canEdit && c.my_role === 'owner'
   const { data, error, loading, reload } = useApi(
-    () => api.get<EvidenceItem[]>(`/cases/${c.id}/evidence`, { params: { q: q || undefined, category: category || undefined } }).then((r) => r.data),
-    [c.id, q, category],
+    () => api.get<EvidenceItem[]>(`/cases/${c.id}/evidence`, { params: { q: q || undefined } }).then((r) => r.data),
+    [c.id, q],
   )
   const changed = () => {
     void reload()
@@ -129,22 +166,43 @@ export function EvidenceTab() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">Imported digital records. These are source data, kept separate from any system interpretation.</p>
         {canEdit && (
-          <UploadEvidenceDialog
-            caseId={c.id}
-            needsReview={c.my_role === 'editor'}
-            tz={c.timezone}
-            onUploaded={changed}
-          />
+          <Button onClick={() => setUploading('gps')}>
+            <Upload /> Upload evidence
+          </Button>
         )}
       </div>
       <Filters q={q} setQ={setQ} category={category} setCategory={setCategory} />
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock />}
-      {data && data.length === 0 && <EmptyState icon={Archive} title="No evidence in this case">Upload CSV or JSON records to correlate them with claims.</EmptyState>}
-      {data && data.length > 0 && (
-        <Card className="scroll-thin overflow-x-auto">
-          <EvidenceTable items={data} tz={c.timezone} canReview={() => canReview} onReviewed={changed} onOpen={(i) => setOpen(i.id)} canEdit={() => canEdit} onEdit={canEdit ? editing : undefined} />
-        </Card>
+      {data && nothing(data, q, category) && <EmptyState icon={Archive} title="No evidence found">Nothing in this case matches. Try another search or category.</EmptyState>}
+      {data && !nothing(data, q, category) && (
+        <EvidenceGroups
+          items={data}
+          only={category}
+          searching={!!q.trim()}
+          reveal={reveal}
+          canReview={() => canReview}
+          onReviewed={changed}
+          canUpload={canEdit}
+          onUpload={setUploading}
+          tz={c.timezone}
+          onOpen={(i) => setOpen(i.id)}
+          canEdit={() => canEdit}
+          onEdit={canEdit ? editing : undefined}
+        />
+      )}
+      {uploading && (
+        <UploadEvidenceDialog
+          caseId={c.id}
+          needsReview={c.my_role === 'editor'}
+          tz={c.timezone}
+          category={uploading}
+          onClose={() => setUploading(null)}
+          onUploaded={(item) => {
+            setReveal({ group: groupOf(item) })
+            changed()
+          }}
+        />
       )}
       <EvidenceSheet key={open} itemId={open} reviewCaseId={canReview ? c.id : undefined} tz={c.timezone} onClose={() => setOpen(null)} canEdit={canEdit} onChanged={changed} />
       {editor}

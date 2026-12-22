@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4.1-mini"
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-2.5-flash"
-    llm_timeout_seconds: int = 60
+    llm_timeout_seconds: int = 240  # a long statement with many claims can take over a minute
 
     # ---- Speech-to-text (audio / video statements) ----
     stt_provider: Literal["none", "openai"] = "none"

@@ -23,7 +23,8 @@ from app.services import access, audit, storage
 
 RECORD_EXT = {"csv", "json", "txt", "pdf"}
 VIDEO_EXT = {"mp4"}
-EVIDENCE_EXT = RECORD_EXT | VIDEO_EXT
+AUDIO_EXT = {"mp3", "mpeg", "mpga"}  # all MP3 audio; WhatsApp and others save it as .mpeg
+EVIDENCE_EXT = RECORD_EXT | VIDEO_EXT | AUDIO_EXT
 CATEGORIES = {"gps", "call", "wifi", "device", "cctv", "video", "other"}
 CATEGORY_LABELS = {
     "gps": "GPS / location records",
@@ -60,6 +61,13 @@ def _looks_like_mp4(stream: BinaryIO) -> bool:
     head = stream.read(12)
     stream.seek(0)
     return len(head) >= 12 and head[4:8] == b"ftyp"
+
+
+def _looks_like_mp3(stream: BinaryIO) -> bool:
+    """MP3 audio starts with an ID3 tag or an MPEG layer III frame header. Reads, then rewinds."""
+    head = stream.read(4096).lstrip(b"\x00")  # some encoders pad the start
+    stream.seek(0)
+    return head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE6 == 0xE2)
 
 
 def get_item(db: Session, item_id: str, user: User, role: str = "viewer") -> EvidenceItem:
@@ -161,7 +169,9 @@ def _create_item(
         raise ValidationFailed(f"Unknown evidence category '{category}'.")
     if title and len(title.strip()) > 255:
         raise ValidationFailed(f"The evidence title is too long ({len(title.strip())} characters; maximum 255).")
-    is_video = storage.file_extension(filename) in VIDEO_EXT
+    extension = storage.file_extension(filename)
+    is_video = extension in VIDEO_EXT
+    is_audio = extension in AUDIO_EXT
     if is_video != (category == "video"):
         raise ValidationFailed(
             "Upload MP4 video files under 'CCTV / video'."
@@ -170,6 +180,8 @@ def _create_item(
         )
     if is_video and not _looks_like_mp4(file):
         raise ValidationFailed("This file is not a valid MP4 video, although its name ends in .mp4.")
+    if is_audio and not _looks_like_mp3(file):
+        raise ValidationFailed(f"This file is not valid MP3 audio, although its name ends in .{extension}.")
     if camera_id and len(camera_id.strip()) > 100:
         raise ValidationFailed("The camera ID is too long (maximum 100 characters).")
     if camera_location and len(camera_location.strip()) > 255:
@@ -182,7 +194,7 @@ def _create_item(
         filename,
         case.id,
         "evidence",
-        VIDEO_EXT if is_video else RECORD_EXT,
+        VIDEO_EXT if is_video else RECORD_EXT | AUDIO_EXT,
         max_mb=settings.max_video_mb if is_video else settings.max_upload_mb,
     )
     duplicate = db.scalar(
@@ -200,7 +212,7 @@ def _create_item(
         original_filename=stored.original_filename,
         stored_path=stored.relative_path,
         file_type=stored.extension,
-        mime_type="video/mp4" if is_video else mime_type,
+        mime_type="video/mp4" if is_video else "audio/mpeg" if is_audio else mime_type,
         camera_id=(camera_id or "").strip() or None,
         camera_location=(camera_location or "").strip() or None,
         recording_started_at=recording_started_at,
@@ -458,6 +470,11 @@ def _process(db: Session, item: EvidenceItem, case: Case) -> None:
             "Video stored unchanged for viewing. Its content is not analysed. CCTV event records whose "
             "video_filename matches this file name are linked to it."
         )
+        item.processing_status = "stored_only"
+        item.processing_notes = notes
+        return
+    if item.file_type in AUDIO_EXT:
+        notes.append("Audio stored unchanged. Its content is not analysed. To transcribe a recording, add it under Statements.")
         item.processing_status = "stored_only"
         item.processing_notes = notes
         return

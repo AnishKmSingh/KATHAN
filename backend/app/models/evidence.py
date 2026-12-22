@@ -26,7 +26,7 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
 
     original_filename: Mapped[str] = mapped_column(String(255))
     stored_path: Mapped[str] = mapped_column(String(500))
-    file_type: Mapped[str] = mapped_column(String(20))  # csv | json | txt | pdf | mp4
+    file_type: Mapped[str] = mapped_column(String(20))  # csv | json | txt | pdf | mp4 | mp3 | mpeg | mpga
     mime_type: Mapped[str | None] = mapped_column(String(120))
     file_size: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64), index=True)

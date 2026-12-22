@@ -1,50 +1,72 @@
-import { Download, FileUp, History, Pencil, Play, Replace, Search, Upload } from 'lucide-react'
+import { Download, Eye, FileUp, History, Pencil, Play, Replace, Search } from 'lucide-react'
 import { Fragment, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { CategoryIcon, ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
+import { ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, SheetContent } from '@/components/ui/dialog'
 import { Badge, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api'
+import { categoryForFile, categoryProblem, groupOf, hasRecords, isAudioFile, serverCategory } from '@/lib/evidenceGroups'
 import { formatBytes, formatDateTime, localInputToIso, tzAbbrev, videoTime } from '@/lib/format'
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
-import { CATEGORIES, maxUploadMb, MB } from './constants'
+import { CATEGORIES, EVIDENCE_ACCEPT, maxUploadMb, MB } from './constants'
 import { CustodySection } from './CustodySection'
 import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
 import type { CaseSummary, EvidenceItem, EvidenceRecord, EvidenceVersion, RecordWithSource, VideoEvent } from '@/types/api'
 
-export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { caseId?: string; needsReview?: boolean; tz?: string; onUploaded: () => void }) {
-  const [open, setOpen] = useState(false)
+/** Audio is stored under "other" by the server; here it has its own name. */
+const UPLOAD_CATEGORIES = [...CATEGORIES.filter((c) => c !== 'other'), 'audio', 'other']
+const uploadLabel = (category: string) => (category === 'audio' ? 'Audio evidence' : CATEGORY_LABEL[category])
+
+/** Mount it to open it. `category` is preselected; the investigator can still change it. */
+export function UploadEvidenceDialog({
+  caseId,
+  needsReview,
+  defaultCaseId = '',
+  tz,
+  category = 'gps',
+  onClose,
+  onUploaded,
+}: {
+  needsReview?: boolean
+  caseId?: string
+  defaultCaseId?: string
+  tz?: string
+  category?: string
+  onClose: () => void
+  onUploaded: (item: EvidenceItem) => void
+}) {
   const cases = useApi(() => (caseId ? Promise.resolve([] as CaseSummary[]) : api.get<CaseSummary[]>('/cases').then((r) => r.data)), [caseId])
-  const [form, setForm] = useState({ case_id: caseId ?? '', category: 'gps', title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' })
+  const [form, setForm] = useState({ case_id: caseId ?? defaultCaseId, category, title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' })
+  const [chosen, setChosen] = useState(category) // what the investigator asked for, before the file decided
   const [file, setFile] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const { busy, run } = useAction()
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const video = form.category === 'video'
+  const audio = !!file && isAudioFile(file.name)
   const selectedCase = cases.data?.find((c) => c.id === form.case_id)
   const pending = needsReview ?? (selectedCase?.my_role === 'editor')
   const zone = tz ?? selectedCase?.timezone ?? 'Asia/Kolkata'
   const maxMb = maxUploadMb(video)
   const tooBig = !!file && file.size > maxMb * MB
+  const problem = file && categoryProblem(file.name, form.category)
 
   const pick = (f: File | null) => {
     setFile(f)
-    // An MP4 can only be video evidence; choosing one selects the category.
-    if (f && /\.mp4$/i.test(f.name)) setForm((x) => ({ ...x, category: 'video' }))
-    else if (f && video) setForm((x) => ({ ...x, category: 'gps' }))
+    if (f) setForm((x) => ({ ...x, category: categoryForFile(f.name, chosen) }))
   }
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!file || tooBig) return
+    if (!file || tooBig || problem) return
     void run(async () => {
       const body = new FormData()
       body.append('file', file)
-      body.append('category', form.category)
+      body.append('category', serverCategory(form.category))
       if (form.title) body.append('title', form.title)
       body.append('source_description', form.source_description)
       if (video) {
@@ -60,14 +82,13 @@ export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { 
           onUploadProgress: (p) => setProgress(p.total ? Math.round((p.loaded / p.total) * 100) : null),
         })
         const status = PROCESSING_LABEL[data.processing_status]?.label ?? data.processing_status
-        if (data.approval_status === 'pending') toast.success('Sent to the case owner for approval')
         if (data.processing_status === 'failed') toast.error(`${data.evidence_code}: ${status}. ${data.processing_notes.join(' ')}`)
-        else if (data.approval_status !== 'pending' && data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
-        else if (data.approval_status !== 'pending') toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
-        setOpen(false)
-        setFile(null)
-        setForm((f) => ({ ...f, title: '', source_description: '', camera_id: '', camera_location: '', recording_started_at: '' }))
-        onUploaded()
+        else if (data.approval_status === 'pending') toast.success('Sent to the case owner for approval')
+        else if (data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
+        else if (isAudioFile(data.original_filename)) toast.success(`${data.evidence_code} uploaded — audio stored unchanged`)
+        else toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
+        onUploaded(data)
+        onClose()
       } catch (err) {
         toast.error(errorMessage(err))
       } finally {
@@ -77,11 +98,8 @@ export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { 
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <Button onClick={() => setOpen(true)}>
-        <Upload /> Upload evidence
-      </Button>
-      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; MP4 videos are stored for viewing.">
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent wide title="Upload evidence" description="The original file is stored unchanged with a SHA-256 hash. CSV and JSON files are parsed into timed records; MP4 videos and MP3 audio are stored unchanged.">
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
           {!caseId && (
             <Field label="Case" className="sm:col-span-2">
@@ -98,10 +116,16 @@ export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { 
             </Field>
           )}
           <Field label="Evidence category">
-            <NativeSelect value={form.category} onChange={set('category')}>
-              {CATEGORIES.map((c) => (
+            <NativeSelect
+              value={form.category}
+              onChange={(e) => {
+                setChosen(e.target.value)
+                set('category')(e)
+              }}
+            >
+              {UPLOAD_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
-                  {CATEGORY_LABEL[c]}
+                  {uploadLabel(c)}
                 </option>
               ))}
             </NativeSelect>
@@ -131,17 +155,19 @@ export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { 
           )}
           <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-canvas px-4 py-7 text-center hover:border-brand sm:col-span-2">
             <FileUp className="size-6 text-muted" />
-            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose an MP4 video' : 'Choose a CSV, JSON, TXT, PDF or MP4 file'}</span>
-            <span className={cn('text-xs', tooBig ? 'text-danger' : 'text-muted')}>
+            <span className="text-sm font-medium text-ink">{file ? file.name : video ? 'Choose an MP4 video, or a CSV or JSON event list' : form.category === 'audio' ? 'Choose an MP3 file' : 'Choose a CSV, JSON, TXT, PDF, MP3 or MP4 file'}</span>
+            <span className={cn('text-xs', tooBig || problem ? 'text-danger' : 'text-muted')}>
               {file
-                ? tooBig
+                ? problem
+                  ? problem
+                  : tooBig
                   ? `${formatBytes(file.size)} — larger than the ${maxMb} MB limit.`
                   : formatBytes(file.size)
                 : video
                   ? 'Up to 200 MB. CCTV events whose video_filename matches this file name are linked to it.'
                   : 'Up to 25 MB (MP4 video up to 200 MB). Column names such as timestamp, device_id, latitude, caller, callee are detected automatically.'}
             </span>
-            <input type="file" className="sr-only" required accept={video ? '.mp4,video/mp4' : '.csv,.json,.txt,.pdf,.mp4'} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+            <input type="file" className="sr-only" required accept={EVIDENCE_ACCEPT} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
           </label>
           {progress !== null && (
             <div className="h-1.5 overflow-hidden rounded-full bg-subtle sm:col-span-2">
@@ -150,8 +176,8 @@ export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { 
           )}
           <div className="sm:col-span-2">
             <DialogFooter>
-              <Button type="submit" disabled={busy || !file || tooBig}>
-                {busy && <Spinner />} {pending ? 'Submit for owner approval' : video ? 'Upload video' : 'Upload and parse'}
+              <Button type="submit" disabled={busy || !file || tooBig || !!problem}>
+                {busy && <Spinner />} {pending ? 'Submit for owner approval' : video ? 'Upload video' : audio ? 'Upload audio' : 'Upload and parse'}
               </Button>
             </DialogFooter>
           </div>
@@ -161,6 +187,25 @@ export function UploadEvidenceDialog({ caseId, tz, needsReview, onUploaded }: { 
   )
 }
 
+/** Downloads the stored original. The server records it in the chain of custody. */
+function DownloadButton({ item }: { item: EvidenceItem }) {
+  const { busy, run } = useAction()
+  const download = () =>
+    run(async () => {
+      try {
+        await downloadFile(`/evidence/${item.id}/file`, item.original_filename)
+      } catch {
+        toast.error('The original file could not be downloaded.')
+      }
+    })
+  return (
+    <Button size="icon-sm" variant="ghost" title="Download original" aria-label={`Download ${item.evidence_code}`} disabled={busy} onClick={() => void download()}>
+      {busy ? <Spinner /> : <Download />}
+    </Button>
+  )
+}
+
+/** The individual items of one category. Lines up in columns when there is room, and stacks when there is not. */
 export function EvidenceTable({
   items,
   tz,
@@ -180,84 +225,77 @@ export function EvidenceTable({
   canEdit?: (item: EvidenceItem) => boolean
   onEdit?: (item: EvidenceItem) => void
 }) {
-  const zone = (item: EvidenceItem) => (typeof tz === 'function' ? tz(item) : tz)
   return (
-    <table className="w-full min-w-[820px] text-left text-[13px]">
-      <thead className="border-b border-line bg-canvas text-xs text-muted">
-        <tr>
-          <th className="px-4 py-2.5 font-medium">Evidence</th>
-          {showCase && <th className="px-3 py-2.5 font-medium">Case</th>}
-          <th className="px-3 py-2.5 font-medium">Category</th>
-          <th className="px-3 py-2.5 font-medium">Records</th>
-          <th className="px-3 py-2.5 font-medium">Source period</th>
-          <th className="px-3 py-2.5 font-medium">File</th>
-          <th className="px-3 py-2.5 font-medium">Status</th>
-          {onEdit && <th className="w-12 px-3 py-2.5"><span className="sr-only">Edit</span></th>}
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-line">
-        {items.map((item) => (
-          <tr key={item.id} className="cursor-pointer hover:bg-canvas" onClick={() => onOpen(item)}>
-            <td className="px-4 py-3">
-              <div className="flex items-center gap-2">
+    <ul className="@container divide-y divide-line text-[13px]">
+      {items.map((item) => {
+        const zone = typeof tz === 'function' ? tz(item) : tz
+        const [from, to] = item.period_from || item.period_to ? [item.period_from, item.period_to] : [item.earliest_timestamp, item.latest_timestamp]
+        const video = item.category === 'video'
+        return (
+          <li
+            key={item.id}
+            data-evidence={item.id}
+            className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 px-4 py-3 hover:bg-canvas @3xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1.3fr)_7.5rem_auto]"
+            onClick={() => onOpen(item)}
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 {item.approval_status === 'pending' && <Badge className="bg-warn-soft text-warn">Waiting for approval</Badge>}
                 <span className="font-mono text-xs text-muted">{item.evidence_code}</span>
+                {showCase && <span className="font-mono text-xs text-muted">{item.case_number}</span>}
                 {item.version > 1 && <Badge className="bg-brand-soft text-brand-strong">v{item.version}</Badge>}
                 {item.is_synthetic && <SyntheticBadge />}
               </div>
-              <p className="mt-0.5 font-medium text-ink">{item.title}</p>
-              {item.approval_status === 'pending' && canReview(item) && (
-                <div className="mt-2 w-fit cursor-default" onClick={(event) => event.stopPropagation()}>
-                  <ReviewEvidence compact item={item} onDone={onReviewed} />
-                </div>
-              )}
-            </td>
-            {showCase && <td className="px-3 py-3 font-mono text-xs text-ink-2">{item.case_number}</td>}
-            <td className="px-3 py-3">
-              <span className="flex items-center gap-1.5 text-ink-2">
-                <CategoryIcon category={item.category} className="text-muted" /> {CATEGORY_LABEL[item.category]}
-              </span>
-            </td>
-            <td className="px-3 py-3 tabular text-ink-2">
-              {item.category === 'video' ? '—' : item.record_count}
-              {item.rejected_row_count > 0 && <span className="ml-1 text-xs text-warn">({item.rejected_row_count} rejected)</span>}
-            </td>
-            <td className="px-3 py-3 tabular text-xs text-ink-2">
-              {item.period_from || item.period_to ? (
+              <p className="mt-0.5 font-medium break-words text-ink">{item.title}</p>
+              <p className="mt-0.5 text-xs break-all text-muted">
+                {item.original_filename} · {formatBytes(item.file_size)}
+              </p>
+            </div>
+            <dl className="col-span-2 row-start-2 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs text-ink-2 @3xl:col-span-1 @3xl:row-start-auto">
+              <dt className="text-muted">Uploaded</dt>
+              <dd className="tabular">{formatDateTime(item.created_at, zone)}</dd>
+              {(from || to) && (
                 <>
-                  {formatDateTime(item.period_from, zone(item))}
-                  <br />→ {formatDateTime(item.period_to, zone(item))}
+                  <dt className="text-muted">Source period</dt>
+                  <dd className="tabular">
+                    {formatDateTime(from, zone)} → {formatDateTime(to, zone)}
+                  </dd>
                 </>
-              ) : item.earliest_timestamp ? (
-                <>
-                  {formatDateTime(item.earliest_timestamp, zone(item))}
-                  <br />→ {formatDateTime(item.latest_timestamp, zone(item))}
-                </>
-              ) : (
-                '—'
               )}
-            </td>
-            <td className="px-3 py-3 text-xs text-muted">
-              {item.original_filename}
-              <br />
-              {formatBytes(item.file_size)} · <span className="font-mono">{item.sha256.slice(0, 10)}…</span>
-            </td>
-            <td className="px-3 py-3">
+              <dt className="text-muted">SHA-256</dt>
+              <dd className="font-mono" title="Open the item to see the full hash">
+                {item.sha256.slice(0, 12)}…
+              </dd>
+            </dl>
+            <div className="col-span-2 row-start-3 flex flex-wrap items-center gap-2 @3xl:col-span-1 @3xl:row-start-auto @3xl:flex-col @3xl:items-start @3xl:gap-1">
               <Badge className={PROCESSING_LABEL[item.processing_status]?.tone}>{PROCESSING_LABEL[item.processing_status]?.label ?? item.processing_status}</Badge>
-            </td>
-            {onEdit && (
-              <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                {item.is_current && canEdit?.(item) && (
-                  <Button size="icon-sm" variant="ghost" title="Edit evidence" aria-label={`Edit evidence ${item.evidence_code}`} onClick={() => onEdit(item)}>
-                    <Pencil />
-                  </Button>
-                )}
-              </td>
+              {hasRecords(item) && (
+                <span className="text-xs tabular text-ink-2">
+                  {item.record_count} {item.record_count === 1 ? 'record' : 'records'}
+                </span>
+              )}
+              {item.rejected_row_count > 0 && <span className="text-xs text-warn">{item.rejected_row_count} rejected</span>}
+            </div>
+            <div className="col-start-2 row-start-1 flex justify-end @3xl:col-start-auto @3xl:row-start-auto" onClick={(e) => e.stopPropagation()}>
+              <Button size="icon-sm" variant="ghost" title={video ? 'Play video' : 'View details'} aria-label={`${video ? 'Play' : 'View'} ${item.evidence_code}`} onClick={() => onOpen(item)}>
+                {video ? <Play /> : <Eye />}
+              </Button>
+              <DownloadButton item={item} />
+              {item.is_current && onEdit && canEdit?.(item) && (
+                <Button size="icon-sm" variant="ghost" title="Edit evidence" aria-label={`Edit evidence ${item.evidence_code}`} onClick={() => onEdit(item)}>
+                  <Pencil />
+                </Button>
+              )}
+            </div>
+            {item.approval_status === 'pending' && canReview(item) && (
+              <div className="col-span-full cursor-default" onClick={(event) => event.stopPropagation()}>
+                <ReviewEvidence compact item={item} onDone={onReviewed} />
+              </div>
             )}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -542,7 +580,7 @@ export function EvidenceSheet({
             {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[
-                ['Category', CATEGORY_LABEL[it.category]],
+                ['Category', groupOf(it) === 'audio' ? 'Audio evidence' : CATEGORY_LABEL[it.category]],
                 ...(it.category === 'video'
                   ? ([
                       ['Camera', [it.camera_id, it.camera_location].filter(Boolean).join(' · ') || '—'],

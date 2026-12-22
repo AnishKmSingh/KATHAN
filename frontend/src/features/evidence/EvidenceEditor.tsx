@@ -11,7 +11,7 @@ import { formatBytes, isoToLocalInput, localInputToIso, tzAbbrev } from '@/lib/f
 import { CATEGORY_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { EvidenceItem } from '@/types/api'
-import { CATEGORIES, maxUploadMb, MB } from './constants'
+import { CATEGORIES, EVIDENCE_ACCEPT, maxUploadMb, MB } from './constants'
 
 export type EditorMode = 'edit' | 'replace'
 
@@ -219,9 +219,9 @@ function ReplaceFile({ item, onClose, onSaved }: { item: EvidenceItem; onClose: 
           <FileUp className="size-6 text-muted" />
           <span className="text-sm font-medium break-all text-ink">{file ? file.name : 'Choose the correct file'}</span>
           <span className={cn('text-xs', tooBig ? 'text-danger' : 'text-muted')}>
-            {!file ? 'CSV, JSON, TXT or PDF up to 25 MB, MP4 up to 200 MB' : tooBig ? `${formatBytes(file.size)}, larger than the ${maxUploadMb(video)} MB limit` : formatBytes(file.size)}
+            {!file ? 'CSV, JSON, TXT, PDF or MP3 up to 25 MB, MP4 up to 200 MB' : tooBig ? `${formatBytes(file.size)}, larger than the ${maxUploadMb(video)} MB limit` : formatBytes(file.size)}
           </span>
-          <input type="file" className="sr-only" accept=".csv,.json,.txt,.pdf,.mp4" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+          <input type="file" className="sr-only" accept={EVIDENCE_ACCEPT} onChange={(e) => pick(e.target.files?.[0] ?? null)} />
         </label>
         <Field label="Evidence category">
           <NativeSelect value={category} onChange={(e) => setCategory(e.target.value)} disabled={video}>
