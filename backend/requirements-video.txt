@@ -7,3 +7,10 @@ ultralytics==8.4.253       # YOLO object detection + ByteTrack tracking (AGPL-3.
 lap==0.5.14                # Assignment solver ByteTrack needs (otherwise Ultralytics tries to install it at run time)
 psutil==7.2.2              # Memory and CPU measurements for the benchmark report
 opencv-python==5.1.0.95     # Reading video frames, images (installed by Ultralytics; pinned here)
+# Stage 2 recognition (number plates). Both run on ONNX Runtime, on the CPU, offline after the first model download.
+onnxruntime==1.32.0                 # Runs the plate detector and OCR models (MIT)
+open-image-models==0.6.0            # Number-plate detector, YOLOv9-t ONNX (MIT); weights downloaded once into video_models/plates
+rapidocr==3.10.1                    # Text recognition of the plate (Apache-2.0); PP-OCR models are bundled in the package
+opencv-python-headless==5.1.0.95    # Required by the two above; same version as opencv-python so both provide the same cv2
+# Appearance fingerprints use DINOv2 ViT-S/14 (Apache-2.0) through PyTorch (already above); code and weights
+# are downloaded once into video_models/torch_hub.

@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from app.video.detector import Tracker
-from app.video.segments import Box, Segment, SegmentBuilder
+from app.video.segments import Box, Segment, SegmentBuilder, box_score
 
 
 class Stopped(Exception):
@@ -28,6 +28,11 @@ class Settings:
     gap_seconds: float = 2.0
     skip_identical: bool = True  # reuse the last result for a frame identical to the previous analysed one
     min_boxes: int = 2
+    # Recognition (stage 2): keep this many of the best crops of each tracked object in these
+    # categories and hand finished segments to `on_segment`. 0 = off (stage 1 behaviour).
+    samples_per_track: int = 0
+    sample_categories: tuple[str, ...] = ("vehicle",)
+    sample_max_side: int = 640
 
 
 @dataclass
@@ -71,6 +76,18 @@ def _images(frame: np.ndarray, box: Box) -> dict[str, bytes]:
     return {"crop": _jpeg(crop) if crop.size else b"", "frame": _jpeg(shown, 80)}
 
 
+def _sample_crop(frame: np.ndarray, box: Box, max_side: int) -> np.ndarray:
+    """The object with a small margin, at most `max_side` pixels on its longer side (for recognition)."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = box.box
+    mx, my = (x2 - x1) * 0.05, (y2 - y1) * 0.05
+    crop = frame[max(0, int(y1 - my)) : min(h, int(y2 + my)), max(0, int(x1 - mx)) : min(w, int(x2 + mx))]
+    if crop.size and max(crop.shape[:2]) > max_side:
+        scale = max_side / max(crop.shape[:2])
+        crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return crop.copy()
+
+
 def _signature(frame: np.ndarray) -> np.ndarray:
     small = cv2.resize(frame, (320, max(1, round(320 * frame.shape[0] / frame.shape[1]))), interpolation=cv2.INTER_AREA)
     return cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
@@ -91,8 +108,13 @@ def analyse(
     on_progress: Callable[[Progress], None] | None = None,
     progress_every: float = 2.0,
     keep_boxes: bool = False,
+    on_segment: Callable[[Segment], None] | None = None,
 ) -> Result:
-    """Analyse every Nth frame (N from sample_fps). `on_progress` may raise Stopped to end early."""
+    """Analyse every Nth frame (N from sample_fps). `on_progress` may raise Stopped to end early.
+
+    `on_segment` is called once for every appearance that will be kept, as soon as its track has
+    been gone for longer than the gap (so its sample crops can be recognised and then freed).
+    """
     cap = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
     if not cap.isOpened():
         raise RuntimeError("OpenCV could not open the video.")
@@ -118,6 +140,18 @@ def analyse(
         all_boxes: list[Box] = []
         box_count = 0
         track_ids: set[int] = set()
+        recognition_seconds = 0.0
+        recognised = 0
+
+        def hand_over(segments: list[Segment]) -> None:
+            nonlocal recognition_seconds, recognised
+            for seg in segments:
+                if on_segment and SegmentBuilder.keeps(seg, settings.min_boxes):
+                    t = time.perf_counter()
+                    on_segment(seg)
+                    recognition_seconds += time.perf_counter() - t
+                    recognised += 1
+                seg.samples = []  # free the crops
 
         while cap.grab():
             frame_no += 1
@@ -158,7 +192,15 @@ def analyse(
                 segment, improved = builder.add(box)
                 if improved:
                     segment.images = _images(frame, box)
+                keep = settings.samples_per_track if segment.category in settings.sample_categories else 0
+                score = box_score(box, builder.frame_area)
+                if segment.wants_sample(score, keep):
+                    segment.add_sample(score, box.seconds, frame_no, _sample_crop(frame, box, settings.sample_max_side), keep)
+            if settings.samples_per_track:
+                hand_over(builder.ready(seconds))
 
+        if settings.samples_per_track:
+            hand_over(builder.pending())
         elapsed = time.monotonic() - started
         if on_progress:
             on_progress(Progress(frame_no + 1, analysed, frames_total, elapsed))
@@ -185,6 +227,9 @@ def analyse(
             "appearances_dropped_too_brief": dropped,
             "timestamps_from_frame_index": pts_fallbacks,
         }
+        if settings.samples_per_track:
+            stats |= {"recognition_seconds": round(recognition_seconds, 2), "appearances_recognised": recognised,
+                      "samples_per_track": settings.samples_per_track, "sample_categories": list(settings.sample_categories)}
         return Result(segments, dropped, stats, all_boxes)
     finally:
         cap.release()

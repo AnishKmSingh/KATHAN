@@ -3,8 +3,17 @@
 Find **when people and vehicles appear** in CCTV footage, then open the original video at that exact moment.
 
 Stage 1 is built: person and vehicle detection, tracking, timestamps, search, playback, clips and review.
-Number-plate reading and reference-face search are the next stages and are **not built yet**. The page
-says so, and never shows a plate or face result that was not computed.
+
+Stage 2, step 1 is built: **vehicle target search**. An investigator describes a target vehicle with a
+reference photo and/or a registration number, and KATHAN lists *possible* appearances in the analysed footage:
+registration matches (from number-plate reading) and visually similar vehicles, shown separately and each
+with its own measure. See [section 5](#5-stage-2-vehicle-target-search).
+
+Reference **person** (face) search, reference **object** search and cross-camera re-identification are the
+next steps and are **not built yet**. The page says so, and never shows a result that was not computed.
+
+**The investigator makes every identification and decision. The AI only lists possible matches, with the
+evidence for each.**
 
 Everything runs on your own computer. No video or photo is sent to any outside service.
 
@@ -195,3 +204,142 @@ Speed depends on the footage, the resolution and what else the computer is doing
 not promises.
 
 See `video_testdata/reports/` on the computer that ran the tests for the full reports.
+
+---
+
+## 5. Stage 2: vehicle target search
+
+### What it does
+
+1. **AI Video Intelligence → Target search → New target.** Give a name and at least one of:
+   * a **reference photo** of the vehicle (tick the box confirming you are authorised to use it), and/or
+   * its **registration number** (e.g. `MH 12 AB 1234`; a partial number with `?` for unknown characters also works),
+   * optionally colour, make/model and notes (for the investigator; colour is also compared as a hint).
+2. The video-worker processes the photo **locally**: finds the vehicle (YOLO26), reads its plate if one is
+   legible, and computes a visual description (an embedding). If a plate is read, you can use it as the
+   registration with one click.
+3. Tick the recordings to search and choose **Search footage**. Results come in two separate lists:
+   * **Registration matches**: appearances whose plate reading matches the registration, marked
+     *exact*, *close* (one or two characters that OCR often confuses, e.g. `0/O`, `8/B`) or *partial*
+     (only part of the plate was legible). The plate crop and reading confidence are shown.
+   * **Similar-looking vehicles**: ranked by visual similarity to the reference photo
+     (high / medium / low, with the value). Similar appearance is **not** identification: many cars look alike.
+4. **View footage** opens the original video at that moment with the box drawn. Mark each possible match
+   **Target / Not target / Unsure** with a note. Confirmed matches are listed at the top.
+5. **Search a registration number** (no target needed) searches all plate readings in the case. In the
+   Videos tab, the search mode **Number plate** does the same for one video.
+
+### How it works
+
+During analysis (Stage 1 pipeline, unchanged), the worker now keeps up to 8 sample crops of every vehicle
+track (`VIDEO_SAMPLES_PER_TRACK`), spread over the track's life. When an appearance is complete it:
+
+* runs the **plate detector** on the samples and **OCR** on each plate found, then combines the readings
+  across frames (a reading must agree across frames and fit an Indian registration format: state code,
+  district, series, number; or the Bharat series `22 BH 1234 AB`). Status: *read*, *uncertain* (readings
+  disagree), *partial* (no complete valid reading), or none;
+* computes **DINOv2** embeddings of up to 3 samples, stored as vectors in PostgreSQL;
+* estimates the dominant **colour** from pixel statistics (a hint only: lighting changes colours).
+
+Everything is stored per appearance (`video_appearances.plate_*`, `video_plate_reads`, `video_embeddings`).
+Targets and reviews are in `video_targets` and `video_target_reviews`. Migration `4ad29b1fd82e` only
+**adds** tables and columns; Stage 1 data is untouched. Videos analysed before Stage 2 must be analysed again
+to be searchable by target; the page says so for each such video.
+
+Original evidence is never modified: reference photos are re-encoded copies (metadata removed) stored under
+`storage/cases/<case>/video_targets/`, with the SHA-256 of the upload kept. Every target action is audited:
+`video.target_created / updated / photo_replaced / deleted / reference_processed / searched`,
+`video.plate_searched`, `video.target_match_reviewed`. Viewers can search; analysts and above create targets
+and review; people outside the case get "not found".
+
+### Models (all local, CPU)
+
+| Part | Used | Licence |
+|---|---|---|
+| Plate detector | `yolo-v9-t-640-license-plate-end2end` (ONNX, 7.5 MB) via **open-image-models 0.6.0** | MIT |
+| Plate OCR | **RapidOCR 3.10.1** (PP-OCR models, ONNX Runtime 1.32) | Apache-2.0 |
+| Visual similarity | **DINOv2 ViT-S/14** (Meta, via `torch.hub`) | Apache-2.0 |
+| Vehicle detection | YOLO26n (Stage 1) | AGPL-3.0 |
+
+Weights download once into `video_models/plates` and `video_models/torch_hub` the first time the worker starts
+with recognition on, then load from disk. No image is sent anywhere. Each part sits behind a small interface in
+`backend/app/video/recognition.py` and can be replaced.
+
+Settings (`.env`): `VIDEO_RECOGNITION=true` (set `false` for Stage 1 behaviour only), `VIDEO_SAMPLES_PER_TRACK=8`.
+
+### Datasets used for testing, and their limits
+
+| Dataset | What it is | Licence / access | Used for |
+|---|---|---|---|
+| **VIRAT Video Dataset, Ground 2.0** (Kitware) | Real fixed CCTV of car parks and streets, 1920×1080, with per-frame boxes and IDs for every vehicle | Free after accepting the VIRAT usage agreement (accepted by the project owner); **no redistribution** | Vehicle target retrieval in real CCTV |
+| **Dataclusterlabs Indian number plates** (sample) | 47 real photographs of Indian vehicles, 25 plates with transcribed text | CC BY-NC-ND 4.0 | Plate detection + OCR on whole photos |
+| **zenitsu09/indian-number-plate** (Hugging Face) | 1,709 real Indian plate crops with text (1,684 unique) | No licence stated; local evaluation only, never redistributed | Plate OCR accuracy |
+
+Kept in `video_testdata/` (not in Git). **Limitations, stated plainly:**
+
+* **No public CCTV video with readable Indian number plates was found.** Indian traffic video datasets
+  (e.g. UVH-26, BMD-45) blur plates; others are gated or not released. VIRAT plates are too small to read.
+  So **plate reading has been tested on photographs and plate crops, not on CCTV video**, and the plate
+  results below do not prove CCTV plate retrieval. Real CCTV plates are usually smaller, blurrier and at
+  steeper angles; expect lower accuracy. The mentors' footage is the way to measure it.
+* VIRAT has no reference photos taken separately from the footage. The visual-similarity test uses a
+  **different moment of the same vehicle in the same recording** as the reference (leave-one-out), which
+  is easier than a phone photo of the vehicle.
+* The plate-crop dataset has some wrong labels (e.g. a crop clearly showing `MH02DJ4903` labelled
+  `MH02DJ8952`). They were not corrected, so the measured accuracy slightly understates the reader.
+* No model was trained or fine-tuned on any of these datasets. Only the OCR pre-processing (padding and
+  up-scaling of the plate crop) was chosen, using 300 crops; the other 1,384 are reported separately.
+
+### Measured on 22 Dec 2026 (MacBook Air M5, Docker, CPU only)
+
+**Plate reading on photographs** (Dataclusterlabs, 25 plates):
+
+| Measure | Value |
+|---|---|
+| Plates found by the plate detector | 18 / 25 (72 %) |
+| **Every character right** | **16 / 25 (64 %)** |
+| Read as a valid registration | 18, of which 2 wrong (precision 89 %), both within a *close* match |
+| Time per photo | 250 ms |
+
+**Plate OCR on plate crops** (zenitsu09, 1,684 crops):
+
+| Measure | All | 300 used to choose pre-processing | 1,384 not used |
+|---|---|---|---|
+| **Every character right** | **74.6 %** | 74.7 % | 74.6 % |
+| Precision of valid readings | 85.2 % | 85.5 % | 85.2 % |
+| Mean character accuracy | 93.7 % | | |
+| Time per plate | 189 ms | | |
+
+Of 1,474 crops read as a valid registration, 218 were wrong and 165 of those were within a *close* match. That
+is why KATHAN shows *close* matches separately and does not present any plate match as identification.
+
+**Re-finding a vehicle in real CCTV** (VIRAT, 4 recordings, 26 min in total, car parks and a street). For each
+vehicle appearance whose labelled vehicle (VIRAT ground truth, matched by box overlap) appears more than once, that
+appearance was used as the reference picture and all other vehicle appearances in the recording were ranked by
+visual similarity. Relevant = the same labelled vehicle.
+
+| Recording | Length | Vehicle appearances | Queries | Top-1 | In top 5 | In top 10 | In top 10, ≥ 30 s apart | Processing (with recognition) |
+|---|---|---|---|---|---|---|---|---|
+| VIRAT_S_000200_04 | 8 min 25 s | 66 | 19 | 32 % | 42 % | 68 % | no such queries | 3 min 21 s (2.5× real time) |
+| VIRAT_S_000201_00 | 6 min 1 s | 68 | 27 | 67 % | 78 % | 81 % | 85 % (13) | 2 min 30 s (2.4×) |
+| VIRAT_S_040000_09 | 6 min 10 s | 60 | 40 | 30 % | 63 % | 85 % | 31 % (16) | 2 min 52 s (2.2×) |
+| VIRAT_S_040003_02 | 5 min 55 s | 42 | 25 | 24 % | 76 % | 92 % | 30 % (10) | 2 min 41 s (2.2×) |
+
+Recognition (plate detection, OCR, embeddings) took 16–25 s of each run. No plates were read in any VIRAT
+recording: the plates are only a few pixels high, so this is the expected result, not a fault.
+
+How reliable is a similarity value on its own? All pairs of appearances, all four recordings:
+
+| Similarity ≥ | Same-vehicle pairs | Different-vehicle pairs | Share that is the same vehicle | Same-vehicle pairs kept |
+|---|---|---|---|---|
+| 0.60 | 378 | 3,020 | 11 % | 92 % |
+| 0.70 (*medium* from here) | 244 | 1,307 | 16 % | 60 % |
+| 0.80 (*high* from here) | 110 | 281 | 28 % | 27 % |
+| 0.85 | 76 | 112 | 40 % | 19 % |
+
+**What this means:** visual similarity is good at *ranking*: the right vehicle is usually in the first ten
+results, so an investigator reviews ten clips instead of the whole recording. It is **not** evidence of identity:
+even above 0.85, most pairs were different vehicles (car parks are full of similar cars, and the same car looks
+different when it turns or moves into shade). It is weakest when the reference was taken at a very different
+moment (the "≥ 30 s apart" column). The high/medium bands were set from this table. A registration match, when
+the plate is legible, is much stronger evidence, but it has only been tested on photographs (see the limitations above).

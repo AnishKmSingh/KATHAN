@@ -159,6 +159,9 @@ def start_analysis(db: Session, user: User, item_id: str, data: StartAnalysis) -
             "gap_seconds": settings.video_gap_seconds,
             "device": settings.video_device,
             "categories": list(CATEGORIES),
+            # Stage 2: number plates and appearance fingerprints of vehicles, for target search.
+            "recognition": {"plates": True, "samples_per_track": settings.video_samples_per_track, "categories": ["vehicle"]}
+            if settings.video_recognition else None,
         },
     )
     db.add(job)
@@ -190,7 +193,7 @@ def cancel(db: Session, user: User, job_id: str) -> VideoJob:
 
 def _appearance_out(db: Session, a: VideoAppearance, item: EvidenceItem) -> AppearanceOut:
     out = AppearanceOut.model_validate(a)
-    out.has_crop, out.has_frame = bool(a.crop_path), bool(a.frame_path)
+    out.has_crop, out.has_frame, out.has_plate_crop = bool(a.crop_path), bool(a.frame_path), bool(a.plate_crop_path)
     out.reviewed_by_name = _name(db, a.reviewed_by_id)
     if item.recording_started_at:
         out.recorded_start = item.recording_started_at + timedelta(seconds=a.start_seconds)
@@ -270,7 +273,7 @@ def detections(db: Session, user: User, job_id: str, start: float, end: float, a
 
 def image_path(db: Session, user: User, appearance_id: str, kind: str) -> Path:
     a = get_appearance(db, user, appearance_id)
-    rel = a.crop_path if kind == "crop" else a.frame_path
+    rel = {"crop": a.crop_path, "frame": a.frame_path, "plate": a.plate_crop_path}.get(kind)
     if not rel:
         raise NotFoundError("No image was saved for this appearance.")
     return storage.absolute_path(rel)

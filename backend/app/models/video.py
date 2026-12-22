@@ -8,7 +8,7 @@ separately. A tracking ID only follows one object through one analysis run. It i
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedAtMixin, IdMixin
@@ -87,6 +87,21 @@ class VideoAppearance(IdMixin, Base):
     crop_path: Mapped[str | None] = mapped_column(String(500))
     frame_path: Mapped[str | None] = mapped_column(String(500))
 
+    # Recognition (vehicles). All empty when the analysis ran without it (stage 1 analyses).
+    # plate_status: read | uncertain | partial | none (no plate found or nothing legible) | NULL (not attempted)
+    plate_status: Mapped[str | None] = mapped_column(String(12))
+    plate_text: Mapped[str | None] = mapped_column(String(16), index=True)  # normalised, e.g. DL8CAF1234
+    plate_partial: Mapped[str | None] = mapped_column(String(24))  # legible fragment when no full reading fitted a format
+    plate_confidence: Mapped[float | None] = mapped_column(Float)  # mean OCR score of the agreeing reads (not accuracy)
+    plate_support: Mapped[int | None] = mapped_column(Integer)  # frames whose reading agreed
+    plate_reads: Mapped[int | None] = mapped_column(Integer)  # plate reads in total
+    plate_corrections: Mapped[int | None] = mapped_column(Integer)  # characters changed to fit the format
+    plate_alternatives: Mapped[list[str] | None] = mapped_column(JSON)
+    plate_seconds: Mapped[float | None] = mapped_column(Float)  # when the shown plate crop was taken
+    plate_crop_path: Mapped[str | None] = mapped_column(String(500))
+    colour: Mapped[str | None] = mapped_column(String(20))
+    colour_share: Mapped[float | None] = mapped_column(Float)
+
     # unreviewed | confirmed | rejected | needs_review. History is in the audit log.
     review_status: Mapped[str] = mapped_column(String(20), default="unreviewed")
     reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -112,6 +127,88 @@ class VideoDetection(Base):
     y1: Mapped[float] = mapped_column(Float)
     x2: Mapped[float] = mapped_column(Float)
     y2: Mapped[float] = mapped_column(Float)
+
+
+class VideoPlateRead(Base):
+    """One OCR read of a number plate in one frame (several per vehicle; the appearance holds the consensus)."""
+
+    __tablename__ = "video_plate_reads"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("video_jobs.id", ondelete="CASCADE"), index=True)
+    appearance_id: Mapped[str] = mapped_column(ForeignKey("video_appearances.id", ondelete="CASCADE"), index=True)
+    frame_number: Mapped[int] = mapped_column(Integer)
+    seconds: Mapped[float] = mapped_column(Float)
+    raw: Mapped[str] = mapped_column(String(120))  # exactly what the OCR returned
+    text: Mapped[str | None] = mapped_column(String(16))  # after format check / corrections, if it fitted
+    corrections: Mapped[int | None] = mapped_column(Integer)
+    ocr_confidence: Mapped[float] = mapped_column(Float)
+    detector_confidence: Mapped[float] = mapped_column(Float)
+
+
+class VideoEmbedding(Base):
+    """An appearance fingerprint: a vector from an image model, for finding similar-looking objects."""
+
+    __tablename__ = "video_embeddings"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("video_jobs.id", ondelete="CASCADE"), index=True)
+    appearance_id: Mapped[str] = mapped_column(ForeignKey("video_appearances.id", ondelete="CASCADE"), index=True)
+    model: Mapped[str] = mapped_column(String(40))
+    frame_number: Mapped[int] = mapped_column(Integer)
+    seconds: Mapped[float] = mapped_column(Float)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)  # float32, unit length
+
+
+class VideoTarget(IdMixin, CreatedAtMixin, Base):
+    """What an investigator is looking for in a case's CCTV: a vehicle, person or object.
+
+    A reference photograph is optional. It is stored as a cleaned copy (no metadata) under the
+    case, served only to case members, and deleted with the target. Results are possible matches
+    for an investigator to review; a target is never matched automatically.
+    """
+
+    __tablename__ = "video_targets"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # vehicle | person | object
+    title: Mapped[str] = mapped_column(String(200))
+    registration: Mapped[str | None] = mapped_column(String(16))  # normalised; '?' for unknown characters
+    colour: Mapped[str | None] = mapped_column(String(20))
+    make_model: Mapped[str | None] = mapped_column(String(120))  # for the investigator; not used for matching
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # The reference photograph and what the worker found in it.
+    # reference_status: none | pending | ready | failed
+    reference_status: Mapped[str] = mapped_column(String(12), default="none")
+    reference_path: Mapped[str | None] = mapped_column(String(500))
+    reference_sha256: Mapped[str | None] = mapped_column(String(64))
+    reference_filename: Mapped[str | None] = mapped_column(String(255))
+    reference_error: Mapped[str | None] = mapped_column(Text)
+    reference_crop_path: Mapped[str | None] = mapped_column(String(500))
+    reference_box: Mapped[list[float] | None] = mapped_column(JSON)  # the object used, in the photo's pixels
+    reference_label: Mapped[str | None] = mapped_column(String(40))  # what the detector saw there (car, truck...)
+    reference_plate: Mapped[str | None] = mapped_column(String(16))  # plate read in the photo, a suggestion only
+    reference_colour: Mapped[str | None] = mapped_column(String(20))
+    reference_model: Mapped[str | None] = mapped_column(String(40))
+    reference_vector: Mapped[bytes | None] = mapped_column(LargeBinary)
+    reference_processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VideoTargetReview(IdMixin, Base):
+    """An investigator's decision on whether one appearance is the target."""
+
+    __tablename__ = "video_target_reviews"
+    __table_args__ = (UniqueConstraint("target_id", "appearance_id", name="uq_video_target_reviews_target_appearance"),)
+
+    target_id: Mapped[str] = mapped_column(ForeignKey("video_targets.id", ondelete="CASCADE"), index=True)
+    appearance_id: Mapped[str] = mapped_column(ForeignKey("video_appearances.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20))  # confirmed | rejected | needs_review
+    note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class VideoWorkerStatus(Base):

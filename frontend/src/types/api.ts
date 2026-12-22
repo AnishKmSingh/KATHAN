@@ -710,7 +710,15 @@ export interface VideoWorker {
   online: boolean
   name: string | null
   last_seen: string | null
-  details: { device?: string; model?: string; cpus?: number; ultralytics?: string; torch?: string; sample_fps?: number }
+  details: {
+    device?: string
+    model?: string
+    cpus?: number
+    ultralytics?: string
+    torch?: string
+    sample_fps?: number
+    recognition?: false | { plate_detector?: string; ocr?: string; embedder?: string; embedding_dim?: number }
+  }
   queued_jobs: number
 }
 
@@ -729,6 +737,11 @@ export interface VideoJobStats {
   appearances_dropped_too_brief?: number
   timestamps_from_frame_index?: number
   playable_copy_seconds?: number
+  recognition_seconds?: number
+  appearances_recognised?: number
+  plates_read?: number
+  plates_seen?: number
+  recognition?: { plate_detector?: string; ocr?: string; embedder?: string }
   model?: { weights?: string; tracker?: string; image_size?: number; device?: string; torch_threads?: number; ultralytics?: string }
 }
 
@@ -739,7 +752,13 @@ export interface VideoJob {
   kind: 'analysis' | 'clip'
   status: VideoJobStatus
   stage: string
-  settings: { model?: string; sample_fps?: number; image_size?: number; device?: string }
+  settings: {
+    model?: string
+    sample_fps?: number
+    image_size?: number
+    device?: string
+    recognition?: { plates: boolean; samples_per_track: number; categories: string[] } | null
+  }
   params: { start?: number; end?: number; appearance_id?: string; number?: number }
   cancel_requested: boolean
   video_info: VideoInfo | null
@@ -810,7 +829,22 @@ export interface VideoAppearance {
   has_crop: boolean
   has_frame: boolean
   explanation: string
+  plate_status: PlateStatus | null
+  plate_text: string | null
+  plate_partial: string | null
+  plate_confidence: number | null
+  plate_support: number | null
+  plate_reads: number | null
+  plate_corrections: number | null
+  plate_alternatives: string[] | null
+  plate_seconds: number | null
+  has_plate_crop: boolean
+  colour: string | null
+  colour_share: number | null
 }
+
+/** read: agreed by 2+ frames or one clean read · uncertain: weaker evidence · partial: fragments only · none: nothing legible */
+export type PlateStatus = 'read' | 'uncertain' | 'partial' | 'none'
 
 export interface VideoAppearancePage {
   total: number
@@ -834,4 +868,91 @@ export interface VideoReviewEntry {
   from: VideoReviewStatus | null
   to: VideoReviewStatus | null
   note: string | null
+}
+
+// ---- Target search (stage 2) ----
+
+export type TargetKind = 'vehicle' | 'person' | 'object'
+export type ReferenceStatus = 'none' | 'pending' | 'ready' | 'failed'
+
+export interface VideoTarget {
+  id: string
+  case_id: string
+  kind: TargetKind
+  title: string
+  registration: string | null
+  registration_display: string | null
+  colour: string | null
+  make_model: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string | null
+  created_by_name: string | null
+  reference_status: ReferenceStatus
+  reference_filename: string | null
+  reference_sha256: string | null
+  reference_error: string | null
+  reference_label: string | null
+  reference_box: number[] | null
+  reference_plate: string | null
+  reference_colour: string | null
+  reference_processed_at: string | null
+  has_reference: boolean
+  has_reference_object: boolean
+  confirmed: number
+  rejected: number
+}
+
+export interface TargetVideoRef {
+  id: string
+  evidence_code: string
+  label: string
+  title: string
+  camera_id: string | null
+  camera_location: string | null
+  job_id: string | null
+  analysed: boolean
+  recognition: boolean
+  vehicles: number
+  plates_read: number
+}
+
+export type TargetReviewStatus = 'confirmed' | 'rejected' | 'needs_review'
+
+export interface TargetReview {
+  status: TargetReviewStatus
+  note: string | null
+  reviewed_by_name: string | null
+  reviewed_at: string
+}
+
+export interface TargetMatch {
+  appearance: VideoAppearance
+  video: TargetVideoRef
+  plate_match: 'exact' | 'close' | 'partial' | null
+  plate_detail: string | null
+  plate_distance: number | null
+  similarity: number | null
+  similarity_band: 'high' | 'medium' | 'low' | null
+  colour_agrees: boolean | null
+  review: TargetReview | null
+}
+
+export interface TargetResults {
+  target: VideoTarget
+  videos: TargetVideoRef[]
+  registration_searched: string | null
+  registration_matches: TargetMatch[]
+  visual_matches: TargetMatch[]
+  confirmed: TargetMatch[]
+  vehicles_compared: number
+  notes: string[]
+}
+
+export interface PlateSearchResults {
+  registration_searched: string
+  videos: TargetVideoRef[]
+  matches: TargetMatch[]
+  vehicles_compared: number
+  plates_read: number
 }

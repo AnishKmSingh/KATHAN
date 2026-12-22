@@ -1,21 +1,18 @@
-import { Bike, Bus, Car, CarFront, RectangleHorizontal, ScanFace, Shapes, Truck, UserRound, type LucideIcon } from 'lucide-react'
-import type { VideoDetection, VideoJob, VideoReviewStatus } from '@/types/api'
+import { Bike, Box, Bus, Car, CarFront, RectangleHorizontal, ScanFace, Shapes, Truck, UserRound, type LucideIcon } from 'lucide-react'
+import type { PlateStatus, TargetKind, TargetMatch, TargetReviewStatus, VideoDetection, VideoJob, VideoReviewStatus } from '@/types/api'
 
-/** The five search targets. Only the first two are available in this stage; the others say so honestly. */
+/** Ways to search one analysed video. Face and object search are later stages and say so honestly. */
 export const SEARCH_MODES: { id: string; label: string; icon: LucideIcon; available: boolean; note?: string }[] = [
   { id: 'person', label: 'Person', icon: UserRound, available: true },
   { id: 'vehicle', label: 'Vehicle', icon: CarFront, available: true },
-  {
-    id: 'plate', label: 'Registration number', icon: RectangleHorizontal, available: false,
-    note: 'Number-plate reading (RapidOCR) is the next stage. It is not built yet, so no plate is read or guessed.',
-  },
+  { id: 'plate', label: 'Registration number', icon: RectangleHorizontal, available: true },
   {
     id: 'face', label: 'Reference face', icon: ScanFace, available: false,
-    note: 'Search by an authorised reference photograph (OpenCV YuNet + SFace) comes after number plates. Nobody is identified until then.',
+    note: 'Search by an authorised reference photograph of a person (OpenCV YuNet + SFace) is the next stage. Until then nobody is identified by their face.',
   },
   {
     id: 'object', label: 'Object', icon: Shapes, available: false,
-    note: 'Only people and vehicles are analysed so far. Other object types the model knows (bags, phones…) can be added; arbitrary objects cannot be recognised without a suitable model.',
+    note: 'Bags, backpacks, suitcases and phones are a later stage: they need to be added to the detector first. Arbitrary objects cannot be recognised without a suitable model.',
   },
 ]
 
@@ -117,4 +114,58 @@ export function duration(seconds: number | null | undefined) {
   const m = Math.floor(seconds / 60)
   const s = Math.round(seconds % 60)
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min ${s} s`
+}
+
+// ---- number plates and target search (stage 2) ----
+
+/** DL8CAF1234 -> "DL 8 CAF 1234" (the same rule as the backend's plates.display). */
+export function plateDisplay(text: string | null | undefined): string {
+  if (!text) return ''
+  const std = /^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{4})$/.exec(text)
+  if (std) return std.slice(1).filter(Boolean).join(' ')
+  const bh = /^(\d{2})(BH)(\d{4})([A-Z]{1,2})$/.exec(text)
+  return bh ? bh.slice(1).join(' ') : text
+}
+
+/** What an investigator types, as plate characters ('?' = unknown character). */
+export function normalisePlate(text: string): string {
+  return text.toUpperCase().replace(/[^A-Z0-9?]/g, '')
+}
+
+export const PLATE_STATUS: Record<PlateStatus, { label: string; tone: string; hint: string }> = {
+  read: { label: 'Plate read', tone: 'bg-ok-soft text-ok', hint: 'The same reading in at least two frames, or one clean read.' },
+  uncertain: { label: 'Uncertain reading', tone: 'bg-warn-soft text-warn', hint: 'Read in one frame only, or characters had to be corrected. Check the plate image.' },
+  partial: { label: 'Partly legible', tone: 'bg-warn-soft text-warn', hint: 'Only some characters could be read.' },
+  none: { label: 'Plate not legible', tone: 'bg-subtle text-muted', hint: 'No plate found, or too small or blurred to read.' },
+}
+
+export const PLATE_MATCH: Record<'exact' | 'close' | 'partial', { label: string; tone: string; hint: string }> = {
+  exact: { label: 'Exact registration match', tone: 'bg-ok-soft text-ok', hint: 'Every character agrees and the plate was read clearly.' },
+  close: { label: 'Close reading', tone: 'bg-warn-soft text-warn', hint: 'Differs by a character or two, often an OCR mix-up such as O/0 or B/8. Check the plate image.' },
+  partial: { label: 'Partial plate', tone: 'bg-info-soft text-info', hint: 'Only part of the plate was legible, and that part occurs in the registration.' },
+}
+
+export const SIMILARITY_BAND: Record<'high' | 'medium' | 'low', { label: string; tone: string }> = {
+  high: { label: 'High visual similarity', tone: 'bg-brand-soft text-brand-strong' },
+  medium: { label: 'Medium visual similarity', tone: 'bg-subtle text-ink-2' },
+  low: { label: 'Low visual similarity', tone: 'bg-subtle text-muted' },
+}
+
+export const TARGET_REVIEW: Record<TargetReviewStatus, { label: string; tone: string }> = {
+  confirmed: { label: 'Confirmed as the target', tone: 'bg-ok-soft text-ok' },
+  rejected: { label: 'Not the target', tone: 'bg-danger-soft text-danger' },
+  needs_review: { label: 'Needs further review', tone: 'bg-warn-soft text-warn' },
+}
+
+export const TARGET_KINDS: { id: TargetKind; label: string; icon: LucideIcon; available: boolean; note?: string }[] = [
+  { id: 'vehicle', label: 'Vehicle', icon: CarFront, available: true },
+  { id: 'person', label: 'Person', icon: UserRound, available: false, note: 'Reference-face search is the next stage.' },
+  { id: 'object', label: 'Object', icon: Box, available: false, note: 'Reference-object search comes after person search.' },
+]
+
+export const VEHICLE_COLOURS = ['white', 'silver/grey', 'black/dark', 'red', 'orange', 'yellow', 'green', 'blue', 'brown']
+
+/** Order of a match list as the investigator reads it: confirmed first, then undecided, rejected last. */
+export function reviewRank(m: Pick<TargetMatch, 'review'>): number {
+  return m.review?.status === 'confirmed' ? 0 : m.review?.status === 'rejected' ? 2 : 1
 }

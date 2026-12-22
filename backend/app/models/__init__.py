@@ -6,7 +6,16 @@ from app.models.case import Case, CaseMember, Location, Person
 from app.models.evidence import EvidenceItem, EvidenceNotification, EvidenceRecord
 from app.models.statement import Claim, Statement
 from app.models.user import OtpChallenge, RevokedSession, User
-from app.models.video import VideoAppearance, VideoDetection, VideoJob, VideoWorkerStatus
+from app.models.video import (
+    VideoAppearance,
+    VideoDetection,
+    VideoEmbedding,
+    VideoJob,
+    VideoPlateRead,
+    VideoTarget,
+    VideoTargetReview,
+    VideoWorkerStatus,
+)
 
 __all__ = [
     "AuditLog",
@@ -29,6 +38,10 @@ __all__ = [
     "User",
     "VideoAppearance",
     "VideoDetection",
+    "VideoEmbedding",
     "VideoJob",
+    "VideoPlateRead",
+    "VideoTarget",
+    "VideoTargetReview",
     "VideoWorkerStatus",
 ]

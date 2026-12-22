@@ -28,7 +28,16 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.base import utcnow
 from app.db.session import get_sessionmaker
-from app.models import EvidenceItem, VideoAppearance, VideoDetection, VideoJob, VideoWorkerStatus
+from app.models import (
+    EvidenceItem,
+    VideoAppearance,
+    VideoDetection,
+    VideoEmbedding,
+    VideoJob,
+    VideoPlateRead,
+    VideoTarget,
+    VideoWorkerStatus,
+)
 from app.services import audit, storage
 from app.video import media
 
@@ -166,8 +175,24 @@ def _tracker_for(job: VideoJob):  # noqa: ANN202
     )
 
 
+_recognition: dict[str, Any] = {}  # loaded once per worker process: plate reader, embedder
+
+
+def _recogniser():  # noqa: ANN202
+    from app.video.recognition import DinoEmbedder, PlateReader, Recogniser
+
+    models = get_settings().video_models_dir
+    if "plates" not in _recognition:
+        _recognition["plates"] = PlateReader(models)
+    if "embedder" not in _recognition:
+        _recognition["embedder"] = DinoEmbedder(models)
+    return Recogniser(_recognition["plates"], _recognition["embedder"])
+
+
 def _clear_results(db: Session, job: VideoJob) -> None:
     """Remove what an interrupted earlier attempt of this job wrote (derived data only)."""
+    db.execute(delete(VideoPlateRead).where(VideoPlateRead.job_id == job.id))
+    db.execute(delete(VideoEmbedding).where(VideoEmbedding.job_id == job.id))
     db.execute(delete(VideoDetection).where(VideoDetection.job_id == job.id))
     db.execute(delete(VideoAppearance).where(VideoAppearance.job_id == job.id))
     db.commit()
@@ -195,6 +220,24 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
     from app.video.pipeline import Progress, Settings, Stopped, analyse  # OpenCV and PyTorch: video-worker image only
 
     tracker = _tracker_for(job)
+    recognition = settings.get("recognition") or {}
+    recogniser = None
+    if recognition:
+        try:
+            recogniser = _recogniser()
+        except Exception as exc:
+            log.exception("Recognition models could not be loaded")
+            raise JobFailed(
+                "The number-plate and appearance models could not be loaded, so this analysis was not run. "
+                "Check the video-worker logs, or turn recognition off (VIDEO_RECOGNITION=false) to run detection and tracking only."
+            ) from exc
+
+    def on_segment(seg: Any) -> None:
+        """A vehicle has left the scene: read its plate and fingerprint it from its best crops."""
+        if not seg.samples:
+            return
+        samples = [(seconds, frame, crop) for _, seconds, frame, crop in seg.samples]
+        seg.recognised = recogniser(samples, read_plates=recognition.get("plates", True))
 
     def progress(p: Progress) -> None:
         if _stopping.is_set():
@@ -209,8 +252,12 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
     _update(job_id, stage="detecting", stats={"detect_started_at": utcnow().isoformat()})
     try:
         result = analyse(
-            source, tracker, Settings(sample_fps=settings["sample_fps"], gap_seconds=settings["gap_seconds"]),
+            source, tracker,
+            Settings(sample_fps=settings["sample_fps"], gap_seconds=settings["gap_seconds"],
+                     samples_per_track=recognition.get("samples_per_track", 0) if recognition else 0,
+                     sample_categories=tuple(recognition.get("categories", ["vehicle"]))),
             fps_hint=info.get("fps"), frames_total=info.get("frame_count"), on_progress=progress,
+            on_segment=on_segment if recogniser else None,
         )
     except Stopped as exc:
         raise (Cancelled() if str(exc) == "cancelled" else Interrupted()) from exc
@@ -246,7 +293,16 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
                 )
                 for b in seg.boxes
             )
+            if seg.recognised is not None:
+                _save_recognition(db, job, appearance, seg.recognised, f"{base}/{number:05d}")
         job.stats = {**result.stats, "model": tracker.describe(), "video": info}
+        if recogniser:
+            from app.video.recognition import describe
+
+            job.stats["recognition"] = describe(recogniser.plate_reader, recogniser.embedder)
+            consensus = [s.recognised.consensus for s in result.segments if s.recognised is not None and s.recognised.consensus]
+            job.stats["plates_seen"] = sum(1 for c in consensus if c.reads)  # vehicles on which a plate was found
+            job.stats["plates_read"] = sum(1 for c in consensus if c.text)  # ... and read as a registration number
         db.commit()
 
     if not media.browser_playable(info):
@@ -263,6 +319,108 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
     _update(job_id, stage="verifying_original")
     _check_hash(item, source, "after")
     _update(job_id, hash_after_ok=True)
+
+
+def _save_recognition(db: Session, job: VideoJob, a: VideoAppearance, r: Any, stem: str) -> None:
+    from app.video.recognition import to_jpeg
+
+    a.colour, a.colour_share = r.colour, r.colour_share
+    for seconds, frame, vector in r.embeddings:
+        db.add(VideoEmbedding(job_id=job.id, appearance_id=a.id, model=_recognition["embedder"].name, frame_number=frame,
+                              seconds=seconds, vector=vector.astype("float32").tobytes()))
+    if r.consensus is None:
+        return  # plates were not read for this kind of object
+    c = r.consensus
+    a.plate_status, a.plate_text, a.plate_partial = c.status, c.text, c.partial
+    a.plate_reads, a.plate_support, a.plate_corrections = c.reads, c.support, (c.corrections if c.text else None)
+    a.plate_confidence = c.confidence if c.text else None
+    a.plate_alternatives = c.alternatives or None
+    best = None
+    for seconds, frame, read, parsed in r.plate_reads:
+        db.add(VideoPlateRead(job_id=job.id, appearance_id=a.id, frame_number=frame, seconds=seconds, raw=read.raw[:120],
+                              text=parsed.text if parsed else None, corrections=parsed.corrections if parsed else None,
+                              ocr_confidence=read.ocr_confidence, detector_confidence=read.detector_confidence))
+        # The plate image shown to the investigator: the most confident read of the agreed number
+        # (or, with no agreed number, the most confident plate the detector found).
+        agrees = parsed is not None and parsed.text == c.text
+        rank = (agrees, read.ocr_confidence * read.detector_confidence)
+        if best is None or rank > best[0]:
+            best = (rank, seconds, read)
+    if best:
+        rel = f"{stem}_plate.jpg"
+        storage.save_bytes(to_jpeg(best[2].crop), rel)
+        a.plate_crop_path, a.plate_seconds = rel, best[1]
+
+
+# ---- reference photographs of targets ------------------------------------------------
+
+
+def process_target(db: Session, target: VideoTarget) -> None:
+    """Find the object in a target's reference photograph, fingerprint it and read any plate on it."""
+    import cv2
+
+    from app.video.detector import detect_objects
+    from app.video.labels import DETECTED_CLASSES
+    from app.video.models import ensure
+    from app.video.recognition import colour_of, to_jpeg
+    from app.video import plates
+
+    wanted = {"vehicle": {lbl for cat, lbl in DETECTED_CLASSES.values() if cat == "vehicle"}, "person": {"person"}}.get(target.kind)
+    image = cv2.imread(str(storage.absolute_path(target.reference_path)))
+    if image is None:
+        raise JobFailed("The reference photograph could not be read.")
+    found = detect_objects(ensure(get_settings().video_model), image, image_size=960, confidence=0.25)
+    found = [f for f in found if wanted is None or f[0] in wanted]
+    h, w = image.shape[:2]
+    if found:
+        label, _, box = max(found, key=lambda f: (f[2][2] - f[2][0]) * (f[2][3] - f[2][1]) * f[1])
+        x1, y1, x2, y2 = box
+        mx, my = (x2 - x1) * 0.05, (y2 - y1) * 0.05
+        crop = image[max(0, int(y1 - my)) : min(h, int(y2 + my)), max(0, int(x1 - mx)) : min(w, int(x2 + mx))]
+        target.reference_box, target.reference_label = [round(v, 1) for v in box], label
+    else:  # nothing recognised: use the whole photograph (it may already be a close crop)
+        crop = image
+        target.reference_box, target.reference_label = None, None
+    recogniser = _recogniser()
+    target.reference_vector = recogniser.embedder.embed([crop])[0].astype("float32").tobytes()
+    target.reference_model = recogniser.embedder.name
+    target.reference_colour = colour_of(crop)[0] if target.kind == "vehicle" else None
+    target.reference_plate = None
+    if target.kind == "vehicle":
+        reads = [plates.Read(r.raw, r.ocr_confidence, r.detector_confidence) for r in recogniser.plate_reader.read(crop)]
+        c = plates.consensus(reads)
+        target.reference_plate = c.text
+    rel = f"cases/{target.case_id}/video_targets/{target.id}/reference_object.jpg"
+    storage.save_bytes(to_jpeg(crop), rel)
+    target.reference_crop_path = rel
+
+
+def claim_target(name: str) -> bool:
+    """Process one waiting reference photograph, if any. The row stays locked while it is processed,
+    so if the worker dies the lock is released and the photograph is processed again later."""
+    with get_sessionmaker()() as db:
+        target = db.scalar(
+            select(VideoTarget).where(VideoTarget.reference_status == "pending").order_by(VideoTarget.created_at)
+            .with_for_update(skip_locked=True).limit(1)
+        )
+        if not target:
+            return False
+        log.info("Processing reference photograph of target %s", target.id)
+        try:
+            process_target(db, target)
+            target.reference_status, target.reference_error = "ready", None
+        except Exception as exc:  # noqa: BLE001 - reported on the target, the worker carries on
+            log.error("Reference photograph of target %s failed:\n%s", target.id, traceback.format_exc())
+            target.reference_status = "failed"
+            target.reference_error = str(exc)[:300] if isinstance(exc, JobFailed) else f"Unexpected error: {type(exc).__name__}"
+        target.reference_processed_at = utcnow()
+        details = {"kind": target.kind, "status": target.reference_status, "object_found": target.reference_label,
+                   "plate_read_in_photo": target.reference_plate, "worker": name}
+        audit.record(db, action="video.target_reference_processed",
+                     summary=f"Reference photograph of target '{target.title}' {'analysed' if target.reference_status == 'ready' else 'could not be analysed'}",
+                     user=None, case_id=target.case_id, entity_type="video_target", entity_id=target.id, details=details)
+        db.commit()
+        return True
 
 
 def run_clip(job_id: str, beat: Heartbeat) -> None:  # noqa: ARG001
@@ -366,7 +524,16 @@ def main() -> None:
     details = {
         "device": settings.video_device, "model": weights.name, "cpus": os.cpu_count(),
         "ultralytics": ultralytics.__version__, "torch": torch.__version__, "sample_fps": settings.video_sample_fps,
+        "recognition": False,
     }
+    if settings.video_recognition:
+        try:
+            r = _recogniser()  # loads (and the first time downloads) the plate and appearance models
+            from app.video.recognition import describe
+
+            details["recognition"] = describe(r.plate_reader, r.embedder)
+        except Exception:  # noqa: BLE001 - detection and tracking still work; recognition is reported as off
+            log.exception("Recognition models could not be loaded; analyses will run without plates and appearance search")
     log.info("Video worker %s ready: %s", name, details)
     last_seen = 0.0
     while not _stopping.is_set():
@@ -390,8 +557,13 @@ def main() -> None:
             log.info("Starting job %s", job_id)
             process(job_id)
             last_seen = 0.0
-        else:
-            _stopping.wait(POLL_SECONDS)
+            continue
+        try:
+            if claim_target(name):
+                continue
+        except Exception:  # noqa: BLE001 - e.g. the database restarting
+            log.exception("Could not process reference photographs")
+        _stopping.wait(POLL_SECONDS)
     log.info("Video worker stopped")
 
 

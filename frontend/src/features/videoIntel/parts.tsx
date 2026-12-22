@@ -1,44 +1,13 @@
-import { Check, CircleAlert, Clock, Cpu, Film, ImageOff, Loader2, Play, ShieldCheck, SkipForward } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Check, CircleAlert, Clock, Cpu, Film, ImageOff, Loader2, Play, RectangleHorizontal, ShieldCheck, SkipForward } from 'lucide-react'
 import { Badge } from '@/components/ui/primitives'
-import { api } from '@/lib/api'
 import { formatDateTime, humanizeSeconds } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { ANALYSIS_STAGES, clock, duration, LABEL_NAME, ordinal, percent, REVIEW, stageState } from '@/lib/videoIntel'
+import { ANALYSIS_STAGES, clock, duration, LABEL_NAME, ordinal, percent, PLATE_STATUS, plateDisplay, REVIEW, stageState } from '@/lib/videoIntel'
 import type { VideoAppearance, VideoItem, VideoJob, VideoReviewStatus, VideoWorker } from '@/types/api'
+import { useAuthImage } from './useAuthImage'
 
-/*
- * Thumbnails are never public URLs: each is downloaded with the session token and shown from memory.
- */
-const imageCache = new Map<string, Promise<string | null>>()
-
-function useAuthImage(url: string | null): string | null | undefined {
-  const [state, setState] = useState<{ url: string; src: string | null } | null>(null)
-  useEffect(() => {
-    if (!url) return
-    let live = true
-    let entry = imageCache.get(url)
-    if (!entry) {
-      entry = api
-        .get<Blob>(url, { responseType: 'blob' })
-        .then((r) => URL.createObjectURL(r.data))
-        .catch(() => {
-          imageCache.delete(url)
-          return null
-        })
-      imageCache.set(url, entry)
-    }
-    void entry.then((src) => live && setState({ url, src }))
-    return () => {
-      live = false
-    }
-  }, [url])
-  if (!url) return null
-  return state?.url === url ? state.src : undefined // undefined: still loading
-}
-
-export function AppearanceImage({ appearance, kind = 'crop', className }: { appearance: VideoAppearance; kind?: 'crop' | 'frame'; className?: string }) {
-  const has = kind === 'crop' ? appearance.has_crop : appearance.has_frame
+export function AppearanceImage({ appearance, kind = 'crop', className }: { appearance: VideoAppearance; kind?: 'crop' | 'frame' | 'plate'; className?: string }) {
+  const has = kind === 'crop' ? appearance.has_crop : kind === 'plate' ? appearance.has_plate_crop : appearance.has_frame
   const src = useAuthImage(has ? `/video/appearances/${appearance.id}/image?kind=${kind}` : null)
   if (src === undefined) return <div className={cn('animate-pulse bg-subtle', className)} />
   if (!src)
@@ -47,7 +16,31 @@ export function AppearanceImage({ appearance, kind = 'crop', className }: { appe
         <ImageOff className="size-5" />
       </div>
     )
-  return <img src={src} alt={`${LABEL_NAME[appearance.label] ?? appearance.label}, appearance ${appearance.number}`} className={cn('bg-ink object-contain', className)} />
+  const what = kind === 'plate' ? 'number plate of ' : ''
+  return <img src={src} alt={`${what}${LABEL_NAME[appearance.label] ?? appearance.label}, appearance ${appearance.number}`} className={cn('bg-ink object-contain', className)} />
+}
+
+/** The plate reading of a vehicle appearance, with how sure the reading is. Nothing when plates were not read. */
+export function PlateInfo({ a, compact = false }: { a: VideoAppearance; compact?: boolean }) {
+  if (!a.plate_status) return null
+  const s = PLATE_STATUS[a.plate_status]
+  const text = a.plate_text ? plateDisplay(a.plate_text) : a.plate_partial ? `${a.plate_partial} (partial)` : null
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      {a.has_plate_crop && !compact && <AppearanceImage appearance={a} kind="plate" className="h-8 w-24 shrink-0 rounded border border-line" />}
+      <div className="min-w-0">
+        {text && (
+          <div className="flex items-center gap-1 font-mono text-[13px] font-semibold tracking-wide text-ink">
+            <RectangleHorizontal className="size-3.5 shrink-0 text-faint" /> {text}
+          </div>
+        )}
+        <Badge className={cn('text-[10.5px]', s.tone)} title={s.hint}>
+          {s.label}
+          {a.plate_text && a.plate_reads ? ` · ${a.plate_support}/${a.plate_reads} frames` : ''}
+        </Badge>
+      </div>
+    </div>
+  )
 }
 
 export function WorkerChip({ worker }: { worker: VideoWorker | null }) {
@@ -152,7 +145,7 @@ export function JobProgress({ job }: { job: VideoJob }) {
                 {state === 'done' ? <Check className="size-3" /> : state === 'current' ? <Loader2 className="size-3 animate-spin" /> : state === 'skipped' ? <SkipForward className="size-3" /> : null}
               </span>
               <span className={cn(state === 'current' ? 'font-medium text-ink' : state === 'done' ? 'text-ink-2' : 'text-faint')}>
-                {s.label}
+                {s.id === 'detecting' && job.settings.recognition ? 'Extracting frames, detecting, tracking and reading number plates' : s.label}
                 {state === 'skipped' && s.id === 'preparing_playback' && <span className="text-faint"> — not needed, the original plays in browsers</span>}
               </span>
             </li>
@@ -206,6 +199,16 @@ export function AnalysisSummary({ job }: { job: VideoJob }) {
         value={job.hash_before_ok && job.hash_after_ok ? 'Unchanged (SHA-256 checked before and after)' : 'Not verified'}
         hint={job.has_playable_copy ? 'Playing a browser copy; the original is kept as uploaded.' : undefined}
       />
+      {job.settings.recognition ? (
+        <Fact
+          icon={RectangleHorizontal}
+          label="Number plates (measured)"
+          value={`${s.plates_read ?? 0} read · ${(s.plates_seen ?? 0) - (s.plates_read ?? 0)} found but not legible`}
+          hint={`${s.appearances_recognised ?? 0} vehicle appearances checked for plates and fingerprinted for target search${s.recognition_seconds != null ? ` (${duration(s.recognition_seconds)})` : ''}`}
+        />
+      ) : (
+        <Fact icon={RectangleHorizontal} label="Number plates" value="Not read in this analysis" hint="It ran before plate reading was added. Analyse again to include plates and target search." />
+      )}
     </div>
   )
 }
@@ -248,8 +251,10 @@ export function ResultCard({ a, tz, onOpen }: { a: VideoAppearance; tz: string; 
           </div>
           <ReviewBadge status={a.review_status} />
         </div>
+        <PlateInfo a={a} />
         <div className="flex flex-wrap gap-1.5 text-[11.5px]">
           <Badge className="bg-subtle text-ink-2" title="Links detections within this analysis only. It is not an identity.">Track {a.track_id}</Badge>
+          {a.colour && <Badge className="bg-subtle text-ink-2" title="Dominant colour of the vehicle's middle, from pixel statistics. Lighting changes how colours look.">Looks {a.colour}</Badge>}
           <Badge className="bg-subtle text-ink-2" title="Highest detector confidence for this appearance">Confidence {percent(a.max_confidence)}</Badge>
           <Badge className="bg-subtle text-ink-2">{a.detection_count} frames</Badge>
         </div>

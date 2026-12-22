@@ -48,6 +48,22 @@ def _tracker_yaml(track_frames: int) -> str:
     return path
 
 
+def detect_objects(weights: Path, image: np.ndarray, *, image_size: int = 960, confidence: float = 0.25,
+                   device: str = "cpu") -> list[tuple[str, float, tuple[float, float, float, float]]]:
+    """Objects of the detected classes in one still image (a reference photograph): (label, confidence, box)."""
+    from ultralytics import YOLO
+
+    disable_ultralytics_telemetry()
+    classes = sorted(DETECTED_CLASSES)
+    result = YOLO(str(weights)).predict(image, imgsz=image_size, conf=confidence, classes=classes, device=device, verbose=False)[0]
+    if result.boxes is None:
+        return []
+    return [
+        (DETECTED_CLASSES[c][1], float(s), tuple(map(float, b)))
+        for c, s, b in zip(result.boxes.cls.int().tolist(), result.boxes.conf.tolist(), result.boxes.xyxy.tolist(), strict=True)
+    ]
+
+
 class YoloByteTrack:
     """Ultralytics YOLO detector with the ByteTrack tracker, fed one frame at a time in video order."""
 

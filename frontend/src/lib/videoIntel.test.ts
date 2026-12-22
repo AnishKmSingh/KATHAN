@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VideoDetection } from '@/types/api'
-import { boxesAt, clock, ordinal, parseClock, pictureRect, stageState } from './videoIntel'
+import { boxesAt, clock, normalisePlate, ordinal, parseClock, pictureRect, plateDisplay, reviewRank, stageState } from './videoIntel'
 
 const det = (track: number, seconds: number): VideoDetection => ({
   appearance_id: `a${track}`, track_id: track, frame_number: Math.round(seconds * 25), seconds, label: 'person', confidence: 0.8, box: [0, 0, 10, 10],
@@ -44,5 +44,23 @@ describe('video intelligence helpers', () => {
     expect(stageState({ status: 'running', stage: 'detecting' }, 'saving_results')).toBe('todo')
     expect(stageState({ status: 'running', stage: 'verifying_original' }, 'preparing_playback')).toBe('skipped')
     expect(stageState({ status: 'completed', stage: 'completed' }, 'preparing_playback')).toBe('skipped')
+  })
+})
+
+describe('number plates', () => {
+  it('shows registration numbers the way they are written on Indian plates', () => {
+    expect(plateDisplay('DL8CAF1234')).toBe('DL 8 CAF 1234')
+    expect(plateDisplay('KL498262')).toBe('KL 49 8262')
+    expect(plateDisplay('KA01A1234')).toBe('KA 01 A 1234')
+    expect(plateDisplay('22BH1234AA')).toBe('22 BH 1234 AA')
+    expect(plateDisplay('F1234')).toBe('F1234')
+    expect(plateDisplay(null)).toBe('')
+  })
+  it('keeps only plate characters of what the investigator typed, and ? for unknown ones', () => {
+    expect(normalisePlate(' dl-8c af 12?? ')).toBe('DL8CAF12??')
+  })
+  it('lists confirmed matches first and rejected ones last', () => {
+    const r = (status?: 'confirmed' | 'rejected' | 'needs_review') => ({ review: status ? { status, note: null, reviewed_by_name: null, reviewed_at: '' } : null })
+    expect([r('rejected'), r(), r('confirmed'), r('needs_review')].map(reviewRank)).toEqual([2, 1, 0, 1])
   })
 })

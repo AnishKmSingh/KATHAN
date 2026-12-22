@@ -1,4 +1,4 @@
-import { Cctv, Film, Info, Play, RotateCcw, Settings2, Upload, X } from 'lucide-react'
+import { Cctv, Crosshair, Film, Info, Play, RotateCcw, Settings2, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
@@ -16,12 +16,13 @@ import { LABEL_NAME, parseClock, SEARCH_MODES, VEHICLE_TYPES } from '@/lib/video
 import type { CaseSummary, VideoAppearance, VideoAppearancePage, VideoItem, VideoJob, VideoWorker } from '@/types/api'
 import { FootagePlayer } from './Player'
 import { AnalysisSummary, JobProgress, ResultCard, StatusBadge, VideoLibrary, WorkerChip } from './parts'
+import { PlateSearch, TargetSearch } from './Targets'
 
 export function VideoIntelligencePage() {
   return (
     <CasePickerPage
       title="AI Video Intelligence"
-      description="Find when people and vehicles appear in CCTV footage, then check each moment in the original video. Detections are leads to review, not identifications."
+      description="Find when people and vehicles appear in CCTV footage, search for a particular vehicle by its photograph or registration number, then check each moment in the original video. Results are leads to review, not identifications."
       tab="evidence"
       render={(c) => <VideoWorkspace caseData={c} />}
     />
@@ -47,6 +48,12 @@ function VideoWorkspace({ caseData }: { caseData: CaseSummary }) {
   usePoll(active, videos.reload, 2000)
   usePoll(true, worker.reload, 15000)
 
+  const view = params.get('view') === 'targets' ? 'targets' : 'videos'
+  const setView = (v: string) =>
+    setParams((p) => {
+      p.set('view', v)
+      return p
+    })
   const selectedId = params.get('video') ?? videos.data?.[0]?.id ?? null
   const selected = videos.data?.find((v) => v.id === selectedId) ?? videos.data?.[0] ?? null
   const select = (id: string) =>
@@ -59,7 +66,26 @@ function VideoWorkspace({ caseData }: { caseData: CaseSummary }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <WorkerChip worker={worker.data} />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-lg border border-line bg-surface p-0.5" role="tablist" aria-label="View">
+            {[
+              { id: 'videos', label: 'Videos', icon: Film },
+              { id: 'targets', label: 'Target search', icon: Crosshair },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={view === t.id}
+                onClick={() => setView(t.id)}
+                className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium', view === t.id ? 'bg-brand text-white' : 'text-ink-2 hover:bg-subtle')}
+              >
+                <t.icon className="size-4" /> {t.label}
+              </button>
+            ))}
+          </div>
+          <WorkerChip worker={worker.data} />
+        </div>
         <span className="text-xs text-muted">Everything runs on this computer. No video or image is sent to an outside service.</span>
       </div>
       {worker.data && !worker.data.online && (
@@ -68,7 +94,9 @@ function VideoWorkspace({ caseData }: { caseData: CaseSummary }) {
           <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-xs text-ink">docker compose up -d video-worker</code>
         </div>
       )}
-      <div className="grid items-start gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]">
+      {view === 'targets' && videos.data && <TargetSearch caseData={caseData} videos={videos.data} />}
+      {view === 'targets' && !videos.data && (videos.error ? <ErrorState message={videos.error} onRetry={videos.reload} /> : <LoadingBlock rows={3} />)}
+      <div className={cn('grid items-start gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]', view === 'targets' && 'hidden')}>
         <Card className="overflow-hidden lg:sticky lg:top-4">
           <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <div>
@@ -93,7 +121,7 @@ function VideoWorkspace({ caseData }: { caseData: CaseSummary }) {
           {videos.data && videos.data.length > 0 && <VideoLibrary videos={videos.data} selected={selected?.id ?? null} onSelect={select} />}
         </Card>
         {selected ? (
-          <VideoPanel key={selected.id} video={selected} tz={tz} canEdit={canEdit} onChanged={videos.reload} />
+          <VideoPanel key={selected.id} video={selected} videos={videos.data ?? []} caseId={caseData.id} tz={tz} canEdit={canEdit} onChanged={videos.reload} />
         ) : (
           videos.data && <Card className="p-10 text-center text-sm text-muted">Upload a video to begin.</Card>
         )}
@@ -117,7 +145,9 @@ function VideoWorkspace({ caseData }: { caseData: CaseSummary }) {
   )
 }
 
-function VideoPanel({ video, tz, canEdit, onChanged }: { video: VideoItem; tz: string; canEdit: boolean; onChanged: () => void }) {
+function VideoPanel({
+  video, videos, caseId, tz, canEdit, onChanged,
+}: { video: VideoItem; videos: VideoItem[]; caseId: string; tz: string; canEdit: boolean; onChanged: () => void }) {
   const job = video.active_job
   const done = video.analysis
   const live = job && (job.status === 'queued' || job.status === 'running')
@@ -179,7 +209,7 @@ function VideoPanel({ video, tz, canEdit, onChanged }: { video: VideoItem; tz: s
         )}
       </Card>
       {done ? (
-        <SearchPanel video={video} job={done} tz={tz} canEdit={canEdit} />
+        <SearchPanel video={video} videos={videos} caseId={caseId} job={done} tz={tz} canEdit={canEdit} />
       ) : (
         !live && (
           <Card className="p-8 text-center">
@@ -255,7 +285,9 @@ function AnalyseControls({ video, again, onStarted }: { video: VideoItem; again:
 
 const PAGE = 48
 
-function SearchPanel({ video, job, tz, canEdit }: { video: VideoItem; job: VideoJob; tz: string; canEdit: boolean }) {
+function SearchPanel({
+  video, videos, caseId, job, tz, canEdit,
+}: { video: VideoItem; videos: VideoItem[]; caseId: string; job: VideoJob; tz: string; canEdit: boolean }) {
   const [params, setParams] = useSearchParams()
   const mode = params.get('mode') ?? 'person'
   const setMode = (m: string) =>
@@ -287,7 +319,7 @@ function SearchPanel({ video, job, tz, canEdit }: { video: VideoItem; job: Video
     return q
   }, [end, limit, minConf, mode, review, sort, start, vehicleType])
   const results = useApi(
-    () => (modeInfo.available && !badTime ? api.get<VideoAppearancePage>(`/video/jobs/${job.id}/appearances`, { params: query }).then((r) => r.data) : Promise.resolve(null)),
+    () => (modeInfo.available && mode !== 'plate' && !badTime ? api.get<VideoAppearancePage>(`/video/jobs/${job.id}/appearances`, { params: query }).then((r) => r.data) : Promise.resolve(null)),
     [job.id, JSON.stringify(query), modeInfo.available, badTime],
   )
   const counts = job.counts
@@ -325,7 +357,9 @@ function SearchPanel({ video, job, tz, canEdit }: { video: VideoItem; job: Video
         ))}
       </div>
 
-      {!modeInfo.available ? (
+      {mode === 'plate' ? (
+        <PlateSearch caseId={caseId} videos={videos} onlyVideo={video.id} tz={tz} canEdit={canEdit} />
+      ) : !modeInfo.available ? (
         <div className="flex gap-3 rounded-lg border border-line bg-canvas p-4 text-[13px] text-ink-2">
           <Info className="mt-0.5 size-4 shrink-0 text-brand" />
           <div>

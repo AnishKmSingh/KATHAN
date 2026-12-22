@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     video_confidence: float = Field(default=0.1, ge=0.01, le=0.9)  # lowest score passed to the tracker
     video_track_seconds: float = Field(default=3.0, gt=0, le=30)  # how long a hidden object keeps its tracking ID
     video_gap_seconds: float = Field(default=2.0, gt=0, le=60)  # unseen longer than this = a new appearance
+    # Stage 2 recognition on vehicles: number plates (open-image-models + RapidOCR) and appearance
+    # fingerprints (DINOv2) for target search. Off = stage 1 detection and tracking only.
+    video_recognition: bool = True
+    video_samples_per_track: int = Field(default=8, ge=1, le=30)  # best crops of each vehicle kept for recognition
     video_max_attempts: int = 3  # restarts of a job interrupted by a crash before it is marked failed
     video_worker_name: str = ""  # defaults to the host name
 

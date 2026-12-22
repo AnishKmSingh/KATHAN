@@ -63,6 +63,16 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/video/jobs/{job_id}/cancel"): "analyst",
     ("POST", "/api/video/appearances/{appearance_id}/review"): "analyst",
     ("POST", "/api/video/appearances/{appearance_id}/clip"): "analyst",
+    ("GET", "/api/video/cases/{case_id}/targets"): "viewer",
+    ("POST", "/api/video/cases/{case_id}/targets"): "analyst",
+    ("POST", "/api/video/cases/{case_id}/plate-search"): "viewer",
+    ("GET", "/api/video/targets/{target_id}"): "viewer",
+    ("GET", "/api/video/targets/{target_id}/image"): "viewer",
+    ("POST", "/api/video/targets/{target_id}/search"): "viewer",
+    ("PATCH", "/api/video/targets/{target_id}"): "analyst",
+    ("POST", "/api/video/targets/{target_id}/photo"): "analyst",
+    ("POST", "/api/video/targets/{target_id}/reviews"): "analyst",
+    ("DELETE", "/api/video/targets/{target_id}"): "analyst",
     ("GET", "/api/cases/{case_id}"): "viewer",
     ("GET", "/api/cases/{case_id}/members"): "viewer",
     ("GET", "/api/cases/{case_id}/statements"): "viewer",
@@ -153,6 +163,9 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/cases/{case_id}/deletion/verify"): {"json": {"password": "x"}},
     ("GET", "/api/video/jobs/{job_id}/detections"): {"params": {"start": 0, "end": 30}},
     ("POST", "/api/video/appearances/{appearance_id}/review"): {"json": {"status": "confirmed"}},
+    ("POST", "/api/video/cases/{case_id}/targets"): {"data": {"title": "Stolen car", "registration": "DL8CAF1234"}},
+    ("POST", "/api/video/cases/{case_id}/plate-search"): {"json": {"registration": "DL8CAF1234"}},
+    ("PATCH", "/api/video/targets/{target_id}"): {"json": {"notes": "x"}},
     ("POST", "/api/cases/{case_id}/deletion/confirm"): {"json": {"verification_token": "x", "case_number": "SECRET-1", "confirm": True}},
 }
 CASE_ENDPOINTS = {k: v for k, v in ENDPOINTS.items() if v}
@@ -183,14 +196,14 @@ def _csv() -> dict:
     return {"data": {"category": "call"}, "files": {"file": ("cdr.csv", (SAMPLE / "calls/arjun_cdr.csv").read_bytes(), "text/csv")}}
 
 
-def _photo() -> dict:
+def _photo(field: str = "file") -> dict:
     import io
 
     from PIL import Image
 
     buf = io.BytesIO()
     Image.new("RGB", (40, 50), "teal").save(buf, format="PNG")
-    return {"data": {"permission_confirmed": "true"}, "files": {"file": ("face.png", buf.getvalue(), "image/png")}}
+    return {"data": {"permission_confirmed": "true"}, "files": {field: ("face.png", buf.getvalue(), "image/png")}}
 
 
 # The smallest thing that passes the MP4 check: a file starting with an 'ftyp' box.
@@ -201,6 +214,8 @@ def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: 
     kwargs = (
         _csv() if (method, path) == ("POST", "/api/cases/{case_id}/evidence")
         else _photo() if (method, path) == ("POST", "/api/persons/{person_id}/photo")
+        else _photo("photo") if (method, path) == ("POST", "/api/video/targets/{target_id}/photo")
+        else {"json": {"appearance_id": ids["appearance_id"], "status": "confirmed"}} if path.endswith("/reviews") and method == "POST"
         else BODIES.get((method, path), {})
     )
     if path.endswith(("/media-link", "/video-events", "/analyse")):  # video routes address the case's video
@@ -253,8 +268,9 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
 
 
 def _video_results(case_id: str, video_id: str) -> dict[str, str]:
-    """A finished analysis with one appearance, a queued clip and a finished clip, as the video-worker leaves them."""
-    from app.models import VideoAppearance, VideoJob
+    """A finished analysis with one appearance, a queued clip and a finished clip, as the video-worker leaves them,
+    and a search target with a reference photograph."""
+    from app.models import VideoAppearance, VideoJob, VideoTarget
     from app.services import storage
 
     with _session() as db:
@@ -272,8 +288,13 @@ def _video_results(case_id: str, video_id: str) -> dict[str, str]:
                             crop_path=f"cases/{case_id}/video/{done.id}/00001_crop.jpg")
         storage.save_bytes(b"jpeg", a.crop_path)
         db.add(a)
+        target = VideoTarget(case_id=case_id, kind="vehicle", title="Stolen car", registration="DL8CAF1234", reference_status="none")
+        db.add(target)
+        db.flush()
+        target.reference_path = f"cases/{case_id}/video_targets/{target.id}/reference.jpg"
+        storage.save_bytes(b"jpeg", target.reference_path)
         db.commit()
-        return {"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id}
+        return {"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id, "target_id": target.id}
 
 
 def _share(owner: TestClient, case_id: str, badge: str, role: str) -> str:

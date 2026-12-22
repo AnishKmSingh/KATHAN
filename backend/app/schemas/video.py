@@ -109,6 +109,19 @@ class AppearanceOut(ORMModel):
     has_crop: bool = False
     has_frame: bool = False
     explanation: str = ""
+    # Recognition (stage 2 analyses of vehicles); all None when it did not run.
+    plate_status: str | None = None
+    plate_text: str | None = None
+    plate_partial: str | None = None
+    plate_confidence: float | None = None
+    plate_support: int | None = None
+    plate_reads: int | None = None
+    plate_corrections: int | None = None
+    plate_alternatives: list[str] | None = None
+    plate_seconds: float | None = None
+    has_plate_crop: bool = False
+    colour: str | None = None
+    colour_share: float | None = None
 
 
 class AppearancePage(BaseModel):
@@ -135,3 +148,112 @@ class ReviewRequest(BaseModel):
 class ClipRequest(BaseModel):
     before: float = Field(default=5, ge=0, le=60)
     after: float = Field(default=5, ge=0, le=60)
+
+
+# ---- target search (stage 2) -----------------------------------------------------------------
+
+TargetKind = Literal["vehicle", "person", "object"]
+
+
+class TargetUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    registration: str | None = Field(default=None, max_length=24)
+    colour: str | None = Field(default=None, max_length=20)
+    make_model: str | None = Field(default=None, max_length=120)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class TargetOut(ORMModel):
+    id: str
+    case_id: str
+    kind: str
+    title: str
+    registration: str | None
+    registration_display: str | None = None
+    colour: str | None
+    make_model: str | None
+    notes: str | None
+    created_at: datetime
+    updated_at: datetime | None
+    created_by_name: str | None = None
+    reference_status: str
+    reference_filename: str | None
+    reference_sha256: str | None
+    reference_error: str | None
+    reference_label: str | None
+    reference_box: list[float] | None
+    reference_plate: str | None
+    reference_colour: str | None
+    reference_processed_at: datetime | None
+    has_reference: bool = False
+    has_reference_object: bool = False
+    confirmed: int = 0
+    rejected: int = 0
+
+
+class TargetSearchRequest(BaseModel):
+    video_ids: list[str] | None = None  # None = every analysed video of the case
+    visual_limit: int = Field(default=30, ge=1, le=200)
+
+
+class VideoRef(BaseModel):
+    id: str
+    evidence_code: str
+    label: str
+    title: str
+    camera_id: str | None
+    camera_location: str | None
+    job_id: str | None
+    analysed: bool
+    recognition: bool  # whether the analysis read plates and fingerprints (re-analyse otherwise)
+    vehicles: int = 0
+    plates_read: int = 0
+
+
+class TargetReviewOut(BaseModel):
+    status: str
+    note: str | None
+    reviewed_by_name: str | None
+    reviewed_at: datetime
+
+
+class TargetMatch(BaseModel):
+    appearance: AppearanceOut
+    video: VideoRef
+    plate_match: str | None = None  # exact | close | partial
+    plate_detail: str | None = None
+    plate_distance: float | None = None
+    similarity: float | None = None  # cosine similarity of appearance fingerprints, -1..1 (not a probability)
+    similarity_band: str | None = None  # high | medium | low
+    colour_agrees: bool | None = None  # None when either colour is unknown
+    review: TargetReviewOut | None = None
+
+
+class TargetResults(BaseModel):
+    target: TargetOut
+    videos: list[VideoRef]
+    registration_searched: str | None
+    registration_matches: list[TargetMatch]
+    visual_matches: list[TargetMatch]
+    confirmed: list[TargetMatch]
+    vehicles_compared: int
+    notes: list[str]
+
+
+class PlateSearchRequest(BaseModel):
+    registration: str = Field(min_length=4, max_length=24)
+    video_ids: list[str] | None = None
+
+
+class PlateSearchResults(BaseModel):
+    registration_searched: str
+    videos: list[VideoRef]
+    matches: list[TargetMatch]
+    vehicles_compared: int
+    plates_read: int
+
+
+class TargetReviewRequest(BaseModel):
+    appearance_id: str
+    status: Literal["confirmed", "rejected", "needs_review", "unreviewed"]
+    note: str = Field(default="", max_length=1000)
