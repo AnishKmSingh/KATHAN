@@ -485,7 +485,15 @@ def _process(db: Session, item: EvidenceItem, case: Case) -> None:
             else:
                 text = "\n".join((p.extract_text() or "") for p in PdfReader(str(path)).pages)
             item.text_preview = text.strip()[:20000]
-            notes.append("Document stored and text extracted for reading. It is not parsed into timed records.")
+            if item.text_preview:
+                notes.append("Document stored and text extracted for reading. It is not parsed into timed records.")
+            elif item.file_type == "pdf":
+                notes.append(
+                    "Document stored unchanged, but no text was found in it. It may be a scanned image: KATHAN does not "
+                    "read text from images (no OCR), so its content is not available for reading or analysis."
+                )
+            else:
+                notes.append("Document stored unchanged. It contains no text.")
             item.processing_status = "stored_only"
         except Exception as exc:  # noqa: BLE001
             notes.append(f"Stored, but text could not be extracted: {exc}")

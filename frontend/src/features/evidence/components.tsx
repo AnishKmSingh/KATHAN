@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { ErrorState, KeyValue, LoadingBlock, ProvenanceBadge, Spinner, SyntheticBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, SheetContent } from '@/components/ui/dialog'
-import { Badge, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { Badge, DateTime12Input, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
 import { useAction, useApi } from '@/hooks/useApi'
 import { atLeast } from '@/lib/access'
 import { api, downloadFile, errorMessage, VIDEO_UPLOAD_TIMEOUT } from '@/lib/api'
@@ -149,7 +149,7 @@ export function UploadEvidenceDialog({
                 className="sm:col-span-2"
                 hint="Used to place CCTV events in the video when their rows have no offset_seconds."
               >
-                <Input type="datetime-local" step={1} value={form.recording_started_at} onChange={set('recording_started_at')} />
+                <DateTime12Input seconds value={form.recording_started_at} onChange={set('recording_started_at')} />
               </Field>
             </>
           )}

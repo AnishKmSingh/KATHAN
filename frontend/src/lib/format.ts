@@ -79,19 +79,19 @@ export function tzOffsetMinutes(tz: string, instant: Date) {
   return (asUtc - instant.getTime()) / 60000
 }
 
-/** "2026-03-14T23:00" typed in the case timezone -> ISO string with UTC instant. */
+/** "2026-03-14T23:00" or "2026-03-14T23:00:15" typed in the case timezone -> ISO string with UTC instant. */
 export function localInputToIso(value: string, tz: string): string | null {
   if (!value) return null
   const [d, t] = value.split('T')
   const [y, mo, da] = d.split('-').map(Number)
-  const [h, mi] = t.split(':').map(Number)
-  const guess = Date.UTC(y, mo - 1, da, h, mi)
+  const [h, mi, sec = 0] = t.split(':').map(Number)
+  const guess = Date.UTC(y, mo - 1, da, h, mi, sec)
   const offset = tzOffsetMinutes(tz, new Date(guess))
   return new Date(guess - offset * 60000).toISOString()
 }
 
-/** ISO instant -> "YYYY-MM-DDTHH:mm" in the case timezone (for datetime-local inputs). */
-export function isoToLocalInput(iso: string | null | undefined, tz: string): string {
+/** ISO instant -> "YYYY-MM-DDTHH:mm" (":ss" too with `seconds`) in the case timezone, for date-time inputs. */
+export function isoToLocalInput(iso: string | null | undefined, tz: string, seconds = false): string {
   if (!iso) return ''
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', {
@@ -102,11 +102,12 @@ export function isoToLocalInput(iso: string | null | undefined, tz: string): str
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
     })
       .formatToParts(new Date(iso))
       .map((p) => [p.type, p.value]),
   )
-  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}${seconds ? `:${parts.second}` : ''}`
 }
 
 /** "1 claim", "2 claims" */

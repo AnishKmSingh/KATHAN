@@ -20,11 +20,13 @@ const NewCasePage = lazy(() => import('@/features/cases/NewCasePage').then((m) =
 const ClaimsTab = lazy(() => import('@/features/claims/ClaimsTab').then((m) => ({ default: m.ClaimsTab })))
 const DepartmentPage = lazy(() => import('@/features/auth/DepartmentPage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })))
+const GapsTab = lazy(() => import('@/features/gaps/GapsTab').then((m) => ({ default: m.GapsTab })))
 const EvidenceTab = lazy(() => import('@/features/evidence/EvidencePages').then((m) => ({ default: m.EvidenceTab })))
 const EvidenceVaultPage = lazy(() => import('@/features/evidence/EvidencePages').then((m) => ({ default: m.EvidenceVaultPage })))
 const NetworkView = lazy(() => import('@/features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
 const AboutPage = lazy(() => import('@/features/public/AboutPage').then((m) => ({ default: m.AboutPage })))
 const HowItWorksPage = lazy(() => import('@/features/public/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })))
+const SearchAcrossCasesPage = lazy(() => import('@/features/crossCase/SearchAcrossCasesPage').then((m) => ({ default: m.SearchAcrossCasesPage })))
 const ReportsPage = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsPage })))
 const ReportsTab = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsTab })))
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })))
@@ -76,6 +78,7 @@ const router = createBrowserRouter([
           { path: 'evidence', element: <EvidenceTab /> },
           { path: 'claims', element: <ClaimsTab /> },
           { path: 'analysis', element: <AnalysisTab /> },
+          { path: 'gaps', element: <GapsTab /> },
           { path: 'timeline', element: <CaseTimelineTab /> },
           { path: 'network', element: <CaseNetworkTab /> },
           { path: 'reports', element: <ReportsTab /> },
@@ -107,6 +110,7 @@ const router = createBrowserRouter([
           />
         ),
       },
+      { path: 'search', element: <SearchAcrossCasesPage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'audit', element: <AuditPage /> },
       { path: 'settings', element: <SettingsPage /> },

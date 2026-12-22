@@ -45,6 +45,11 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/reports"): None,
     ("GET", "/api/audit"): None,
     ("GET", "/api/dashboard"): None,
+    # Search across cases: only the user's own cases are read. Tested in test_cross_case.py
+    ("GET", "/api/cross-case/search"): None,
+    ("GET", "/api/cross-case/activity"): None,
+    ("GET", "/api/cross-case/photos"): None,
+    ("POST", "/api/cross-case/verifications"): None,
     ("GET", "/api/cases/{case_id}"): "viewer",
     ("GET", "/api/cases/{case_id}/members"): "viewer",
     ("GET", "/api/cases/{case_id}/statements"): "viewer",
@@ -52,6 +57,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/cases/{case_id}/evidence"): "viewer",
     ("GET", "/api/cases/{case_id}/analysis"): "viewer",
     ("GET", "/api/cases/{case_id}/analysis/runs"): "viewer",
+    ("GET", "/api/cases/{case_id}/gaps"): "viewer",
     ("GET", "/api/cases/{case_id}/timeline"): "viewer",
     ("GET", "/api/cases/{case_id}/network"): "viewer",
     ("GET", "/api/cases/{case_id}/reports"): "viewer",
@@ -74,6 +80,14 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/findings/{finding_id}/review"): "analyst",
     ("POST", "/api/cases/{case_id}/reports"): "analyst",
     ("POST", "/api/cases/{case_id}/analysis/run"): "analyst",
+    ("POST", "/api/cases/{case_id}/gaps/analyze"): "analyst",
+    # In this order: the task is approved before it is planned; the suggested gap is reviewed last.
+    ("POST", "/api/tasks/{task_id}/review"): "analyst",
+    ("PATCH", "/api/tasks/{task_id}"): "analyst",
+    ("POST", "/api/gaps/{gap_id}/tasks/generate"): "analyst",
+    ("PATCH", "/api/gaps/{gap_id}"): "analyst",
+    ("POST", "/api/gaps/{gap_id}/review"): "analyst",
+    ("POST", "/api/cases/{case_id}/gaps"): "analyst",
     ("PATCH", "/api/cases/{case_id}"): "editor",
     ("POST", "/api/cases/{case_id}/status"): "editor",
     ("POST", "/api/cases/{case_id}/urgent"): "editor",
@@ -109,6 +123,11 @@ NEEDS_OTHER_STATUS = ("/archive", "/restore")
 BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/findings/{finding_id}/review"): {"json": {"action": "reviewed"}},
     ("POST", "/api/cases/{case_id}/analysis/run"): {"json": {}},
+    ("POST", "/api/tasks/{task_id}/review"): {"json": {"action": "approve"}},
+    ("PATCH", "/api/tasks/{task_id}"): {"json": {"status": "in_progress"}},
+    ("PATCH", "/api/gaps/{gap_id}"): {"json": {"priority": "low"}},
+    ("POST", "/api/gaps/{gap_id}/review"): {"json": {"action": "approve"}},
+    ("POST", "/api/cases/{case_id}/gaps"): {"json": {"title": "Gate register for 14 March", "description": "d", "reason": "r", "priority": "high"}},
     ("POST", "/api/evidence/{item_id}/decision"): {"json": {"approve": True}},
     ("PATCH", "/api/evidence/{item_id}"): {"json": {"title": "Corrected title"}},
     ("POST", "/api/evidence/{item_id}/replace"): {
@@ -185,7 +204,27 @@ def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: 
     )
     if path.endswith(("/media-link", "/video-events")):  # video routes address the case's video
         ids = ids | {"item_id": ids["video_id"]}
+    if path == "/api/gaps/{gap_id}/review":  # reviews the AI-suggested gap; the others use the open one
+        ids = ids | {"gap_id": ids["suggested_gap_id"]}
     return c.request(method, path.format(**ids), **kwargs)
+
+
+def _gaps(case_id: str) -> dict[str, str]:
+    """An open gap with an AI-suggested task, and an AI-suggested gap (made directly: tests have no AI)."""
+    from app.models import EvidenceGap, FollowUpTask
+
+    def gap(code: str, status: str) -> EvidenceGap:
+        return EvidenceGap(case_id=case_id, gap_code=code, title=f"Gap {code}", description="d", reason="r",
+                           gap_type="missing_information", priority="high", status=status, source_findings=[])
+
+    with _session() as db:
+        open_gap, suggested = gap("GAP-001", "open"), gap("GAP-002", "ai_suggested")
+        db.add_all([open_gap, suggested])
+        db.flush()
+        task = FollowUpTask(case_id=case_id, gap_id=open_gap.id, task_code="TASK-001", title="Obtain records", steps=["Ask"])
+        db.add(task)
+        db.commit()
+        return {"gap_id": open_gap.id, "suggested_gap_id": suggested.id, "task_id": task.id}
 
 
 def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
@@ -212,7 +251,9 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
     assert video.status_code == 201, video.text
     overview = owner.post(f"/api/cases/{cid}/analysis/run", json={})
     assert overview.status_code == 200, overview.text
+    gaps = _gaps(cid)
     return {
+        **gaps,
         "case_id": cid,
         "person_id": person,
         "location_id": owner.post(f"/api/cases/{cid}/locations", json={"name": "House"}).json()["id"],
@@ -282,7 +323,12 @@ def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: s
             assert r.status_code == 409, f"{role} {method} {path}: {r.status_code} {r.text}"
         elif ROLES.index(role) >= ROLES.index(needed):
             # Transcribing a text statement is refused with 422: allowed for the role, not applicable to the file.
-            assert r.status_code < 300 or (path.endswith("transcribe") and r.status_code == 422), f"{role} {method} {path}: {r.status_code} {r.text}"
+            # Gap analysis and task generation answer 503: allowed for the role, but tests run without an AI provider.
+            assert (
+                r.status_code < 300
+                or (path.endswith("transcribe") and r.status_code == 422)
+                or (path.endswith(("gaps/analyze", "tasks/generate")) and r.status_code == 503)
+            ), f"{role} {method} {path}: {r.status_code} {r.text}"
         else:
             assert r.status_code == 403, f"{role} {method} {path}: {r.status_code} {r.text}"
 

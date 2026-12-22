@@ -1,10 +1,13 @@
-"""LLM providers for structured claim extraction (OpenAI or Gemini over HTTPS).
+"""LLM providers for structured output (OpenAI or Gemini over HTTPS).
 
-Each provider returns a validated `ExtractionPayload`. API keys come only from
+`generate_json` returns the parsed JSON for any JSON schema; `extract` returns a
+validated `ExtractionPayload` for claim extraction. API keys come only from
 settings (environment variables) and are never logged.
 """
 
 import json
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -31,12 +34,52 @@ class ExtractionProvider(Protocol):
 
     def extract(self, prompt: str) -> ExtractionPayload: ...
 
+    def generate_json(self, prompt: str, schema: dict, name: str) -> dict: ...
+
 
 def _parse(content: str, provider: str) -> ExtractionPayload:
     try:
         return ExtractionPayload.model_validate(json.loads(content))
     except (json.JSONDecodeError, ValidationError) as exc:
         raise ServiceUnavailable(f"{provider} returned output that does not match the claim schema: {exc}") from exc
+
+
+class TemporaryLLMError(ServiceUnavailable):
+    """The provider is overloaded (503) or rate-limiting (429): the same request may succeed later."""
+
+
+TEMPORARY_STATUS = {429, 503}
+RETRY_ATTEMPTS = 3  # first try + 2 retries
+RETRY_BASE_SECONDS = 2.0  # waits 2 s, then 4 s
+sleep = time.sleep  # replaced in tests
+
+
+def _http_error(provider: str, exc: httpx.HTTPStatusError) -> ServiceUnavailable:
+    status = exc.response.status_code
+    cls = TemporaryLLMError if status in TEMPORARY_STATUS else ServiceUnavailable
+    return cls(f"{provider} API error {status}: {exc.response.text[:300]}")
+
+
+def with_retries(call: Callable[[], str]) -> str:
+    """Run `call`, retrying only temporary errors (429, 503) with exponential backoff."""
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        try:
+            return call()
+        except TemporaryLLMError as exc:
+            if attempt == RETRY_ATTEMPTS:
+                raise TemporaryLLMError(f"{exc.message} (gave up after {RETRY_ATTEMPTS} attempts)") from exc
+            sleep(RETRY_BASE_SECONDS * 2 ** (attempt - 1))
+    raise AssertionError("unreachable")
+
+
+def _loads(content: str, provider: str) -> dict:
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ServiceUnavailable(f"{provider} returned output that is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ServiceUnavailable(f"{provider} returned JSON that is not an object.")
+    return data
 
 
 class OpenAIProvider:
@@ -49,13 +92,19 @@ class OpenAIProvider:
         self.label = f"OpenAI ({self._model})"
 
     def extract(self, prompt: str) -> ExtractionPayload:
+        return _parse(self._content(prompt, llm_json_schema(), "claim_extraction"), "OpenAI")
+
+    def generate_json(self, prompt: str, schema: dict, name: str) -> dict:
+        return _loads(with_retries(lambda: self._content(prompt, schema, name)), "OpenAI")
+
+    def _content(self, prompt: str, schema: dict, name: str) -> str:
         body = {
             "model": self._model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0,
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "claim_extraction", "strict": True, "schema": llm_json_schema()},
+                "json_schema": {"name": name, "strict": True, "schema": schema},
             },
         }
         try:
@@ -68,10 +117,10 @@ class OpenAIProvider:
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]
         except httpx.HTTPStatusError as exc:
-            raise ServiceUnavailable(f"OpenAI API error {exc.response.status_code}: {exc.response.text[:300]}") from exc
+            raise _http_error("OpenAI", exc) from exc
         except (httpx.HTTPError, KeyError, IndexError) as exc:
             raise ServiceUnavailable(f"OpenAI API request failed: {exc}") from exc
-        return _parse(content, "OpenAI")
+        return content
 
 
 def _gemini_schema(schema: dict) -> dict:
@@ -100,12 +149,18 @@ class GeminiProvider:
         self.label = f"Google Gemini ({self._model})"
 
     def extract(self, prompt: str) -> ExtractionPayload:
+        return _parse(self._content(prompt, llm_json_schema()), "Gemini")
+
+    def generate_json(self, prompt: str, schema: dict, name: str) -> dict:  # noqa: ARG002
+        return _loads(with_retries(lambda: self._content(prompt, schema)), "Gemini")
+
+    def _content(self, prompt: str, schema: dict) -> str:
         body = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0,
                 "responseMimeType": "application/json",
-                "responseSchema": _gemini_schema(llm_json_schema()),
+                "responseSchema": _gemini_schema(schema),
             },
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"
@@ -114,10 +169,10 @@ class GeminiProvider:
             response.raise_for_status()
             content = response.json()["candidates"][0]["content"]["parts"][0]["text"]
         except httpx.HTTPStatusError as exc:
-            raise ServiceUnavailable(f"Gemini API error {exc.response.status_code}: {exc.response.text[:300]}") from exc
+            raise _http_error("Gemini", exc) from exc
         except (httpx.HTTPError, KeyError, IndexError) as exc:
             raise ServiceUnavailable(f"Gemini API request failed: {exc}") from exc
-        return _parse(content, "Gemini")
+        return content
 
 
 def get_llm_provider(settings: Settings) -> ExtractionProvider | None:

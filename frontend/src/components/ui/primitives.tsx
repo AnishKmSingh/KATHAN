@@ -98,3 +98,75 @@ export function Skeleton({ className }: { className?: string }) {
 export function Kbd({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-line bg-subtle px-1 font-mono text-[11px] text-muted">{children}</kbd>
 }
+
+const HOURS_12 = ['12', '01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11']
+const SIXTY = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'))
+
+type DateTimeParts = { date: string; hour: string; minute: string; second: string; period: 'AM' | 'PM' }
+
+function splitLocal(value: string): DateTimeParts {
+  const [date = '', time = ''] = value.split('T')
+  if (!time) return { date, hour: '', minute: '00', second: '00', period: 'AM' }
+  const [h = 0, m = 0, sec = 0] = time.split(':').map(Number)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return { date, hour: pad(h % 12 || 12), minute: pad(m), second: pad(sec), period: h >= 12 ? 'PM' : 'AM' }
+}
+
+/**
+ * Date + 12-hour time picker with AM/PM. Same value as a datetime-local input:
+ * "YYYY-MM-DDTHH:mm" (or "YYYY-MM-DDTHH:mm:ss" with `seconds`), 24-hour,
+ * or "" while the date or hour is missing.
+ */
+export function DateTime12Input({ value, onChange, seconds = false }: { value: string; onChange: (e: { target: { value: string } }) => void; seconds?: boolean }) {
+  const [parts, setParts] = React.useState(() => splitLocal(value))
+  const composed = (p: DateTimeParts) => {
+    if (!p.date || !p.hour) return ''
+    const h = (Number(p.hour) % 12) + (p.period === 'PM' ? 12 : 0)
+    return `${p.date}T${String(h).padStart(2, '0')}:${p.minute}${seconds ? `:${p.second}` : ''}`
+  }
+  // Follow the value when the parent changes it (e.g. the form is reset).
+  const [seen, setSeen] = React.useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    if (value !== composed(parts)) setParts(splitLocal(value))
+  }
+  const update = (k: keyof DateTimeParts) => (e: { target: { value: string } }) => {
+    const next = { ...parts, [k]: e.target.value } as DateTimeParts
+    setParts(next)
+    onChange({ target: { value: composed(next) } })
+  }
+  const unit = 'w-[4.5rem] shrink-0 pr-6'
+  return (
+    <div className="flex gap-1.5">
+      <Input type="date" className="min-w-0 flex-1" value={parts.date} onChange={update('date')} />
+      <NativeSelect aria-label="Hour" className={unit} value={parts.hour} onChange={update('hour')}>
+        <option value="">--</option>
+        {HOURS_12.map((h) => (
+          <option key={h} value={h}>
+            {h}
+          </option>
+        ))}
+      </NativeSelect>
+      <NativeSelect aria-label="Minute" className={unit} value={parts.minute} onChange={update('minute')}>
+        {SIXTY.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+      </NativeSelect>
+      {seconds && (
+        <NativeSelect aria-label="Second" className={unit} value={parts.second} onChange={update('second')}>
+          {SIXTY.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </NativeSelect>
+      )}
+      <NativeSelect aria-label="AM or PM" className="w-[4.75rem] shrink-0 pr-6" value={parts.period} onChange={update('period')}>
+        <option value="AM">AM</option>
+        <option value="PM">PM</option>
+      </NativeSelect>
+    </div>
+  )
+}

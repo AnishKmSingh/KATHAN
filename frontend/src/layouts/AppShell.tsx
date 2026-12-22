@@ -1,4 +1,4 @@
-import { Users, Bell, Archive, ChevronDown, FileText, FolderOpen, GanttChart, History, LayoutDashboard, LogOut, Menu, Network, Plus, ScanSearch, Settings, UserRound, X, type LucideIcon } from 'lucide-react'
+import { Users, Bell, Archive, ChevronDown, FileText, FolderOpen, GanttChart, History, LayoutDashboard, LogOut, Menu, Network, Plus, ScanSearch, Search, Settings, UserRound, X, type LucideIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Suspense, useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router'
@@ -32,6 +32,7 @@ const NAV: { heading: string; items: NavEntry[] }[] = [
     heading: 'Examine',
     items: [
       { to: '/analysis', label: 'Analysis & Findings', icon: ScanSearch },
+      { to: '/search', label: 'Search Across Cases', icon: Search },
       { to: '/network', label: 'Evidence Map', icon: Network },
       { to: '/timeline', label: 'Timeline', icon: GanttChart },
     ],
