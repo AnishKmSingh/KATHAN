@@ -16,6 +16,9 @@ export const TRANSCRIPTION_TIMEOUT = 330_000
 /** Extracting many claims can take minutes; the server itself gives up after four. */
 export const EXTRACTION_TIMEOUT = 270_000
 
+/** Gap analysis: a correlation run, then one AI call per new policy document and one for the gaps. */
+export const GAP_ANALYSIS_TIMEOUT = 10 * 60_000
+
 export const tokenStore = {
   get: () => localStorage.getItem(TOKEN_KEY),
   set: (token: string) => localStorage.setItem(TOKEN_KEY, token),

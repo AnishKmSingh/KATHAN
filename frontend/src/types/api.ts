@@ -81,6 +81,7 @@ export interface CaseStats {
   potential_contradictions: number
   findings_pending_review: number
   reports: number
+  gaps_active: number
   last_analysis_at: string | null
 }
 
@@ -687,4 +688,136 @@ export interface PhotoChoice {
   case_number: string
   case_title: string
   photo_updated_at: string | null
+}
+
+// ---- evidence gaps ----------------------------------------------------------------
+
+export type GapStatus = 'ai_suggested' | 'open' | 'reassess' | 'resolved' | 'rejected'
+export type GapPriority = 'high' | 'medium' | 'low'
+export type GapType = 'contradiction' | 'unsupported_claim' | 'missing_information' | 'policy_requirement'
+export type PolicyAssessment = 'not_applicable' | 'possible_violation' | 'compliance_unverifiable'
+
+export interface GapRun {
+  id: string
+  run_number: number
+  provider: string
+  status: 'running' | 'completed' | 'failed'
+  error: string | null
+  statements_count: number
+  evidence_count: number
+  claims_count: number
+  findings_count: number
+  requirements_count: number
+  gaps_created: number
+  validation_notes: string[]
+  created_at: string
+  finished_at: string | null
+  triggered_by_name: string | null
+}
+
+export interface PolicyRequirementOut {
+  id: string
+  requirement_code: string
+  requirement: string
+  source_quote: string
+  section: string | null
+  applies_to: string | null
+  evidence_of_compliance: string | null
+  evidence_item_id: string
+  evidence_code: string
+  evidence_title: string
+}
+
+export interface GapClaim {
+  id: string
+  claim_code: string
+  speaker: string
+  statement_id: string
+  statement_title: string
+  paragraph: number | null
+  original_sentence: string
+  normalized_claim: string
+  review_status: string
+}
+
+export interface GapRecord {
+  id: string
+  evidence_item_id: string
+  evidence_code: string
+  row_index: number
+  record_type: string
+  timestamp: string | null
+  summary: string
+  video_item_id: string | null
+  video_offset_seconds: number | null
+}
+
+export interface GapEvent {
+  id: string
+  action: string
+  summary: string
+  actor_name: string
+  details: Record<string, unknown>
+  created_at: string
+}
+
+export interface EvidenceGap {
+  id: string
+  gap_code: string
+  title: string
+  description: string
+  reason: string
+  gap_type: GapType
+  policy_assessment: PolicyAssessment
+  priority: GapPriority
+  status: GapStatus
+  suggested_evidence: string
+  source: 'ai' | 'manual'
+  source_findings: { code: string; status: FindingStatus; title: string; claim_id: string }[]
+  created_at: string
+  updated_at: string
+  run_number: number | null
+  provider: string | null
+  claims: GapClaim[]
+  records: GapRecord[]
+  items: { id: string; evidence_code: string; title: string; category: string }[]
+  requirements: PolicyRequirementOut[]
+  events: GapEvent[]
+  task_generation_status: 'none' | 'completed' | 'failed'
+  task_generation_error: string | null
+  task_generation_notes: string[]
+  tasks: FollowUpTask[]
+}
+
+export type TaskStatus = 'ai_suggested' | 'approved' | 'in_progress' | 'done' | 'rejected'
+
+export interface FollowUpTask {
+  id: string
+  task_code: string
+  gap_id: string
+  gap_code: string
+  title: string
+  description: string
+  steps: string[]
+  evidence_to_collect: string
+  status: TaskStatus
+  source: 'ai' | 'manual'
+  assigned_to_id: string | null
+  assigned_to_name: string | null
+  due_date: string | null
+  claims: { id: string; claim_code: string }[]
+  created_at: string
+  updated_at: string
+}
+
+export interface GapsOverview {
+  ai_configured: boolean
+  provider: string | null
+  last_run: GapRun | null
+  counts: { awaiting_review: number; open: number; reassess: number; resolved: number; tasks_awaiting_review: number }
+  gaps: EvidenceGap[]
+  requirements: PolicyRequirementOut[]
+  tasks: FollowUpTask[]
+  assignees: { id: string; name: string; role: string }[]
+  my_role: string | null
 }

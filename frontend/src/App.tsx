@@ -20,6 +20,7 @@ const NewCasePage = lazy(() => import('@/features/cases/NewCasePage').then((m) =
 const ClaimsTab = lazy(() => import('@/features/claims/ClaimsTab').then((m) => ({ default: m.ClaimsTab })))
 const DepartmentPage = lazy(() => import('@/features/auth/DepartmentPage'))
 const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })))
+const GapsTab = lazy(() => import('@/features/gaps/GapsTab').then((m) => ({ default: m.GapsTab })))
 const EvidenceTab = lazy(() => import('@/features/evidence/EvidencePages').then((m) => ({ default: m.EvidenceTab })))
 const EvidenceVaultPage = lazy(() => import('@/features/evidence/EvidencePages').then((m) => ({ default: m.EvidenceVaultPage })))
 const NetworkView = lazy(() => import('@/features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
@@ -77,6 +78,7 @@ const router = createBrowserRouter([
           { path: 'evidence', element: <EvidenceTab /> },
           { path: 'claims', element: <ClaimsTab /> },
           { path: 'analysis', element: <AnalysisTab /> },
+          { path: 'gaps', element: <GapsTab /> },
           { path: 'timeline', element: <CaseTimelineTab /> },
           { path: 'network', element: <CaseNetworkTab /> },
           { path: 'reports', element: <ReportsTab /> },

@@ -32,7 +32,7 @@ from app.schemas.cases import (
     PersonUpdate,
     case_status_label,
 )
-from app.services import access, audit, passwords, storage
+from app.services import access, audit, gaps, passwords, storage
 from app.services.evidence import current_records
 
 
@@ -91,6 +91,7 @@ def case_stats(db: Session, case_id: str) -> CaseStats:
         potential_contradictions=count(findings_q.where(Finding.status == "potential_contradiction")),
         findings_pending_review=count(findings_q.where(Finding.review_status == "pending")),
         reports=count(select(func.count(Report.id)).where(Report.case_id == case_id)),
+        gaps_active=gaps.active_count(db, case_id),
         last_analysis_at=latest_run.created_at if latest_run else None,
     )
 

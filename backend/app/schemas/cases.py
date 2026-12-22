@@ -165,6 +165,7 @@ class CaseStats(BaseModel):
     potential_contradictions: int = 0
     findings_pending_review: int = 0
     reports: int = 0
+    gaps_active: int = 0  # evidence gaps not yet resolved or rejected
     last_analysis_at: datetime | None = None
 
 
