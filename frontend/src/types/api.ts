@@ -575,3 +575,116 @@ export interface SystemConfig {
   email_otp: { configured: boolean; sender: string | null; allowed_domains: string[]; signup_restricted: boolean }
   environment: string
 }
+
+// ---- Search across cases ----
+
+export type CrossCaseKind = 'person' | 'face' | 'phone' | 'device' | 'other'
+export type MatchClass = 'exact_identifier' | 'possible_identity' | 'name' | 'human_verified' | 'rejected' | 'needs_review'
+export type MatchDecision = 'confirmed' | 'rejected' | 'needs_review'
+
+export interface CrossCasePerson {
+  id: string
+  name: string
+  role: string
+  aliases: string[]
+  phone_numbers: string[]
+  device_ids: string[]
+  photo_updated_at: string | null
+}
+
+/** Where a match was found: a case person, a statement or an evidence file. */
+export interface MatchOccurrence {
+  source_type: 'person' | 'statement' | 'evidence'
+  source_id: string
+  label: string
+  detail: string
+  matched_value: string
+  excerpt: string | null
+  category: string | null
+  rows: number | null
+  first_at: string | null
+  last_at: string | null
+  path: string
+}
+
+export interface CaseMatch {
+  case_id: string
+  case_number: string
+  title: string
+  category: string
+  status: CaseStatus
+  incident_date: string | null
+  timezone: string
+  lead: string | null
+  people: CrossCasePerson[]
+  occurrences: MatchOccurrence[]
+}
+
+/** Why two cases are connected. Each pair has its own match type; there is no combined score. */
+export interface PairLink {
+  case_a: string
+  case_b: string
+  person_a: string | null
+  person_b: string | null
+  match_type: 'exact_identifier' | 'possible_identity' | 'name'
+  reasons: string[]
+}
+
+export interface MatchVerification {
+  status: MatchDecision
+  note: string
+  actor_name: string
+  created_at: string
+  case_numbers: string[]
+}
+
+export interface CrossCaseEntity {
+  key: string
+  kind: CrossCaseKind
+  label: string
+  value: string
+  photo_person_id: string | null
+  photo_updated_at: string | null
+  roles: string[]
+  phone_numbers: string[]
+  device_ids: string[]
+  case_count: number
+  statement_count: number
+  evidence_count: number
+  classifications: MatchClass[]
+  insight: string
+  links: PairLink[]
+  cases: CaseMatch[]
+  /** e.g. another person with the same name but no shared identifier. */
+  warnings: string[]
+  verification: MatchVerification | null
+  history: MatchVerification[]
+}
+
+export interface CrossCaseSearch {
+  kind: CrossCaseKind
+  query: string
+  normalized: string
+  entities: CrossCaseEntity[]
+  notes: string[]
+}
+
+export interface CrossCaseActivity {
+  id: string
+  case_id: string | null
+  case_number: string | null
+  action: string
+  summary: string
+  actor_name: string
+  created_at: string
+}
+
+export interface PhotoChoice {
+  person_id: string
+  name: string
+  role: string
+  case_id: string
+  case_number: string
+  case_title: string
+  photo_updated_at: string | null
+}

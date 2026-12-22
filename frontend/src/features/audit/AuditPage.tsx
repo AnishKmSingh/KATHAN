@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  UserSearch,
   type LucideIcon,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -45,6 +46,7 @@ const ACTION_ICON: Record<string, LucideIcon> = {
   person: Pencil,
   location: Pencil,
   access: KeyRound,
+  cross_case: UserSearch,
 }
 
 const ACTION_GROUPS = [
@@ -58,6 +60,7 @@ const ACTION_GROUPS = [
   ['finding', 'Finding review'],
   ['report', 'Reports'],
   ['access', 'Access'],
+  ['cross_case', 'Search across cases'],
   ['user', 'Sign-in'],
 ]
 

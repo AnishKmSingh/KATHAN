@@ -45,6 +45,11 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/reports"): None,
     ("GET", "/api/audit"): None,
     ("GET", "/api/dashboard"): None,
+    # Search across cases: only the user's own cases are read. Tested in test_cross_case.py
+    ("GET", "/api/cross-case/search"): None,
+    ("GET", "/api/cross-case/activity"): None,
+    ("GET", "/api/cross-case/photos"): None,
+    ("POST", "/api/cross-case/verifications"): None,
     ("GET", "/api/cases/{case_id}"): "viewer",
     ("GET", "/api/cases/{case_id}/members"): "viewer",
     ("GET", "/api/cases/{case_id}/statements"): "viewer",
