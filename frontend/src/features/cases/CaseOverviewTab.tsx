@@ -17,6 +17,7 @@ import type { CaseDetail, Person } from '@/types/api'
 import { workflowSteps } from '@/lib/workflow'
 import { CaseRecordsCard } from './CaseRecordsCard'
 import { CaseStatusCard } from './CaseStatusCard'
+import { DocumentImport } from './DocumentImport'
 import { useCase } from './CaseLayout'
 import { PasswordConfirmDialog } from './PasswordConfirmDialog'
 
@@ -489,6 +490,7 @@ export function CaseOverviewTab() {
   return (
     <div className="space-y-6">
       <CaseStatusCard c={c} onChanged={reloadCase} />
+      {canEdit && <DocumentImport key={c.id} c={c} saved={reloadCase} />}
       <WorkflowSteps c={c} />
       <div className="grid gap-6 xl:grid-cols-[1fr_1.4fr]">
         <Card>

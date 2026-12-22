@@ -102,7 +102,7 @@ def system_config(_user: CurrentUser) -> dict:
         "llm": {
             "provider": s.llm_provider,
             "configured": s.llm_configured,
-            "model": s.openai_model if s.llm_provider == "openai" else (s.gemini_model if s.llm_provider == "gemini" else None),
+            "model": {"groq": s.groq_model, "openai": s.openai_model, "gemini": s.gemini_model}.get(s.llm_provider),
             "fallback": "Deterministic demonstration fallback (rule-based, no AI)",
         },
         "speech_to_text": {"provider": s.stt_provider, "configured": s.stt_configured, "model": s.openai_stt_model if s.stt_configured else None},

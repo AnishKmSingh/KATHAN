@@ -100,7 +100,7 @@ def _validate_timezone(name: str) -> None:
         raise ValidationFailed(f"Unknown timezone '{name}'.")
 
 
-def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = False) -> Case:
+def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = False, *, commit: bool = True) -> Case:
     _validate_timezone(data.timezone)
     number = data.case_number.strip().upper()
     clash = db.scalar(select(Case).where(func.upper(Case.case_number) == number))
@@ -139,8 +139,10 @@ def create_case(db: Session, data: CaseCreate, user: User, is_synthetic: bool = 
         entity_id=case.id,
         details={"persons": [p.name for p in data.persons], "category": data.category},
     )
-    db.commit()
-    db.refresh(case)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(case)
     return case
 
 

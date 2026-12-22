@@ -36,8 +36,12 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/notifications"): None,
     ("POST", "/api/notifications/{notification_id}/read"): None,
     ("POST", "/api/evidence/{item_id}/decision"): "owner",
+    ("POST", "/api/cases/{case_id}/document-import"): "editor",
+    ("POST", "/api/evidence/{item_id}/media-review"): "analyst",
     ("GET", "/api/evidence/categories"): None,
+    ("POST", "/api/evidence/{item_id}/anomaly-review"): "analyst",
     ("POST", "/api/cases"): None,
+    ("POST", "/api/cases/document-import"): None,
     # Lists across cases: tested in test_lists_only_contain_the_users_cases
     ("GET", "/api/cases"): None,
     ("GET", "/api/evidence"): None,
@@ -107,7 +111,10 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
 # Allowed for the role, but the case in these tests is not solved or archived: refused with 409.
 NEEDS_OTHER_STATUS = ("/archive", "/restore")
 BODIES: dict[tuple[str, str], dict] = {
+    ("POST", "/api/cases/{case_id}/document-import"): {"files": {"file": ("invalid.csv", b"test", "text/csv")}},
+    ("POST", "/api/evidence/{item_id}/media-review"): {"json": {"statement_id": "missing"}},
     ("POST", "/api/findings/{finding_id}/review"): {"json": {"action": "reviewed"}},
+    ("POST", "/api/evidence/{item_id}/anomaly-review"): {"json": {}},
     ("POST", "/api/cases/{case_id}/analysis/run"): {"json": {}},
     ("POST", "/api/evidence/{item_id}/decision"): {"json": {"approve": True}},
     ("PATCH", "/api/evidence/{item_id}"): {"json": {"title": "Corrected title"}},
@@ -282,7 +289,7 @@ def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: s
             assert r.status_code == 409, f"{role} {method} {path}: {r.status_code} {r.text}"
         elif ROLES.index(role) >= ROLES.index(needed):
             # Transcribing a text statement is refused with 422: allowed for the role, not applicable to the file.
-            assert r.status_code < 300 or (path.endswith("transcribe") and r.status_code == 422), f"{role} {method} {path}: {r.status_code} {r.text}"
+            assert r.status_code < 300 or (path.endswith(("transcribe", "document-import", "media-review", "anomaly-review")) and r.status_code == 422), f"{role} {method} {path}: {r.status_code} {r.text}"
         else:
             assert r.status_code == 403, f"{role} {method} {path}: {r.status_code} {r.text}"
 
@@ -644,3 +651,124 @@ def test_department_two_devices(client: TestClient, monkeypatch: pytest.MonkeyPa
     assert roles == {first["id"]: "viewer", case["id"]: "editor"}
     assert "ABC-12" in second.get("/api/notifications").text
     assert device.get("/api/auth/me").json()["posting_status"] == "verified"
+
+
+def test_create_from_document(world, monkeypatch):
+    import json
+    from app.ai import groq_review
+
+    endpoint = "/api/cases/document-import"
+    quote = "I was in the shop."
+    files = {"file": ("case.txt", quote.encode(), "text/plain")}
+    draft = dict(case_number="IMPORT-006", title="Test import", category="Robbery", timezone="Asia/Kolkata",
+                 date="2013-04-09", description="Training case", location="Shop",
+                 people=[dict(name="Test witness", role="witness")],
+                 statements=[dict(speaker="Test witness", text=quote, claims=[dict(quote="wrong", summary="Presence")])])
+    monkeypatch.setattr(groq_review, "ask", lambda *_: draft)
+    client = world.owner
+    assert client.post(endpoint, files=files).status_code == 422
+    preview = client.post(endpoint, files=files, data={"consent": "true"}).json()
+    assert preview["draft"]["case_number"] == "IMPORT-006"
+
+    def save():
+        return client.post(endpoint, files=files, data={"draft": json.dumps(draft), "digest": preview["digest"]})
+
+    assert save().status_code == 422
+    assert "IMPORT-006" not in client.get("/api/cases").text
+    draft["statements"][0]["claims"][0]["quote"] = quote
+    result = save()
+    assert result.status_code == 200, result.text
+    url = "/api/cases/" + result.json()["case_id"]
+    assert client.get(url).json()["my_role"] == "owner"
+    assert result.json()["claims"] == 1
+    assert "Test witness" in client.get(url + "/statements").text
+    assert "pending" in client.get(url + "/evidence").text
+    assert world.viewer.get(url).status_code == 404
+    assert save().status_code == 409
+
+
+def test_reviewed_import(world, monkeypatch):
+    import json
+    from app.ai import groq_review
+
+    quote = "I arrived at the shop at 18:20."
+    extracted = {"people": [{"name": "Sana", "role": "witness"}], "location": "Test shop",
+                 "statements": [{"speaker": "Sana", "text": quote, "claims": [
+                     {"quote": quote, "summary": "Arrived at shop", "event": "arrival", "start": "18:20"}]}],
+                 "references": [{"title": "Camera log", "source": "Gate"}]}
+    monkeypatch.setattr(groq_review, "ask", lambda *_: extracted)
+    url = "/api/cases/" + world.ids["case_id"]
+    endpoint = url + "/document-import"
+    files = {"file": ("case.txt", ("Sana: " + quote).encode(), "text/plain")}
+    assert world.editor.post(endpoint, files=files).status_code == 422
+    preview = world.editor.post(endpoint, files=files, data={"consent": "true"}).json()
+    draft = preview["draft"]
+    assert draft["date"] == "2026-03-14"
+    def save():
+        return world.editor.post(endpoint, files=files, data={"draft": json.dumps(draft), "digest": preview["digest"]})
+    draft["statements"][0]["claims"][0]["quote"] = "Incorrect quote"
+    assert save().status_code == 422
+    assert "Sana" not in world.owner.get(url).text
+    draft["statements"][0]["claims"][0]["quote"] = quote
+    response = save()
+    assert response.status_code == 200, response.text
+    assert response.json()["claims"] == 1
+    assert save().status_code == 409
+    assert "Sana" in world.owner.get(url + "/statements").text
+    notice = world.owner.get("/api/notifications").json()[0]
+    item = "/api/evidence/" + notice["item_id"]
+    assert world.viewer.get(item).status_code == 404
+    assert world.editor.post(item + "/decision", json={"approve": True}).status_code == 403
+    assert world.owner.post(item + "/decision", json={"approve": True}).status_code == 200
+    assert world.viewer.get(item + "/file").content == files["file"][1]
+
+
+def test_anomaly_review(world, monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from app.services import video_review
+    monkeypatch.setattr(video_review, "get_settings", lambda: SimpleNamespace(storage_dir=tmp_path))
+    url = "/api/evidence/" + world.ids["video_id"] + "/anomaly-review"
+    assert world.viewer.post(url, json={}).status_code == 403
+    assert world.editor.post(url, json={"person_id":"missing"}).status_code == 422
+    assert world.editor.post(url, json={"person_id":"missing","authorised":True}).status_code == 404
+    folder = tmp_path / "video-review"
+    folder.mkdir()
+    (folder / "ready").touch()
+    assert world.editor.post(url, json={}).json() == {"progress":0}
+    job, = folder.glob("*.job")
+    assert json.loads(job.read_text())["case"] == world.ids["case_id"]
+    job.with_suffix(".json").write_text('{"progress":100,"tracks":[]}')
+    assert world.editor.post(url, json={"poll":True}).json()["progress"] == 100
+    assert world.owner.post(url, json={"poll":True}).status_code == 409
+
+
+def test_media_comparison(world, monkeypatch, tmp_path):
+    import subprocess
+    from imageio_ffmpeg import get_ffmpeg_exe
+    from app.ai import groq_review
+    from app.services.media_review import sample, ReviewRequest
+
+    path = tmp_path / "test.mp4"
+    subprocess.run([get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=160x100:d=6",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-shortest", str(path)], check=True)
+    monkeypatch.setattr(groq_review, "transcribe", lambda buf: [{"start": 0, "end": 1, "text": "Sample"}])
+    request = dict(statement_id=world.ids["statement_id"], consent=True, start=1, seconds=3)
+    frames, transcript = sample(path, True, ReviewRequest(**request))
+    assert len(frames) == 3 and 1 <= frames[0]["at"] < 1.1 and transcript[0]["at"] == 1
+    obs = dict(kind="frame", index=0, quote="I reached home", observation="Blue frame",
+               assessment="unclear", reason="No location shown", circle={"x": .5, "y": .5, "radius": .1})
+    monkeypatch.setattr(groq_review, "ask", lambda *_: {"observations": [obs, obs | {"quote": "invented"}, obs | {"index": 5}]})
+    created = world.editor.post("/api/cases/" + world.ids["case_id"] + "/evidence",
+                                files={"file": ("test.mp4", path.read_bytes(), "video/mp4")}, data={"category":"video"})
+    item = "/api/evidence/" + created.json()["id"]
+    assert world.owner.post(item + "/anomaly-review", json={}).status_code == 409
+    url = item + "/media-review"
+    assert world.owner.post(url, json=request).status_code == 409
+    assert world.owner.post(item + "/decision", json={"approve": True}).status_code == 200
+    assert world.viewer.post(url, json=request).status_code == 403
+    assert world.editor.post(url, json=request | {"statement_id": "missing"}).status_code == 404
+    response = world.editor.post(url, json=request)
+    assert response.status_code == 200, response.text
+    assert response.json()["observations"] == [obs]
+    assert world.owner.get(item + "/file").content == path.read_bytes()

@@ -125,7 +125,7 @@ export function SettingsPage() {
                     <p className="mt-0.5 text-muted">
                       {c.llm.configured
                         ? 'Statements are split into claims by the configured model. Output is validated against a strict schema.'
-                        : `Using the ${c.llm.fallback}. Set LLM_PROVIDER and OPENAI_API_KEY or GEMINI_API_KEY in .env to enable AI extraction.`}
+                        : `Using the ${c.llm.fallback}. Set LLM_PROVIDER=groq and GROQ_API_KEY in .env to enable AI extraction.`}
                     </p>
                   </div>
                 </div>

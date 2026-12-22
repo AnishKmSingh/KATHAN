@@ -247,9 +247,17 @@ def _file_details(item: EvidenceItem) -> dict[str, Any]:
 
 def upload_evidence(db: Session, case: Case, user: User | None, **fields: Any) -> EvidenceItem:
     """A new evidence item. `fields` are those of _create_item."""
+    item = stage_upload(db, case, user, **fields)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+def stage_upload(db: Session, case: Case, user: User | None, *, require_review: bool = False, **fields: Any) -> EvidenceItem:
+    """Keep the item and review request inside the caller's transaction."""
     # One upload at a time per case, so that two cannot get the same code and look like versions of one item.
     db.execute(select(Case.id).where(Case.id == case.id).with_for_update(key_share=True))
-    pending = user is not None and access.role_in(db, case.id, user) == "editor"
+    pending = require_review or (user is not None and access.role_in(db, case.id, user) == "editor")
     item = _create_item(db, case, user, code=_next_code(db, case.id), version=1, pending=pending, **fields)
     if pending:
         reviewer_id = db.scalars(select(CaseMember.user_id).where(
@@ -269,8 +277,6 @@ def upload_evidence(db: Session, case: Case, user: User | None, **fields: Any) -
         entity_id=item.id,
         details=_file_details(item),
     )
-    db.commit()
-    db.refresh(item)
     return item
 
 
@@ -465,16 +471,16 @@ def _process(db: Session, item: EvidenceItem, case: Case) -> None:
     path = storage.absolute_path(item.stored_path)
     notes = list(item.processing_notes)
     if item.file_type in VIDEO_EXT:
-        # Video is kept exactly as uploaded. KATHAN does not analyse what the video shows.
+        # Keep the original independent of optional media review.
         notes.append(
-            "Video stored unchanged for viewing. Its content is not analysed. CCTV event records whose "
+            "Video stored unchanged for viewing. Optional AI review is separate. CCTV event records whose "
             "video_filename matches this file name are linked to it."
         )
         item.processing_status = "stored_only"
         item.processing_notes = notes
         return
     if item.file_type in AUDIO_EXT:
-        notes.append("Audio stored unchanged. Its content is not analysed. To transcribe a recording, add it under Statements.")
+        notes.append("Audio stored unchanged. Optional AI review is separate. To transcribe a recording, add it under Statements.")
         item.processing_status = "stored_only"
         item.processing_notes = notes
         return

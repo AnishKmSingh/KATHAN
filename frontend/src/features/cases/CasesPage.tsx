@@ -1,6 +1,6 @@
 import { Archive, FolderOpen, Plus, Search } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { CaseStatusBadge, EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge, UrgentBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Badge, Card, Input } from '@/components/ui/primitives'
@@ -12,9 +12,11 @@ import { count, formatDate, relativeTime } from '@/lib/format'
 import { CASE_STATUS, SETTABLE_STATUSES } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseStatus, CaseSummary } from '@/types/api'
+import { DocumentImport } from './DocumentImport'
 import { ArchiveCaseDialog } from './CaseArchive'
 
 export function CasesPage() {
+  const navigate = useNavigate()
   const { canCreate } = useAuth()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<CaseStatus | ''>('')
@@ -36,11 +38,14 @@ export function CasesPage() {
         title="Cases"
         description="Cases you own and cases other investigators have shared with you."
         actions={canCreate &&
-          <Button asChild>
-            <Link to="/cases/new">
-              <Plus /> Create new case
-            </Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <DocumentImport saved={id => navigate('/cases/' + id)} />
+            <Button asChild>
+              <Link to="/cases/new">
+                <Plus /> Create new case
+              </Link>
+            </Button>
+          </div>
         }
       />
       <div className="mb-4 flex flex-wrap gap-2">

@@ -26,7 +26,9 @@ from app.schemas.cases import role_label
 from app.services import audit
 
 METHOD_LABELS = {
+    "document_review": "Reviewed document import",
     "llm:openai": "AI extraction — OpenAI",
+    "llm:groq": "AI extraction — Groq",
     "llm:gemini": "AI extraction — Google Gemini",
     "demo_fallback": fallback.LABEL,
     "manual": "Entered manually by investigator",

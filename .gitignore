@@ -33,3 +33,7 @@ storage/*
 .vscode/*
 !.vscode/extensions.json
 *.log
+
+# Local model weights
+vision/models/
+vision/*.pt

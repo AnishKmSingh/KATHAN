@@ -13,6 +13,8 @@ import { formatBytes, formatDateTime, localInputToIso, tzAbbrev, videoTime } fro
 import { CATEGORY_LABEL, PROCESSING_LABEL } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import { CATEGORIES, EVIDENCE_ACCEPT, maxUploadMb, MB } from './constants'
+import { AnomalyReview } from './AnomalyReview'
+import { MediaReview } from './MediaReview'
 import { CustodySection } from './CustodySection'
 import { EvidenceEditor, type EditorMode } from './EvidenceEditor'
 import type { CaseSummary, EvidenceItem, EvidenceRecord, EvidenceVersion, RecordWithSource, VideoEvent } from '@/types/api'
@@ -358,7 +360,7 @@ function VideoPlayer({ item, tz, startAt }: { item: EvidenceItem; tz: string; st
         ) : (
           <div className="aspect-video w-full animate-pulse rounded-md bg-subtle" />
         )}
-        <p className="mt-2 text-xs text-muted">Shown as stored. KATHAN does not analyse or identify anyone in video.</p>
+        <p className="mt-2 text-xs text-muted">Original playback. Optional AI review uses sampled frames and cannot establish identity.</p>
       </div>
       <div className="min-w-0">
         <h4 className="mb-2 text-[13px] font-semibold text-ink">Linked CCTV events</h4>
@@ -577,6 +579,12 @@ export function EvidenceSheet({
               <ReviewEvidence key={it.id} item={it} onDone={() => { onChanged?.(); close() }} />
             )}
             {it.approval_status === 'approved' && (it.version > 1 || !it.is_current) && <Versions key={it.id} item={it} tz={tz} onOpen={showVersion} />}
+            {canEdit && it.is_current && it.approval_status === 'approved' && (it.category === 'video' || isAudioFile(it.original_filename)) && (
+              <MediaReview key={it.id} item={it} />
+            )}
+            {canEdit && it.is_current && it.approval_status === 'approved' && it.category === 'video' && (
+              <AnomalyReview key={it.id} item={it} />
+            )}
             {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[

@@ -75,7 +75,11 @@ class Settings(BaseSettings):
     media_link_minutes: int = 120  # how long a video playback link works
 
     # ---- AI claim extraction ----
-    llm_provider: Literal["none", "openai", "gemini"] = "none"
+    groq_api_key: SecretStr = SecretStr("")
+    groq_model: str = "qwen/qwen3.8-27b"
+    groq_review_model: str = "qwen/qwen3.8-27b"
+    groq_audio_model: str = "whisper-large-v3-turbo"
+    llm_provider: Literal["none", "openai", "gemini", "groq"] = "none"
     openai_api_key: SecretStr = SecretStr("")
     openai_model: str = "gpt-4.1-mini"
     gemini_api_key: SecretStr = SecretStr("")
@@ -106,6 +110,8 @@ class Settings(BaseSettings):
     def llm_configured(self) -> bool:
         if self.llm_provider == "openai":
             return bool(self.openai_api_key.get_secret_value())
+        if self.llm_provider == "groq":
+            return bool(self.groq_api_key.get_secret_value().strip())
         if self.llm_provider == "gemini":
             return bool(self.gemini_api_key.get_secret_value())
         return False

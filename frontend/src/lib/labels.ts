@@ -82,6 +82,7 @@ export const PROCESSING_LABEL: Record<string, { label: string; tone: string }> =
 export function methodInfo(method: string | null | undefined): { label: string; kind: 'ai' | 'fallback' | 'manual' | 'none' } {
   if (!method) return { label: 'Not extracted', kind: 'none' }
   if (method === 'llm:openai') return { label: 'AI · OpenAI', kind: 'ai' }
+  if (method === 'llm:groq') return { label: 'AI · Groq', kind: 'ai' }
   if (method === 'llm:gemini') return { label: 'AI · Gemini', kind: 'ai' }
   if (method === 'demo_fallback') return { label: 'Rule-based fallback (no AI)', kind: 'fallback' }
   if (method === 'manual') return { label: 'Manual', kind: 'manual' }
