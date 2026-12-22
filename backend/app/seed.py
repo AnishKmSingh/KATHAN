@@ -92,7 +92,7 @@ def seed(reset: bool = False) -> None:
             user,
             is_synthetic=True,
         )
-        for investigator in db.scalars(select(User).where(User.is_demo.is_(False))):
+        for investigator in db.scalars(select(User).where(User.is_demo.is_(False), User.posting_status == "legacy")):
             access.share_demo_case(db, investigator)
         people = {p.name: p for p in case.persons}
         for loc in [

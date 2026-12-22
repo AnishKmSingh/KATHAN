@@ -79,6 +79,9 @@ def same_title(title: str, db: DB, user: CurrentUser) -> list[CaseTitleMatch]:
 
 @router.post("/cases", response_model=CaseDetail, status_code=status.HTTP_201_CREATED)
 def create_case(data: CaseCreate, db: DB, user: CurrentUser) -> CaseDetail:
+    if user.posting_status not in ("legacy", "verified"):
+        from app.core.errors import ForbiddenError
+        raise ForbiddenError("Verify your department before creating a case.")
     return _detail(db, svc.create_case(db, data, user), user)
 
 

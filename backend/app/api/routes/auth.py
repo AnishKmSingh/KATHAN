@@ -37,7 +37,7 @@ def challenge_out(ch: OtpChallenge) -> OtpChallengeOut:
 def signup_request(data: SignupRequest, db: DB) -> OtpChallengeOut:
     """Start creating an investigator account: emails a 6-digit code. The password is used from the next sign-in."""
     passwords.check_password_rules(data.password, email=data.email.strip(), investigator_id=data.investigator_id.strip(), full_name=data.full_name)
-    return challenge_out(otp.request_signup(db, data.investigator_id, data.full_name, data.email, hash_password(data.password)))
+    return challenge_out(otp.request_signup(db, data.investigator_id, data.full_name, data.email, hash_password(data.password), data.posting))
 
 
 def _session(db, user, method: str) -> TokenResponse:  # noqa: ANN001

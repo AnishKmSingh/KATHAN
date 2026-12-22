@@ -35,6 +35,7 @@ function AddInvestigator({ caseId, onAdded }: { caseId: string; onAdded: () => P
         const { data } = await api.post<CaseMember>(`/cases/${caseId}/members`, { identifier, role })
         toast.success(`${data.full_name} now has ${ROLE_INFO[data.role].label} access`)
         setIdentifier('')
+        setRole('viewer')
         await onAdded()
       } catch (err) {
         setError(errorMessage(err))
@@ -56,7 +57,7 @@ function AddInvestigator({ caseId, onAdded }: { caseId: string; onAdded: () => P
           {busy ? <Spinner /> : <UserRoundPlus />} Give access
         </Button>
       </div>
-      <p className="mt-2 text-xs text-muted">{ROLE_INFO[role].description} The investigator must already have a KATHAN account.</p>
+      <p className="mt-2 text-xs text-muted">{ROLE_INFO[role].description} New assignments default to Viewer. Only the case owner can change access.</p>
       {error && (
         <p role="alert" className="mt-3 rounded-md bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger">
           {error}

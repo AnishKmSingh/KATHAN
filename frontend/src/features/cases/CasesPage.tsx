@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { CaseStatusBadge, EmptyState, ErrorState, FindingStatusBadge, LoadingBlock, PageHeader, SyntheticBadge, UrgentBadge } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Badge, Card, Input } from '@/components/ui/primitives'
+import { useAuth } from '@/features/auth/AuthContext'
 import { useApi } from '@/hooks/useApi'
 import { atLeast, ROLE_INFO } from '@/lib/access'
 import { api } from '@/lib/api'
@@ -14,6 +15,7 @@ import type { CaseStatus, CaseSummary } from '@/types/api'
 import { ArchiveCaseDialog } from './CaseArchive'
 
 export function CasesPage() {
+  const { canCreate } = useAuth()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<CaseStatus | ''>('')
   const [archiving, setArchiving] = useState<CaseSummary | null>(null)
@@ -33,7 +35,7 @@ export function CasesPage() {
       <PageHeader
         title="Cases"
         description="Cases you own and cases other investigators have shared with you."
-        actions={
+        actions={canCreate &&
           <Button asChild>
             <Link to="/cases/new">
               <Plus /> Create new case
@@ -73,7 +75,7 @@ export function CasesPage() {
       {error && <ErrorState message={error} onRetry={reload} />}
       {loading && !data && <LoadingBlock rows={5} />}
       {data && data.length === 0 && (
-        <EmptyState icon={FolderOpen} title={q ? 'No matching cases' : status ? `No ${CASE_STATUS[status].label.toLowerCase()} cases` : 'No cases yet'} action={<Button asChild size="sm"><Link to="/cases/new"><Plus /> Create a case</Link></Button>}>
+        <EmptyState icon={FolderOpen} title={q ? 'No matching cases' : status ? `No ${CASE_STATUS[status].label.toLowerCase()} cases` : 'No cases yet'} action={canCreate && <Button asChild size="sm"><Link to="/cases/new"><Plus /> Create a case</Link></Button>}>
           Cases group statements, evidence and analysis for one investigation.
         </EmptyState>
       )}

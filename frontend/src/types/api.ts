@@ -1,6 +1,24 @@
 // TypeScript shapes of the KATHAN API responses (mirrors backend/app/schemas).
 
+export const emptyPosting: Posting = {
+  state: '', district: '', station: '', department: '', rank: '', designation: '', reporting_officer: '',
+}
+
+export interface Posting {
+  state: string
+  district: string
+  station: string
+  department: string
+  rank: string
+  designation: string
+  reporting_officer: string
+}
+
 export interface User {
+  posting: Posting | null
+  posting_status: 'legacy' | 'incomplete' | 'pending' | 'verified' | 'correction' | 'rejected'
+  posting_note: string
+  is_supervisor: boolean
   id: string
   email: string
   full_name: string
@@ -25,6 +43,7 @@ export interface OtpChallenge {
 }
 
 export interface SignupDetails {
+  posting: Posting
   investigator_id: string
   full_name: string
   email: string
@@ -239,6 +258,7 @@ export interface EvidenceItem {
   case_number: string | null
   evidence_code: string
   version: number
+  approval_status: 'pending' | 'approved' | 'rejected'
   is_current: boolean
   category: string
   title: string
@@ -478,6 +498,7 @@ export interface CustodyEvent {
 export interface EvidenceVersion {
   id: string
   version: number
+  approval_status: 'pending' | 'approved' | 'rejected'
   is_current: boolean
   original_filename: string
   category: string

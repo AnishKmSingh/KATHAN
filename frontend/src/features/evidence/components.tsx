@@ -24,12 +24,14 @@ const uploadLabel = (category: string) => (category === 'audio' ? 'Audio evidenc
 /** Mount it to open it. `category` is preselected; the investigator can still change it. */
 export function UploadEvidenceDialog({
   caseId,
+  needsReview,
   defaultCaseId = '',
   tz,
   category = 'gps',
   onClose,
   onUploaded,
 }: {
+  needsReview?: boolean
   caseId?: string
   defaultCaseId?: string
   tz?: string
@@ -46,7 +48,9 @@ export function UploadEvidenceDialog({
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const video = form.category === 'video'
   const audio = !!file && isAudioFile(file.name)
-  const zone = tz ?? cases.data?.find((c) => c.id === form.case_id)?.timezone ?? 'Asia/Kolkata'
+  const selectedCase = cases.data?.find((c) => c.id === form.case_id)
+  const pending = needsReview ?? (selectedCase?.my_role === 'editor')
+  const zone = tz ?? selectedCase?.timezone ?? 'Asia/Kolkata'
   const maxMb = maxUploadMb(video)
   const tooBig = !!file && file.size > maxMb * MB
   const problem = file && categoryProblem(file.name, form.category)
@@ -79,6 +83,7 @@ export function UploadEvidenceDialog({
         })
         const status = PROCESSING_LABEL[data.processing_status]?.label ?? data.processing_status
         if (data.processing_status === 'failed') toast.error(`${data.evidence_code}: ${status}. ${data.processing_notes.join(' ')}`)
+        else if (data.approval_status === 'pending') toast.success('Sent to the case owner for approval')
         else if (data.category === 'video') toast.success(`${data.evidence_code} uploaded — video stored unchanged`)
         else if (isAudioFile(data.original_filename)) toast.success(`${data.evidence_code} uploaded — audio stored unchanged`)
         else toast.success(`${data.evidence_code} uploaded — ${data.record_count} records (${status})`)
@@ -172,7 +177,7 @@ export function UploadEvidenceDialog({
           <div className="sm:col-span-2">
             <DialogFooter>
               <Button type="submit" disabled={busy || !file || tooBig || !!problem}>
-                {busy && <Spinner />} {video ? 'Upload video' : audio ? 'Upload audio' : 'Upload and parse'}
+                {busy && <Spinner />} {pending ? 'Submit for owner approval' : video ? 'Upload video' : audio ? 'Upload audio' : 'Upload and parse'}
               </Button>
             </DialogFooter>
           </div>
@@ -206,6 +211,8 @@ export function EvidenceTable({
   tz,
   showCase,
   onOpen,
+  canReview,
+  onReviewed,
   canEdit,
   onEdit,
 }: {
@@ -213,6 +220,8 @@ export function EvidenceTable({
   tz: string | ((item: EvidenceItem) => string)
   showCase?: boolean
   onOpen: (item: EvidenceItem) => void
+  canReview: (item: EvidenceItem) => boolean
+  onReviewed: () => void
   canEdit?: (item: EvidenceItem) => boolean
   onEdit?: (item: EvidenceItem) => void
 }) {
@@ -231,6 +240,7 @@ export function EvidenceTable({
           >
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
+                {item.approval_status === 'pending' && <Badge className="bg-warn-soft text-warn">Waiting for approval</Badge>}
                 <span className="font-mono text-xs text-muted">{item.evidence_code}</span>
                 {showCase && <span className="font-mono text-xs text-muted">{item.case_number}</span>}
                 {item.version > 1 && <Badge className="bg-brand-soft text-brand-strong">v{item.version}</Badge>}
@@ -271,12 +281,17 @@ export function EvidenceTable({
                 {video ? <Play /> : <Eye />}
               </Button>
               <DownloadButton item={item} />
-              {onEdit && canEdit?.(item) && (
+              {item.is_current && onEdit && canEdit?.(item) && (
                 <Button size="icon-sm" variant="ghost" title="Edit evidence" aria-label={`Edit evidence ${item.evidence_code}`} onClick={() => onEdit(item)}>
                   <Pencil />
                 </Button>
               )}
             </div>
+            {item.approval_status === 'pending' && canReview(item) && (
+              <div className="col-span-full cursor-default" onClick={(event) => event.stopPropagation()}>
+                <ReviewEvidence compact item={item} onDone={onReviewed} />
+              </div>
+            )}
           </li>
         )
       })}
@@ -441,11 +456,51 @@ function Versions({ item, tz, onOpen }: { item: EvidenceItem; tz: string; onOpen
   )
 }
 
+function ReviewEvidence({ item, onDone, compact = false }: { item: EvidenceItem; onDone: () => void; compact?: boolean }) {
+  const [reason, setReason] = useState<string | null>(null)
+  const { busy, run } = useAction()
+  const decide = (approve: boolean) => run(async () => {
+    try {
+      await api.post(`/evidence/${item.id}/decision`, { approve, note: reason ?? '' })
+      toast.success(approve ? 'Evidence approved' : 'Evidence rejected')
+      onDone()
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  })
+  return (
+    <div className={compact ? 'space-y-2' : 'space-y-3 rounded-md border border-line bg-subtle p-4 text-sm'}>
+      <p className={compact ? 'text-xs text-muted' : undefined}>
+        Submitted by {item.uploaded_by_name ?? 'an editor'}
+        {!compact && '. This file stays out of analysis until approved.'}
+      </p>
+      {reason !== null && (
+        <Textarea aria-label="Reason for rejection" placeholder="Reason for rejection (5 to 500 characters)"
+          maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
+      )}
+      <div className="flex gap-2">
+        {reason === null ? (
+          <>
+            <Button size="sm" disabled={busy} onClick={() => decide(true)}>Approve</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setReason('')}>Reject</Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" disabled={busy || reason.trim().length < 5} onClick={() => decide(false)}>Confirm rejection</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setReason(null)}>Cancel</Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function EvidenceSheet({
   itemId: openedId,
   tz,
   onClose,
   startAt,
+  reviewCaseId,
   canEdit = false,
   onChanged,
 }: {
@@ -453,6 +508,7 @@ export function EvidenceSheet({
   tz: string
   onClose: () => void
   startAt?: number
+  reviewCaseId?: string
   canEdit?: boolean
   onChanged?: () => void
 }) {
@@ -503,7 +559,7 @@ export function EvidenceSheet({
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge className={it.is_current ? 'bg-brand-soft text-brand-strong' : 'bg-warn-soft text-warn'}>
-                Version {it.version} · {it.is_current ? 'Current version' : 'Previous version'}
+                Version {it.version} · {it.approval_status === 'pending' ? 'Waiting for approval' : it.approval_status === 'rejected' ? 'Rejected' : it.is_current ? 'Current version' : 'Previous version'}
               </Badge>
               {it.is_synthetic && <SyntheticBadge />}
               {canEdit && it.is_current && (
@@ -517,7 +573,10 @@ export function EvidenceSheet({
                 </div>
               )}
             </div>
-            {(it.version > 1 || !it.is_current) && <Versions key={it.id} item={it} tz={tz} onOpen={showVersion} />}
+            {reviewCaseId === it.case_id && it.approval_status === 'pending' && (
+              <ReviewEvidence key={it.id} item={it} onDone={() => { onChanged?.(); close() }} />
+            )}
+            {it.approval_status === 'approved' && (it.version > 1 || !it.is_current) && <Versions key={it.id} item={it} tz={tz} onOpen={showVersion} />}
             {it.category === 'video' && <VideoPlayer item={it} tz={tz} startAt={startAt} />}
             <KeyValue
               items={[

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.evidence.parsers import EvidenceParseError, load_rows, parse_rows
-from app.models import Case, EvidenceItem, EvidenceRecord, FindingEvidence, User
+from app.models import Case, CaseMember, EvidenceItem, EvidenceNotification, EvidenceRecord, FindingEvidence, User
 from app.schemas.evidence import EvidenceUpdate
 from app.services import access, audit, storage
 
@@ -72,7 +72,7 @@ def _looks_like_mp3(stream: BinaryIO) -> bool:
 
 def get_item(db: Session, item_id: str, user: User, role: str = "viewer") -> EvidenceItem:
     item = db.get(EvidenceItem, item_id)
-    if not item:
+    if not item or (item.approval_status != "approved" and access.role_in(db, item.case_id, user) == "viewer"):
         raise NotFoundError("Evidence item not found.")
     access.require(db, user, item.case_id, role, not_found="Evidence item not found.")
     return item
@@ -83,13 +83,23 @@ def get_record(db: Session, record_id: str, user: User, role: str = "viewer") ->
     if not record:
         raise NotFoundError("Evidence record not found.")
     access.require(db, user, record.case_id, role, not_found="Evidence record not found.")
+    if access.role_in(db, record.case_id, user) == "viewer" and db.get(EvidenceItem, record.evidence_item_id).approval_status != "approved":
+        raise NotFoundError("Evidence record not found.")
     return record
 
 
 def list_items(
     db: Session, user: User, case_id: str | None = None, category: str | None = None, q: str | None = None
 ) -> list[EvidenceItem]:
-    stmt = select(EvidenceItem).where(EvidenceItem.case_id.in_(access.member_case_ids(user)), EvidenceItem.is_current).order_by(EvidenceItem.created_at.desc())
+    stmt = (
+        select(EvidenceItem)
+        .join(CaseMember, CaseMember.case_id == EvidenceItem.case_id)
+        .where(
+            CaseMember.user_id == user.id,
+            or_(EvidenceItem.is_current, (EvidenceItem.approval_status == "pending") & (CaseMember.role != "viewer")),
+        )
+        .order_by(EvidenceItem.created_at.desc())
+    )
     if case_id:
         stmt = stmt.where(EvidenceItem.case_id == case_id)
     if category:
@@ -148,6 +158,7 @@ def _create_item(
     category: str,
     title: str | None,
     source_description: str,
+    pending: bool = False,
     is_synthetic: bool = False,
     camera_id: str | None = None,
     camera_location: str | None = None,
@@ -187,11 +198,13 @@ def _create_item(
         max_mb=settings.max_video_mb if is_video else settings.max_upload_mb,
     )
     duplicate = db.scalar(
-        select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.sha256 == stored.sha256)
+        select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.sha256 == stored.sha256, EvidenceItem.approval_status == "approved")
     )
     item = EvidenceItem(
         case_id=case.id,
         evidence_code=code,
+        is_current=not pending,
+        approval_status="pending" if pending else "approved",
         version=version,
         category=category,
         title=(title or stored.original_filename).strip(),
@@ -236,11 +249,20 @@ def upload_evidence(db: Session, case: Case, user: User | None, **fields: Any) -
     """A new evidence item. `fields` are those of _create_item."""
     # One upload at a time per case, so that two cannot get the same code and look like versions of one item.
     db.execute(select(Case.id).where(Case.id == case.id).with_for_update(key_share=True))
-    item = _create_item(db, case, user, code=_next_code(db, case.id), version=1, **fields)
+    pending = user is not None and access.role_in(db, case.id, user) == "editor"
+    item = _create_item(db, case, user, code=_next_code(db, case.id), version=1, pending=pending, **fields)
+    if pending:
+        reviewer_id = db.scalars(select(CaseMember.user_id).where(
+            CaseMember.case_id == case.id, CaseMember.role == "owner"
+        )).one()
+        db.add(EvidenceNotification(
+            user_id=reviewer_id, item_id=item.id,
+            message=f"{user.full_name} submitted {item.evidence_code} ({item.title}) for approval in {case.case_number}.",
+        ))
     audit.record(
         db,
         action="evidence.uploaded",
-        summary=f"Uploaded evidence {item.evidence_code} '{item.title}' — {item.record_count} records ({item.processing_status})",
+        summary=f"Uploaded evidence {item.evidence_code} '{item.title}' — {item.record_count} records ({item.processing_status})" + (" (waiting for approval)" if pending else ""),
         user=user,
         case_id=case.id,
         entity_type="evidence",
@@ -258,6 +280,8 @@ def upload_evidence(db: Session, case: Case, user: User | None, **fields: Any) -
 def _lock_current(db: Session, item: EvidenceItem) -> None:
     """Serialise corrections of one item, and allow them only on its current version."""
     db.refresh(item, with_for_update=True)
+    if item.approval_status != "approved":
+        raise ConflictError("Only approved evidence can be edited or replaced.")
     if not item.is_current:
         raise ConflictError(f"{item.evidence_code} version {item.version} has been replaced and is kept unchanged. Open the current version.")
 
@@ -588,3 +612,34 @@ def linked_events(db: Session, video: EvidenceItem) -> list[tuple[EvidenceRecord
     out = [(r, links[r.id].offset_seconds) for r in records]
     out.sort(key=lambda x: (x[1] is None, x[1] or 0, x[0].timestamp or datetime.min.replace(tzinfo=timezone.utc)))
     return out
+
+
+def decide(db: Session, item_id: str, user: User, approve: bool, note: str) -> EvidenceItem:
+    item = get_item(db, item_id, user)
+    case = db.get(Case, item.case_id)
+    db.refresh(case, with_for_update=True)
+    access.require(db, user, case.id, "owner", not_found="Evidence item not found.")
+    if case.status == "archived":
+        raise ConflictError(access.ARCHIVED_MESSAGE)
+    db.refresh(item, with_for_update=True)
+    if item.approval_status != "pending":
+        raise ConflictError("This evidence is no longer waiting for approval.")
+    note = "" if approve else note.strip()
+    if not approve and not 5 <= len(note) <= 500:
+        raise ValidationFailed("Give a rejection reason of 5 to 500 characters.")
+    result = "approved" if approve else "rejected"
+    item.approval_status = result
+    item.is_current = approve
+    summary = f"{user.full_name} {result} {item.evidence_code} ({item.title}) in {case.case_number}."
+    audit.record(
+        db, action=f"evidence.{result}", summary=summary, user=user, case_id=case.id,
+        entity_type="evidence", entity_id=item.id, details={"result": result, "reason": note},
+    )
+    if item.uploaded_by_id and item.uploaded_by_id != user.id:
+        db.add(EvidenceNotification(
+            user_id=item.uploaded_by_id, item_id=item.id,
+            message=summary + (f" Reason: {note}" if note else ""),
+        ))
+    db.commit()
+    db.refresh(item)
+    return item

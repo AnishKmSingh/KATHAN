@@ -16,8 +16,8 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
-from app.models import AuditLog, Case, CaseMember, User
-from app.services import audit
+from app.models import AuditLog, Case, CaseMember, EvidenceItem, User
+from app.services import audit, departments
 
 ROLES = ("viewer", "analyst", "editor", "owner")
 CASE_NOT_FOUND = "Case not found."
@@ -61,11 +61,22 @@ def unarchived_case_ids(user: User) -> Select[tuple[str]]:
     return select(Case.id).where(Case.status != "archived", Case.id.in_(member_case_ids(user)))
 
 
+def unapproved_evidence_event():  # noqa: ANN201
+    """Shared reports and viewer activity must not disclose unapproved evidence."""
+    return select(EvidenceItem.id).where(
+        EvidenceItem.id == AuditLog.entity_id,
+        AuditLog.entity_type == "evidence",
+        EvidenceItem.approval_status != "approved",
+    ).exists()
+
+
 def visible_audit(user: User):  # noqa: ANN201
     """Activity in the user's cases, in cases they permanently deleted, and their own sign-ins."""
     erased_by_me = select(AuditLog.case_id).where(AuditLog.action == "case.erased", AuditLog.user_id == user.id)
     return or_(
-        AuditLog.case_id.in_(member_case_ids(user)),
+        AuditLog.case_id.in_(member_case_ids(user)) & ~(
+            AuditLog.case_id.in_(member_case_ids(user).where(CaseMember.role == "viewer")) & unapproved_evidence_event()
+        ),
         AuditLog.case_id.in_(erased_by_me),
         AuditLog.case_id.is_(None) & (AuditLog.user_id == user.id),
     )
@@ -81,7 +92,7 @@ def add_owner(db: Session, case: Case, user: User) -> None:
 def share_demo_case(db: Session, user: User) -> None:
     """The demonstration case is fictional, so every investigator may try it out."""
     for case_id in db.scalars(select(Case.id).where(Case.is_synthetic, Case.id.not_in(member_case_ids(user)))):
-        db.add(CaseMember(case_id=case_id, user_id=user.id, role="editor"))
+        db.add(CaseMember(case_id=case_id, user_id=user.id, role="viewer"))
 
 
 def list_members(db: Session, case: Case, user: User) -> list[tuple[CaseMember, User]]:
@@ -121,21 +132,34 @@ def _label(user: User) -> str:
     return f"{user.full_name} ({user.badge_id})" if user.badge_id else user.full_name
 
 
-def add_member(db: Session, case: Case, owner: User, identifier: str, role: str) -> tuple[CaseMember, User]:
+def add_member(db: Session, case: Case, owner: User, identifier: str, role: str = "viewer") -> tuple[CaseMember, User]:
     user = _find_investigator(db, identifier)
+    member = grant_membership(db, case, owner, user, role)
+    db.commit()
+    return member, user
+
+
+def grant_membership(db: Session, case: Case, owner: User, user: User, role: str = "viewer") -> CaseMember:
+    """Add access, notification and audit entry in the caller's transaction."""
+    departments.check_assignment(owner, user)
     if role_in(db, case.id, user):
         raise ConflictError(f"{user.full_name} already has access to this case.")
     member = CaseMember(case_id=case.id, user_id=user.id, role=role, added_by_id=owner.id)
     db.add(member)
+    if user.posting_status == "verified":
+        departments.notify(db, user, f"You have {role} access to {case.case_number}.", case.id)
     db.flush()
     _record(db, case, owner, "access.added", f"Gave {_label(user)} {role.capitalize()} access", user, {"role": role})
-    db.commit()
-    return member, user
+    return member
 
 
 def change_role(db: Session, case: Case, owner: User, member_id: str, role: str) -> tuple[CaseMember, User]:
     member, user = get_member(db, case, member_id)
     if member.role != role:
+        if ROLES.index(role) > ROLES.index(member.role):
+            departments.check_assignment(owner, user)
+        if user.posting_status == "verified":
+            departments.notify(db, user, f"Your role in {case.case_number} changed to {role}.", case.id)
         before, member.role = member.role, role
         _record(
             db, case, owner, "access.role_changed",
@@ -148,6 +172,8 @@ def change_role(db: Session, case: Case, owner: User, member_id: str, role: str)
 def remove_member(db: Session, case: Case, owner: User, member_id: str) -> User:
     member, user = get_member(db, case, member_id)
     _record(db, case, owner, "access.removed", f"Removed {_label(user)} ({member.role.capitalize()}) from the case", user, {"role": member.role})
+    if user.posting_status == "verified":
+        departments.notify(db, user, "Your access to a case has been removed.")
     db.delete(member)
     db.commit()
     return user
@@ -158,6 +184,7 @@ def transfer_owner(db: Session, case: Case, owner: User, member_id: str) -> User
     if case.is_synthetic:
         raise ConflictError("The demonstration case keeps its system owner.")
     member, new = get_member(db, case, member_id)
+    departments.check_assignment(owner, new)
     if not new.is_active or new.is_demo:
         raise ConflictError("This account cannot own a case.")
     mine = db.scalar(select(CaseMember).where(CaseMember.case_id == case.id, CaseMember.role == "owner"))
@@ -166,6 +193,7 @@ def transfer_owner(db: Session, case: Case, owner: User, member_id: str) -> User
     mine.role = "editor"
     db.flush()  # a case has one owner at a time
     member.role = "owner"
+    departments.notify(db, new, f"You are now the owner of {case.case_number}.", case.id)
     _record(
         db, case, owner, "access.owner_transferred", f"Transferred ownership from {_label(owner)} to {_label(new)}", new,
         {"before": _label(owner), "after": _label(new), "confirmed_by": "account password"},

@@ -18,6 +18,7 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
     # Replacing a file adds a row with the next version. The earlier row, its file, hash, records and
     # custody history stay exactly as they were; it is only no longer current.
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    approval_status: Mapped[str] = mapped_column(String(10), default="approved", server_default="approved")
     is_current: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     category: Mapped[str] = mapped_column(String(30), index=True)  # gps | call | wifi | device | cctv | video | other
     title: Mapped[str] = mapped_column(String(255))
@@ -57,6 +58,8 @@ class EvidenceItem(IdMixin, CreatedAtMixin, Base):
     @property
     def label(self) -> str:
         """The code as cited elsewhere. Findings made before a replacement still cite the earlier version."""
+        if self.approval_status != "approved":
+            return f"{self.evidence_code} ({self.approval_status})"
         if not self.is_current:
             return f"{self.evidence_code} v{self.version} (replaced)"
         return self.evidence_code if self.version == 1 else f"{self.evidence_code} v{self.version}"
@@ -91,3 +94,12 @@ class EvidenceRecord(IdMixin, Base):
     parse_warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
 
     item: Mapped[EvidenceItem] = relationship(back_populates="records")
+
+
+class EvidenceNotification(IdMixin, CreatedAtMixin, Base):
+    __tablename__ = "evidence_notifications"
+
+    item_id: Mapped[str] = mapped_column(ForeignKey("evidence_items.id", ondelete="CASCADE"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    message: Mapped[str] = mapped_column(Text)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

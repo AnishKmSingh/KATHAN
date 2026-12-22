@@ -567,11 +567,27 @@ function DashboardSkeleton() {
 // ---- page -----------------------------------------------------------------------
 
 export function DashboardPage() {
-  const { user } = useAuth()
+  const { user, canCreate } = useAuth()
   const { data, error, loading, reload } = useApi(() => api.get<Dashboard>('/dashboard').then((r) => r.data))
   const firstName = user?.full_name.split(' ')[0]
   // Quick actions work on the case the investigator is most likely to continue.
   const focus = data?.open_cases[0] ?? data?.recent_cases[0]
+
+  if (data?.metrics.total_cases === 0 && user?.posting_status !== 'legacy') {
+    const pending = user?.posting_status === 'pending'
+    return (
+      <EmptyState icon={FolderPlus} title={canCreate ? 'No cases assigned yet' : pending ? 'Awaiting department verification' : 'Complete your department profile'}
+        action={<div className="flex flex-wrap justify-center gap-2">
+          <Button asChild><Link to="/department">My Department</Link></Button>
+          {canCreate && <Button variant="secondary" asChild><Link to="/cases/new">Create case</Link></Button>}
+          <Button variant="ghost" onClick={reload}>Refresh cases</Button>
+        </div>}>
+        {canCreate ? 'Your posting is verified. Assigned cases will appear here.' : pending
+          ? 'Your email is verified. Your supervisor will review your posting before you receive cases.'
+          : 'Open My Department to check your details and submit your posting.'}
+      </EmptyState>
+    )
+  }
 
   return (
     <>

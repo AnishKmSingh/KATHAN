@@ -5,6 +5,7 @@ import type { OtpChallenge, SignupDetails, TokenResponse, User } from '@/types/a
 interface AuthState {
   user: User | null
   ready: boolean
+  canCreate: boolean
   /** Email a sign-up code for a new investigator account. */
   requestSignupCode: (details: SignupDetails) => Promise<OtpChallenge>
   /** Email a sign-in code to an existing investigator (by Investigator ID or email). */
@@ -46,6 +47,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setReady(true))
   }, [clear])
 
+  useEffect(() => {
+    if (!user) return
+    const refresh = async () => {
+      if (document.hidden) return
+      const token = tokenStore.get()
+      try {
+        const { data } = await api.get<User>('/auth/me')
+        if (token && token === tokenStore.get() && data.id === user.id) setUser(data)
+      } catch { /* The API client handles expired sessions. */ }
+    }
+    window.addEventListener('focus', refresh)
+    const timer = window.setInterval(refresh, 60000)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      window.clearInterval(timer)
+    }
+  }, [user])
+
   const accept = (data: TokenResponse) => {
     tokenStore.set(data.access_token)
     setUser(data.user)
@@ -56,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       ready,
+      canCreate: user?.posting_status === 'legacy' || user?.posting_status === 'verified',
       requestSignupCode: async (details) => (await api.post<OtpChallenge>('/auth/signup/request-otp', details)).data,
       requestLoginCode: async (identifier) => (await api.post<OtpChallenge>('/auth/login/request-otp', { identifier })).data,
       verifyCode: async (challengeId, code) =>

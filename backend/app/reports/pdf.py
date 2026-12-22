@@ -43,7 +43,7 @@ from app.models import (
     User,
 )
 from app.schemas.cases import case_status_label, role_label
-from app.services import analysis, photos
+from app.services import access, analysis, photos
 from app.services.network import build_network
 from app.services.timeline import build_timeline
 
@@ -411,7 +411,7 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     # ---- 13. audit -------------------------------------------------------------------
     story.append(Paragraph("13. Audit activity", s["h2"]))
     rows = [[Paragraph(h, s["cellb"]) for h in ["Time", "Actor", "Action", "Summary"]]]
-    for a in db.scalars(select(AuditLog).where(AuditLog.case_id == case.id).order_by(AuditLog.created_at)):
+    for a in db.scalars(select(AuditLog).where(AuditLog.case_id == case.id, ~access.unapproved_evidence_event()).order_by(AuditLog.created_at)):
         rows.append([Paragraph(t(x), s["cell"]) for x in [fmt_local(a.created_at, tz), a.actor_name, a.action, a.summary]])
     story.append(_table(rows, [W * 0.2, W * 0.18, W * 0.17, W * 0.45]))
 
