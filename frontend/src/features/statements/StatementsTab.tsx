@@ -1,5 +1,5 @@
-import { AlertTriangle, Check, Download, FileAudio, FileText, FileUp, FileVideo, Mic, Pencil, Plus, Settings2, Sparkles, Type } from 'lucide-react'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { AlertTriangle, Check, Download, FileAudio, FileText, FileUp, FileVideo, Languages, Mic, Pencil, Plus, Settings2, Sparkles, Type } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
@@ -24,22 +24,29 @@ import { formatBytes, formatDate, formatDateTime, formatTime, isoToLocalInput, l
 import { EVENT_TYPE_LABEL, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { ExtractionResult, StatementDetail, StatementSummary, SystemConfig } from '@/types/api'
+import { languageLabel, useLanguages } from '@/lib/statementLanguage'
+import { HistoryDialog, LanguageOptions, OriginalDocumentLink, OriginalPlayer, TranslationBadge, TranslationTab, VerifyOriginalButton } from './StatementLanguage'
 
 const SOURCE_ICON = { text: Type, txt: FileText, pdf: FileText, audio: FileAudio, video: FileVideo }
 
-const RECORDING = /\.(mp3|wav|m4a|ogg|flac|aac|mpga|mpeg|mp4|webm|mov|mkv)$/i
+const RECORDING = /\.(mp3|wav|m4a|ogg|opus|amr|flac|aac|mpga|mpeg|mp4|webm|mov|mkv)$/i
 
 function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) {
   const { caseData: c } = useCase()
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<'text' | 'file'>('text')
-  const [form, setForm] = useState({ title: '', person_id: '', text: '', statement_date: '', reference_date: c.incident_date ?? '', language: 'en' })
+  const [form, setForm] = useState({ title: '', person_id: '', text: '', statement_date: '', reference_date: c.incident_date ?? '', language: '' })
   const [file, setFile] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const { busy, run } = useAction()
   const config = useApi(() => api.get<SystemConfig>('/system/config').then((r) => r.data))
+  const languages = useLanguages()
+  const sarvam = config.data?.translation?.configured ?? false
+  // With Sarvam the language can be detected; without it, the old English / Hindi choice stays.
+  const language = form.language || (sarvam ? 'auto' : 'en')
   const recording = mode === 'file' && RECORDING.test(file?.name ?? '')
   const willTranscribe = recording && config.data?.speech_to_text.configured
+  const viaSarvam = config.data?.speech_to_text.provider === 'sarvam'
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
   const submit = (e: FormEvent) => {
@@ -51,16 +58,18 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
       if (form.reference_date) body.append('reference_date', form.reference_date)
       const recorded = localInputToIso(form.statement_date, c.timezone)
       if (recorded) body.append('statement_date', recorded)
-      if (form.language) body.append('language', form.language)
+      body.append('language', language)
       if (mode === 'text') body.append('text', form.text)
       else if (file) body.append('file', file)
       try {
         setProgress(0)
         const { data } = await api.post<StatementDetail>(`/cases/${c.id}/statements`, body, {
-          timeout: willTranscribe ? TRANSCRIPTION_TIMEOUT : undefined,
+          timeout: willTranscribe && !viaSarvam ? TRANSCRIPTION_TIMEOUT : undefined,
           onUploadProgress: (p) => setProgress(p.total ? Math.round((p.loaded / p.total) * 100) : null),
         })
         toast.success('Statement added')
+        if (data.transcription_status === 'processing') toast.info('Transcribing the recording with Sarvam AI. The statement updates by itself when it is done.')
+        else if (data.translation_status === 'pending' || data.translation_status === 'processing') toast.info('Translating into English with Sarvam AI…')
         if (data.transcription_status === 'unavailable') toast.info('Speech-to-text is not configured. Enter the transcript manually.')
         if (data.transcription_status === 'failed') toast.warning('The recording was saved but not transcribed. See the statement for the reason.')
         setOpen(false)
@@ -122,10 +131,16 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
             <Field label={`Statement recorded on (optional, ${tzAbbrev(c.timezone)})`} hint="When the person gave this statement.">
               <Input type="datetime-local" value={form.statement_date} onChange={set('statement_date')} />
             </Field>
-            <Field label="Language">
-              <NativeSelect value={form.language} onChange={set('language')}>
-                <option value="en">English</option>
-                <option value="hi">Hindi</option>
+            <Field label="Language" hint={sarvam ? 'Detected automatically, or choose it. Haryanvi and other dialects: choose Hindi or detection; dialect accuracy is not verified.' : undefined}>
+              <NativeSelect value={language} onChange={set('language')}>
+                {sarvam && languages.length > 0 ? (
+                  <LanguageOptions list={languages} auto />
+                ) : (
+                  <>
+                    <option value="en">English</option>
+                    <option value="hi">Hindi</option>
+                  </>
+                )}
               </NativeSelect>
             </Field>
           </div>
@@ -138,13 +153,13 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
               <FileUp className="size-6 text-muted" />
               <span className="text-sm font-medium text-ink">{file ? file.name : 'Choose a file'}</span>
               <span className="text-xs text-muted">
-                {file ? formatBytes(file.size) : 'TXT, PDF, MP3, WAV, M4A, OGG, MP4, WEBM, MOV — up to 25 MB'}
+                {file ? formatBytes(file.size) : 'TXT, PDF, MP3, WAV, M4A, OGG, OPUS, AMR, MP4, WEBM, MOV — up to 25 MB'}
               </span>
               <input
                 type="file"
                 className="sr-only"
                 required
-                accept=".txt,.pdf,.mp3,.wav,.m4a,.ogg,.flac,.aac,.mpga,.mpeg,.mp4,.webm,.mov,.mkv"
+                accept=".txt,.pdf,.mp3,.wav,.m4a,.ogg,.opus,.amr,.flac,.aac,.mpga,.mpeg,.mp4,.webm,.mov,.mkv"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
             </label>
@@ -152,8 +167,15 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
           {recording && config.data && (
             <p className="rounded-md bg-subtle px-3 py-2 text-[13px] text-ink-2">
               {willTranscribe
-                ? 'This recording will be sent to OpenAI to be turned into text (a paid service). The original stays in KATHAN, and you must check the transcript against it.'
+                ? viaSarvam
+                  ? 'This recording will be sent to Sarvam AI (a paid service) to be written down in its original language and script, then translated into English. Recordings over 30 seconds go through Sarvam’s batch service and can take several minutes. The original stays in KATHAN unchanged; check the transcript and translation against it.'
+                  : 'This recording will be sent to OpenAI to be turned into text (a paid service). The original stays in KATHAN, and you must check the transcript against it.'
                 : 'Speech-to-text is off, so you will type the transcript yourself after uploading.'}
+            </p>
+          )}
+          {!recording && sarvam && language !== 'en-IN' && language !== 'en' && (
+            <p className="rounded-md bg-subtle px-3 py-2 text-[13px] text-ink-2">
+              The statement text (not the file) will be sent to Sarvam AI (a paid service) to detect its language and translate it into English. The original text is kept exactly as given.
             </p>
           )}
           {progress !== null && (
@@ -161,7 +183,7 @@ function AddStatementDialog({ onCreated }: { onCreated: (id: string) => void }) 
               <div className="h-full bg-brand transition-all" style={{ width: `${progress}%` }} />
             </div>
           )}
-          {progress === 100 && willTranscribe && (
+          {progress === 100 && willTranscribe && !viaSarvam && (
             <p role="status" className="text-[13px] text-muted">
               Uploaded. Transcribing the recording — this can take a few minutes, please keep this window open.
             </p>
@@ -193,6 +215,7 @@ function EditStatementDialog({ st, onSaved }: { st: StatementDetail; onSaved: (d
   })
   const [form, setForm] = useState(initial)
   const { busy, run } = useAction()
+  const languages = useLanguages()
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
   const was = initial()
   // Claims carry the speaker and dates worked out at extraction, so these two changes need a re-extraction.
@@ -260,9 +283,15 @@ function EditStatementDialog({ st, onSaved }: { st: StatementDetail; onSaved: (d
           <Field label="Language">
             <NativeSelect value={form.language} onChange={set('language')}>
               <option value="">Not set</option>
-              <option value="en">English</option>
-              <option value="hi">Hindi</option>
-              {form.language && !['en', 'hi'].includes(form.language) && <option value={form.language}>{form.language}</option>}
+              {languages.length > 0 ? (
+                <LanguageOptions list={languages} current={form.language || undefined} />
+              ) : (
+                <>
+                  <option value="en">English</option>
+                  <option value="hi">Hindi</option>
+                  {form.language && !['en', 'hi'].includes(form.language) && <option value={form.language}>{form.language}</option>}
+                </>
+              )}
             </NativeSelect>
           </Field>
           {claimsAffected && (
@@ -298,19 +327,46 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
   const [activeClaim, setActiveClaim] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const [tab, setTab] = useState<'original' | 'translation'>('original')
   const extract = useAction()
   const save = useAction()
   const transcribe = useAction()
+  const languages = useLanguages()
+  const processing = st?.processing ?? false
+  const wasProcessing = useRef(false)
 
   useEffect(() => {
     setEditing(false)
+    setTab('original')
   }, [id])
+
+  // Sarvam work runs in the background: refresh quietly until it is done.
+  useEffect(() => {
+    if (!processing) {
+      if (wasProcessing.current) onChanged()
+      wasProcessing.current = false
+      return
+    }
+    wasProcessing.current = true
+    const timer = window.setInterval(() => {
+      api
+        .get<StatementDetail>(`/statements/${id}`)
+        .then((r) => setData(r.data))
+        .catch(() => undefined)
+    }, 4000)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [processing, id])
 
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (loading || !st) return <LoadingBlock rows={6} />
   const Icon = SOURCE_ICON[st.source_type] ?? FileText
-  const needsTranscript = (st.source_type === 'audio' || st.source_type === 'video') && !st.text
+  const transcribing = st.transcription_status === 'processing'
+  const needsTranscript = (st.source_type === 'audio' || st.source_type === 'video') && !st.text && !transcribing
   const llm = config.data?.llm
+  const sttProvider = config.data?.speech_to_text.provider === 'sarvam' ? 'Sarvam AI' : 'OpenAI'
+  const translationConfigured = config.data?.translation?.configured ?? false
+  const langName = languageLabel(st.language, languages)
 
   const runExtraction = () =>
     extract.run(async () => {
@@ -332,7 +388,8 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
       try {
         const { data } = await api.post<StatementDetail>(`/statements/${st.id}/transcribe`, null, { timeout: TRANSCRIPTION_TIMEOUT })
         setData(data)
-        if (data.transcription_status === 'completed') toast.success('Recording transcribed. Check the text against the recording.')
+        if (data.transcription_status === 'processing') toast.info('Transcribing with Sarvam AI. The statement updates by itself.')
+        else if (data.transcription_status === 'completed') toast.success('Recording transcribed. Check the text against the recording.')
         else toast.error(data.transcription_error ?? 'The recording could not be transcribed.')
         onChanged()
       } catch (err) {
@@ -380,6 +437,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
               </div>
               <p className="mt-0.5 text-xs text-muted">
                 {st.person_name ? `Given by ${st.person_name}` : 'Not attributed'} · {st.source_type.toUpperCase()}
+                {langName && ` · ${langName}${st.language_source === 'detected' ? ' (detected)' : ''}`}
                 {st.statement_date && ` · recorded ${formatDateTime(st.statement_date, c.timezone)}`}
                 {st.reference_date && ` · events on ${formatDate(st.reference_date)}`}
               </p>
@@ -407,7 +465,8 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
                 <Download /> Original
               </Button>
             )}
-            {canEdit && !needsTranscript && !editing && (
+            <HistoryDialog st={st} />
+            {canEdit && !needsTranscript && !transcribing && !editing && tab === 'original' && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -422,7 +481,42 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
           </div>
         </div>
 
+        <div role="tablist" aria-label="Statement version" className="scroll-thin flex overflow-x-auto border-b border-line px-2">
+          {(
+            [
+              ['original', 'Original Statement', FileText],
+              ['translation', 'English Translation', Languages],
+            ] as const
+          ).map(([t, label, TabIcon]) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              onClick={() => setTab(t)}
+              className={cn(
+                '-mb-px flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-3 text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-ring',
+                tab === t ? 'border-brand text-brand-strong' : 'border-transparent text-ink-2 hover:text-ink',
+              )}
+            >
+              <TabIcon className="size-4" /> {label}
+              {t === 'translation' && <TranslationBadge st={st} />}
+            </button>
+          ))}
+        </div>
+
         <div className="space-y-4 p-4">
+          <OriginalPlayer key={st.id} st={st} />
+          <OriginalDocumentLink st={st} />
+          {tab === 'translation' ? (
+            <TranslationTab key={st.id} st={st} canEdit={canEdit} translationConfigured={translationConfigured} onChanged={(data) => { setData(data); onChanged() }} />
+          ) : (
+          <>
+          {transcribing && (
+            <p role="status" className="flex items-center gap-2 rounded-md bg-subtle px-3 py-2 text-[13px] text-ink-2">
+              <Spinner /> Transcribing the recording with Sarvam AI in its original language. Long recordings can take several minutes; this page updates by itself.
+            </p>
+          )}
           {!st.text && (st.transcription_status === 'unavailable' || st.transcription_status === 'failed') && (
             <div className="flex gap-3 rounded-md border border-warn/20 bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
               <Mic className="mt-0.5 size-4 shrink-0" />
@@ -436,7 +530,7 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
                     <Button size="sm" variant="secondary" onClick={() => void runTranscription()} disabled={transcribe.busy}>
                       {transcribe.busy ? <Spinner /> : <Mic />} {transcribe.busy ? 'Transcribing…' : 'Transcribe recording'}
                     </Button>
-                    <span className="text-xs">Sends the recording to OpenAI (a paid service).</span>
+                    <span className="text-xs">Sends the recording to {sttProvider} (a paid service).</span>
                   </div>
                 )}
               </div>
@@ -455,11 +549,16 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
               )}
             </div>
           )}
+          {st.text_warning && (
+            <div className="flex gap-2 rounded-md border border-warn/20 bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" /> <span>{st.text_warning}</span>
+            </div>
+          )}
           {st.extraction_error && st.source_type === 'pdf' && !st.text && (
             <div className="rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">{st.extraction_error}</div>
           )}
 
-          {needsTranscript && !canEdit ? (
+          {transcribing ? null : needsTranscript && !canEdit ? (
             <p className="text-[13px] text-muted">No transcript yet. An Editor of this case can add one.</p>
           ) : needsTranscript || editing ? (
             <div className="space-y-2">
@@ -504,17 +603,34 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
             </details>
           )}
 
+          </>
+          )}
+
           <KeyValue
             className="border-t border-line pt-3"
             items={[
               ['Text status', <Badge key="status" className="bg-subtle text-ink-2">{st.text_status}{st.text_reviewed ? ' · reviewed' : ''}</Badge>],
+              [
+                'Language',
+                langName
+                  ? `${langName}${st.language_source === 'detected' ? ' · detected automatically' : st.language_source === 'manual' ? ' · chosen by investigator' : ''}${st.language_confidence != null ? ` (${Math.round(st.language_confidence * 100)}% by the speech model)` : ''}`
+                  : 'Not set',
+              ],
+              ['Translation', `${st.translation_status.replace('_', ' ')}${st.translation_reviewed ? ' · reviewed' : st.translation_text ? ' · pending review' : ''}${st.translation_provider ? ` (${st.translation_provider})` : ''}`],
+              ...(st.text_reviewed_by ? ([['Original text reviewed by', `${st.text_reviewed_by}${st.text_reviewed_at ? `, ${formatDateTime(st.text_reviewed_at, c.timezone)}` : ''}`]] as [string, string][]) : []),
               ...(st.source_type === 'audio' || st.source_type === 'video'
                 ? ([['Transcription', `${st.transcription_status}${st.transcription_provider ? ` (${st.transcription_provider})` : ''}`]] as [string, string][])
                 : []),
               ...(st.original_filename
                 ? ([
                     ['Original file', `${st.original_filename} · ${formatBytes(st.file_size)}`],
-                    ['SHA-256', <span key="sha" className="font-mono text-xs break-all">{st.sha256}</span>],
+                    [
+                      'SHA-256',
+                      <span key="sha" className="flex flex-col gap-1">
+                        <span className="font-mono text-xs break-all">{st.sha256}</span>
+                        <VerifyOriginalButton key={st.id} st={st} />
+                      </span>,
+                    ],
                   ] as [string, ReactNode][])
                 : ([['Source', 'Entered as text by investigator']] as [string, string][])),
             ]}
@@ -630,7 +746,9 @@ export function StatementsTab() {
                       {(s.transcription_status === 'unavailable' || s.transcription_status === 'failed') && s.text_status === 'pending' && (
                         <Badge className="bg-warn-soft text-warn">Transcript needed</Badge>
                       )}
+                      {s.transcription_status === 'processing' && <Badge className="bg-subtle text-ink-2">Transcribing…</Badge>}
                       {s.text_status === 'transcribed' && !s.text_reviewed && <Badge className="bg-warn-soft text-warn">Check transcript</Badge>}
+                      <TranslationBadge st={s} />
                     </div>
                   </button>
                 </li>

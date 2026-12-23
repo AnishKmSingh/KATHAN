@@ -87,6 +87,8 @@ class EvidenceRecord(IdMixin, Base):
     longitude: Mapped[float | None] = mapped_column(Float)
     accuracy_m: Mapped[float | None] = mapped_column(Float)
     location_label: Mapped[str | None] = mapped_column(String(255))
+    # Set only on investigator-confirmed CCTV sightings (Find in CCTV): the case person the investigator confirmed.
+    person_id: Mapped[str | None] = mapped_column(ForeignKey("persons.id", ondelete="SET NULL"), index=True)
     event: Mapped[str | None] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
 

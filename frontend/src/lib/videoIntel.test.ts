@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VideoDetection } from '@/types/api'
-import { boxesAt, clock, normalisePlate, ordinal, parseClock, pictureRect, plateDisplay, reviewRank, stageState } from './videoIntel'
+import { boxesAt, clock, lastSeenStart, normalisePlate, ordinal, parseClock, pictureRect, plateDisplay, reviewRank, stageState } from './videoIntel'
 
 const det = (track: number, seconds: number): VideoDetection => ({
   appearance_id: `a${track}`, track_id: track, frame_number: Math.round(seconds * 25), seconds, label: 'person', confidence: 0.8, box: [0, 0, 10, 10],
@@ -62,5 +62,17 @@ describe('number plates', () => {
   it('lists confirmed matches first and rejected ones last', () => {
     const r = (status?: 'confirmed' | 'rejected' | 'needs_review') => ({ review: status ? { status, note: null, reviewed_by_name: null, reviewed_at: '' } : null })
     expect([r('rejected'), r(), r('confirmed'), r('needs_review')].map(reviewRank)).toEqual([2, 1, 0, 1])
+  })
+})
+
+describe('lastSeenStart', () => {
+  it('opens 5 seconds before the person is last seen, never before the start', () => {
+    expect(lastSeenStart({ last_seen_seconds: 98 })).toBe(93)
+    expect(lastSeenStart({ last_seen_seconds: 3 })).toBe(0)
+  })
+  it('has nothing to open when last seen is missing', () => {
+    expect(lastSeenStart({})).toBeNull()
+    expect(lastSeenStart({ last_seen_seconds: null })).toBeNull()
+    expect(lastSeenStart(undefined)).toBeNull()
   })
 })

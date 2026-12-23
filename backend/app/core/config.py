@@ -87,6 +87,13 @@ class Settings(BaseSettings):
     # fingerprints (DINOv2) for target search. Off = stage 1 detection and tracking only.
     video_recognition: bool = True
     video_samples_per_track: int = Field(default=8, ge=1, le=30)  # best crops of each vehicle kept for recognition
+    # "Find in CCTV" for people registered in a case: faces inside tracked people (YuNet + SFace,
+    # OpenCV Zoo). Compared only with the photographs of that case's people. Off = no face indexing.
+    video_faces: bool = True
+    video_face_fps: float = Field(default=2.0, gt=0, le=10)  # frames per second checked for faces in each track
+    video_face_min_px: int = Field(default=24, ge=8, le=200)  # narrower faces (original pixels) are counted, not used
+    video_faces_per_track: int = Field(default=5, ge=1, le=20)  # best faces kept per track (size, frontal, sharp)
+    video_face_threshold: float = Field(default=0.363, ge=0, le=1)  # SFace's published cosine threshold; below = "weak"
     video_max_attempts: int = 3  # restarts of a job interrupted by a crash before it is marked failed
     video_worker_name: str = ""  # defaults to the host name
 
@@ -101,6 +108,14 @@ class Settings(BaseSettings):
     # ---- Speech-to-text (audio / video statements) ----
     stt_provider: Literal["none", "openai"] = "none"
     openai_stt_model: str = "whisper-1"
+
+    # ---- Sarvam AI: Indian-language statements (speech-to-text in the original script, and translation
+    # into English). When SARVAM_API_KEY is set it is used for audio and video statements instead of OpenAI.
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_translate_model: str = "sarvam-translate:v1"  # supports all 22 scheduled languages; formal register
+    sarvam_timeout_seconds: int = Field(default=120, ge=10, le=600)  # one request
+    sarvam_batch_timeout_minutes: int = Field(default=90, ge=5, le=360)  # a long recording in the Batch API
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -173,8 +188,21 @@ class Settings(BaseSettings):
         return self.smtp_from_email or self.smtp_username
 
     @property
-    def stt_configured(self) -> bool:
+    def sarvam_configured(self) -> bool:
+        return bool(self.sarvam_api_key.get_secret_value().strip())
+
+    @property
+    def openai_stt_configured(self) -> bool:
         return self.stt_provider == "openai" and bool(self.openai_api_key.get_secret_value())
+
+    @property
+    def stt_configured(self) -> bool:
+        return self.sarvam_configured or self.openai_stt_configured
+
+    @property
+    def stt_active_provider(self) -> str:
+        """Who transcribes recordings: Sarvam when its key is set, else OpenAI when configured, else nobody."""
+        return "sarvam" if self.sarvam_configured else "openai" if self.openai_stt_configured else "none"
 
 
 @lru_cache

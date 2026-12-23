@@ -257,3 +257,96 @@ class TargetReviewRequest(BaseModel):
     appearance_id: str
     status: Literal["confirmed", "rejected", "needs_review", "unreviewed"]
     note: str = Field(default="", max_length=1000)
+
+
+# ---- Find in CCTV (faces) ----------------------------------------------------------------------
+
+
+class FaceReviewOut(BaseModel):
+    status: Literal["confirmed", "rejected", "needs_review"]
+    note: str | None
+    reviewed_by_name: str | None
+    reviewed_at: datetime
+
+
+class FaceReferenceOut(BaseModel):
+    status: str  # pending | ready | failed
+    error: str | None
+    face_width_px: float | None
+    faces_in_photo: int | None
+
+
+class FaceVideoOut(BaseModel):
+    evidence_id: str
+    evidence_code: str
+    title: str
+    camera_id: str | None
+    camera_location: str | None
+    has_recording_start: bool
+    status: str  # ready | not_analysed | not_indexed | indexing | failed
+    message: str | None
+    tracks: int
+    tracks_without_face: int
+
+
+class FaceMomentBase(BaseModel):
+    appearance_id: str
+    evidence_id: str
+    evidence_code: str
+    video_title: str
+    camera_id: str | None
+    camera_location: str | None
+    start_seconds: float
+    end_seconds: float
+    recorded_start: datetime | None
+    recorded_end: datetime | None
+
+
+class FaceMomentOut(FaceMomentBase):
+    face_id: int
+    face_seconds: float
+    face_width_px: float
+    score: float
+    strength: Literal["possible", "weak"]
+    faces_used: int
+    review: FaceReviewOut | None
+
+
+class NoFaceMomentOut(FaceMomentBase):
+    frames_checked: int
+    faces_too_small: int
+    largest_face_px: float
+    reason: str
+
+
+class SightingsEvidenceOut(BaseModel):
+    evidence_id: str
+    evidence_code: str
+    version: int
+    records: int
+    sha256: str
+
+
+class FaceSearchOut(BaseModel):
+    person_id: str
+    person_name: str
+    notice: str
+    threshold: float
+    min_face_px: int
+    reference: FaceReferenceOut | None
+    videos: list[FaceVideoOut]
+    moments: list[FaceMomentOut]
+    no_usable_face: list[NoFaceMomentOut]
+    sightings_evidence: SightingsEvidenceOut | None
+
+
+class FaceReviewRequest(BaseModel):
+    appearance_id: str
+    status: Literal["confirmed", "rejected", "needs_review", "unreviewed"]
+    note: str = Field(default="", max_length=2000)
+    score: float | None = None
+
+
+class FaceReviewResult(BaseModel):
+    status: str
+    sightings_evidence: SightingsEvidenceOut | None

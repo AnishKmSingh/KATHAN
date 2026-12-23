@@ -232,6 +232,10 @@ export interface StatementSummary {
   is_synthetic: boolean
   created_at: string
   claim_count: number
+  language_source: 'manual' | 'detected' | null
+  /** not_applicable | not_needed | needs_language | pending | processing | completed | failed | unavailable */
+  translation_status: string
+  translation_reviewed: boolean
 }
 
 export interface StatementDetail extends StatementSummary {
@@ -241,6 +245,49 @@ export interface StatementDetail extends StatementSummary {
   transcript_segments: { start: number; end: number; text: string }[]
   extraction_error: string | null
   claims: Claim[]
+  language_name: string | null
+  language_confidence: number | null
+  transcribed_at: string | null
+  text_reviewed_at: string | null
+  text_reviewed_by: string | null
+  translation_text: string
+  translation_provider: string | null
+  translation_error: string | null
+  translated_at: string | null
+  translation_label: string | null
+  translation_outdated: boolean
+  translation_reviewed_at: string | null
+  translation_reviewed_by: string | null
+  processing: boolean
+  text_warning: string | null
+}
+
+export interface StatementVersion {
+  id: string
+  kind: 'original' | 'translation'
+  version: number
+  text: string
+  text_sha256: string
+  language: string | null
+  origin: string
+  reviewed: boolean
+  source_sha256: string | null
+  note: string | null
+  created_at: string
+  created_by_id: string | null
+  created_by: string | null
+}
+
+export interface LanguageOption {
+  code: string
+  name: string
+}
+
+export interface IntegrityResult {
+  result: 'intact' | 'changed' | 'missing'
+  recorded_sha256: string | null
+  current_sha256: string | null
+  checked_at: string
 }
 
 export interface ExtractionResult {
@@ -338,6 +385,25 @@ export interface MatchingAttribute {
   evidence_value: string
   result: 'match' | 'mismatch' | 'partial' | 'info' | string
   detail: string
+  /** CCTV sighting findings: where in the video the finding can be seen ("Play from …"). */
+  video_moment?: VideoMoment
+}
+
+export interface VideoMoment {
+  evidence_item_id: string
+  evidence_code: string
+  camera_id: string | null
+  play_from_seconds: number
+  play_from_at: string
+  play_from_label: string
+  seen_from_seconds: number
+  seen_from_at: string
+  seen_from_label: string
+  last_seen_seconds: number
+  last_seen_at: string
+  last_seen_label: string
+  claimed: string
+  summary: string
 }
 
 export type FindingStatus = 'consistent' | 'potential_contradiction' | 'insufficient_evidence' | 'unverifiable'
@@ -570,6 +636,7 @@ export type DashboardCase = Pick<
 export interface SystemConfig {
   llm: { provider: string; configured: boolean; model: string | null; fallback: string }
   speech_to_text: { provider: string; configured: boolean; model: string | null }
+  translation?: { provider: string; configured: boolean; model: string | null }
   correlation_engine: string
   max_upload_mb: number
   email_otp: { configured: boolean; sender: string | null; allowed_domains: string[]; signup_restricted: boolean }
@@ -955,4 +1022,70 @@ export interface PlateSearchResults {
   matches: TargetMatch[]
   vehicles_compared: number
   plates_read: number
+}
+
+/* ---- Find in CCTV (faces of the case's own people) ---- */
+
+export type FaceReviewStatus = 'confirmed' | 'rejected' | 'needs_review'
+
+export interface FaceMomentBase {
+  appearance_id: string
+  evidence_id: string
+  evidence_code: string
+  video_title: string
+  camera_id: string | null
+  camera_location: string | null
+  start_seconds: number
+  end_seconds: number
+  recorded_start: string | null
+  recorded_end: string | null
+}
+
+export interface FaceMoment extends FaceMomentBase {
+  face_id: number
+  face_seconds: number
+  face_width_px: number
+  score: number
+  strength: 'possible' | 'weak'
+  faces_used: number
+  review: { status: FaceReviewStatus; note: string | null; reviewed_by_name: string | null; reviewed_at: string } | null
+}
+
+export interface NoFaceMoment extends FaceMomentBase {
+  frames_checked: number
+  faces_too_small: number
+  largest_face_px: number
+  reason: string
+}
+
+export interface SightingsEvidence {
+  evidence_id: string
+  evidence_code: string
+  version: number
+  records: number
+  sha256: string
+}
+
+export interface FaceSearch {
+  person_id: string
+  person_name: string
+  notice: string
+  threshold: number
+  min_face_px: number
+  reference: { status: 'pending' | 'ready' | 'failed'; error: string | null; face_width_px: number | null; faces_in_photo: number | null } | null
+  videos: {
+    evidence_id: string
+    evidence_code: string
+    title: string
+    camera_id: string | null
+    camera_location: string | null
+    has_recording_start: boolean
+    status: 'ready' | 'not_analysed' | 'not_indexed' | 'indexing' | 'failed'
+    message: string | null
+    tracks: number
+    tracks_without_face: number
+  }[]
+  moments: FaceMoment[]
+  no_usable_face: NoFaceMoment[]
+  sightings_evidence: SightingsEvidence | null
 }

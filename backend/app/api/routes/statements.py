@@ -3,19 +3,26 @@ from datetime import date, datetime
 from fastapi import APIRouter, File, Form, Query, UploadFile, status
 from fastapi.responses import FileResponse
 
+from app.ai import sarvam
 from app.ai.extraction import METHOD_LABELS, run_extraction
 from app.api.deps import DB, CurrentUser, EditorCase, ViewCase
 from app.core.errors import NotFoundError
-from app.models import Person
+from app.models import Person, User
 from app.schemas.statements import (
     ClaimOut,
     ClaimReview,
     ClaimUpdate,
     ExtractionResult,
+    IntegrityResult,
+    LanguageOption,
     StatementDetail,
     StatementSummary,
     StatementUpdate,
+    StatementVersionOut,
+    TranslateRequest,
+    TranslationReview,
 )
+from app.services import statement_language as lang
 from app.services import statements as svc
 from app.services import storage
 
@@ -30,6 +37,21 @@ def _summary(db, st, counts: dict[str, int] | None = None) -> StatementSummary: 
     return out
 
 
+def _user_name(db, user_id: str | None) -> str | None:  # noqa: ANN001
+    user = db.get(User, user_id) if user_id else None
+    return user.full_name if user else None
+
+
+def _translation_label(st) -> str | None:  # noqa: ANN001
+    if not st.translation_text:
+        return None
+    if st.translation_reviewed:
+        return "Reviewed by an investigator – not a certified translation"
+    if (st.translation_provider or "").startswith("sarvam"):
+        return lang.MACHINE_LABEL
+    return "Translation – Pending Investigator Review"
+
+
 def _detail(db, st) -> StatementDetail:  # noqa: ANN001
     base = _summary(db, st).model_dump()
     return StatementDetail(
@@ -40,7 +62,28 @@ def _detail(db, st) -> StatementDetail:  # noqa: ANN001
         transcript_segments=st.transcript_segments or [],
         extraction_error=st.extraction_error,
         claims=[ClaimOut.model_validate(c) for c in st.claims],
+        language_name=sarvam.language_name(st.language),
+        language_confidence=st.language_confidence,
+        transcribed_at=st.transcribed_at,
+        text_reviewed_at=st.text_reviewed_at,
+        text_reviewed_by=_user_name(db, st.text_reviewed_by_id),
+        translation_text=st.translation_text or "",
+        translation_provider=st.translation_provider,
+        translation_error=st.translation_error,
+        translated_at=st.translated_at,
+        translation_label=_translation_label(st),
+        translation_outdated=lang.translation_outdated(st),
+        translation_reviewed_at=st.translation_reviewed_at,
+        translation_reviewed_by=_user_name(db, st.translation_reviewed_by_id),
+        processing=st.transcription_status == "processing" or st.translation_status in {"pending", "processing"},
+        text_warning=lang.pdf_text_warning(st.text) if st.source_type == "pdf" and st.text else None,
     )
+
+
+@router.get("/statements/languages", response_model=list[LanguageOption])
+def statement_languages(user: CurrentUser) -> list[LanguageOption]:
+    """Languages KATHAN can transcribe and translate with Sarvam (speech-to-text and sarvam-translate:v1)."""
+    return [LanguageOption(code=code, name=name) for code, name in sarvam.LANGUAGES.items()]
 
 
 @router.get("/cases/{case_id}/statements", response_model=list[StatementSummary])
@@ -100,6 +143,35 @@ def download_statement_file(statement_id: str, db: DB, user: CurrentUser) -> Fil
 @router.post("/statements/{statement_id}/transcribe", response_model=StatementDetail)
 def transcribe(statement_id: str, db: DB, user: CurrentUser) -> StatementDetail:
     return _detail(db, svc.retry_transcription(db, svc.get_statement(db, statement_id, user, "editor"), user))
+
+
+@router.post("/statements/{statement_id}/translate", response_model=StatementDetail)
+def translate(statement_id: str, data: TranslateRequest, db: DB, user: CurrentUser) -> StatementDetail:
+    st = svc.get_statement(db, statement_id, user, "editor")
+    return _detail(db, lang.request_translation(db, st, user, language=data.language, replace_reviewed=data.replace_reviewed))
+
+
+@router.patch("/statements/{statement_id}/translation", response_model=StatementDetail)
+def review_translation(statement_id: str, data: TranslationReview, db: DB, user: CurrentUser) -> StatementDetail:
+    st = svc.get_statement(db, statement_id, user, "editor")
+    return _detail(db, lang.review_translation(db, st, user, text=data.text, reviewed=data.reviewed, note=data.note))
+
+
+@router.get("/statements/{statement_id}/versions", response_model=list[StatementVersionOut])
+def statement_versions(statement_id: str, db: DB, user: CurrentUser) -> list[StatementVersionOut]:
+    st = svc.get_statement(db, statement_id, user)
+    out = []
+    for v in lang.list_versions(db, st.id):
+        item = StatementVersionOut.model_validate(v)
+        item.created_by = _user_name(db, v.created_by_id)
+        out.append(item)
+    return out
+
+
+@router.post("/statements/{statement_id}/verify-original", response_model=IntegrityResult)
+def verify_original(statement_id: str, db: DB, user: CurrentUser) -> IntegrityResult:
+    st = svc.get_statement(db, statement_id, user)
+    return IntegrityResult(**lang.verify_original(db, st, user))
 
 
 @router.post("/statements/{statement_id}/extract-claims", response_model=ExtractionResult)

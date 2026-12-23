@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from app.core.timeutil import fmt_local, humanize_delta
+from app.core.timeutil import fmt_local, humanize_delta, to_local
 from app.models import Case, Claim, EvidenceItem, EvidenceRecord, Location, Person
 from app.schemas.analysis import CorrelationParams
 from app.services.describe import describe_record
@@ -45,6 +45,12 @@ LIMIT_ABSENCE = (
     "or in-person contact would not appear in these records."
 )
 LIMIT_ACCURACY = "Reported location accuracy varies by source (GPS, Wi-Fi, cell tower)."
+LIMIT_SIGHTING = (
+    "An investigator-confirmed CCTV sighting is an investigator's decision after checking a possible face match "
+    "against the video. It is not an automatic identification."
+)
+NOT_SEEN = "not seen on this camera; this does not show where the person was"
+CCTV_CLOCK_MARGIN = timedelta(seconds=60)  # allowance for the camera clock and the end of a sighting
 
 
 @dataclass
@@ -55,6 +61,8 @@ class Context:
     locations: list[Location]
     records: list[EvidenceRecord]
     items: dict[str, EvidenceItem]
+    # Analysed CCTV video: (camera location, recording start, recording end, evidence code)
+    footage: list[tuple[str | None, datetime, datetime, str]] = field(default_factory=list)
 
     @property
     def tz(self) -> str:
@@ -275,11 +283,171 @@ def _is_about_speaker(claim: Claim, ctx: Context, speaker: Person) -> bool:
 # ---- rules ------------------------------------------------------------------
 
 
+def _place_matches(label: str | None, loc: Location) -> bool:
+    """A camera location names the reference location (its name or one of its keywords)."""
+    if not label or not label.strip():
+        return False
+    text = label.strip().lower()
+    names = {loc.name.strip().lower(), *(k.strip().lower() for k in (loc.keywords or []) if k and k.strip())}
+    return text in names or loc.name.strip().lower() in text
+
+
+def _sighting_end(rec: EvidenceRecord) -> datetime:
+    value = (rec.raw or {}).get("end_timestamp")
+    try:
+        end = datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        end = None
+    return end if end and end.tzinfo and rec.timestamp and end >= rec.timestamp else rec.timestamp
+
+
+def _vclock(seconds: float) -> str:
+    whole = int(max(0.0, seconds))
+    m, sec = divmod(whole, 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
+
+
+_CLAIMED = {"departure": "left", "absence": "away", "arrival": "arrived", "presence": "there"}
+
+
+def video_moment(rec: EvidenceRecord, play_from: datetime, claim: Claim, ctx: Context) -> dict[str, Any] | None:
+    """Where in the video the finding can be seen: the video this sighting came from, the position to play
+    from (clamped to the sighting), and where the person is first and last seen in it. None if unknown."""
+    name = (rec.raw or {}).get("video_filename")
+    video = next((i for i in ctx.items.values() if i.category == "video" and name and i.original_filename == name), None)
+    if video is None or video.recording_started_at is None or rec.timestamp is None:
+        return None
+    start, end = rec.timestamp, _sighting_end(rec)
+    at = min(max(play_from, start), end)
+    base = video.recording_started_at
+    seen_from, last_seen, play = ((x - base).total_seconds() for x in (start, end, at))
+    if play < 0:
+        return None
+
+    def hms(x: datetime) -> str:
+        local = to_local(x, ctx.tz)
+        return local.strftime("%H:%M:%S") if local else "—"
+
+    et = effective_event(claim) or claim.event_type
+    claimed = f"{_CLAIMED.get(et, et)} {claim.time_text or claim_time_label(claim, ctx.tz)}".strip()
+    camera = rec.device_id or video.camera_id or "the camera"
+    return {
+        "evidence_item_id": video.id, "evidence_code": video.evidence_code, "camera_id": rec.device_id or video.camera_id,
+        "play_from_seconds": round(play, 2), "play_from_at": at.isoformat(), "play_from_label": hms(at),
+        "seen_from_seconds": round(seen_from, 2), "seen_from_at": start.isoformat(), "seen_from_label": hms(start),
+        "last_seen_seconds": round(last_seen, 2), "last_seen_at": end.isoformat(), "last_seen_label": hms(end),
+        "claimed": claimed,
+        "summary": (f"Seen on {camera} from {hms(start)} to {hms(end)} (video {_vclock(seen_from)} – {_vclock(last_seen)}). "
+                    f"Claimed: {claimed}."),
+    }
+
+
+def rule_cctv_sighting(claim: Claim, ctx: Context, speaker: Person | None, loc: Location | None) -> Draft | None:
+    """Investigator-confirmed CCTV sightings of the speaker at the claimed place.
+
+    * seen there after a claimed departure, or during a claimed absence -> potential contradiction
+    * seen there at a time that fits a claimed arrival or presence (or before a departure) -> consistent
+    * not seen while analysed footage of the place covers the claimed time -> insufficient evidence
+      ("not seen on this camera; this does not show where the person was"). Never a contradiction.
+    Returns None when there are neither sightings nor footage of the place, so other rules apply.
+    """
+    et = effective_event(claim)
+    if loc is None or speaker is None or claim.time_start is None or et not in {"arrival", "presence", "absence", "departure"}:
+        return None
+    sightings = [r for r in ctx.records if r.record_type == "cctv" and r.person_id == speaker.id and r.timestamp
+                 and _place_matches(r.location_label, loc)]
+    footage = [f for f in ctx.footage if _place_matches(f[0], loc)]
+    if not sightings and not footage:
+        return None
+    rule_id = f"CCTV-SIGHTING-{et.upper()}"
+    t, m = claim.time_start, CCTV_CLOCK_MARGIN
+    w = window(claim, ctx.params)
+    when = claim.time_text or claim_time_label(claim, ctx.tz)
+
+    def span(r: EvidenceRecord) -> str:
+        return f"{fmt_local(r.timestamp, ctx.tz)} – {fmt_local(_sighting_end(r), ctx.tz, with_date=False)}"
+
+    def draft(status: str, primary: EvidenceRecord, title: str, explanation: str, note: str, others: list, play_from: datetime) -> Draft:
+        d = Draft(status=status, rule_id=rule_id, title=title, explanation=explanation,
+                  time_difference_seconds=seconds_between(claim, primary), confidence="medium",
+                  uncertainty="Depends on the investigator's confirmation of the face match and on the camera clock (allowance 60 s).",
+                  limitations=[LIMIT_SIGHTING],
+                  evidence=[(primary, "primary", note)] + [(r, "supporting", "Another confirmed sighting at this place.") for r in others[:3]])
+        d.attributes.append({"attribute": "Place", "claim_value": f"{claim.location_text or '—'} → {loc.name}",
+                             "evidence_value": f"{primary.location_label} (camera {primary.device_id or '—'})", "result": "match",
+                             "detail": "The camera location names this reference location."})
+        d.attributes.append({"attribute": "Person", "claim_value": claim.speaker or speaker.name, "evidence_value": f"{speaker.name} (investigator-confirmed)",
+                             "result": "match", "detail": "Confirmed by an investigator in Find in CCTV; not an automatic identification."})
+        moment = video_moment(primary, play_from, claim, ctx)
+        if moment:  # where the investigator can see it: "Play from ..." on the finding
+            d.attributes.append({"attribute": "Video moment", "claim_value": moment["claimed"],
+                                 "evidence_value": f"{moment['evidence_code']} at {_vclock(moment['play_from_seconds'])} ({moment['play_from_label']})",
+                                 "result": "info", "detail": moment["summary"], "video_moment": moment})
+        _finish(d, claim, ctx)
+        return d
+
+    if et == "departure":
+        # The first moment the person is seen at the place after the claimed departure (plus the clock allowance).
+        after = sorted((r for r in sightings if _sighting_end(r) > t + m), key=lambda r: (max(r.timestamp, t + m), r.timestamp))
+        if after:
+            r = after[0]
+            late = (_sighting_end(r) - t).total_seconds()
+            return draft(CONTRADICTION, r, "Confirmed CCTV sighting after the claimed departure — requires review",
+                         f"The claim states that {claim.speaker} left {loc.name} ({when}). An investigator-confirmed CCTV sighting shows "
+                         f"{speaker.name} at {loc.name} {span(r)}, until {humanize_delta(late)} after the claimed time."
+                         + (" The claimed time is approximate; compare the difference with how approximate it was." if claim.time_precision == "approximate" else ""),
+                         "Confirmed sighting at the place after the claimed departure.", after[1:], t + m)
+        before = [r for r in sightings if r.timestamp <= t + m]
+        if before:
+            r = max(before, key=lambda x: x.timestamp)
+            return draft(CONSISTENT, r, "Confirmed CCTV sighting before the claimed departure",
+                         f"The claim states that {claim.speaker} left {loc.name} ({when}). {speaker.name} was confirmed on CCTV at {loc.name} "
+                         f"{span(r)}, before the claimed departure, and not after it.", "Confirmed sighting before the claimed departure.", before[:-1], r.timestamp)
+        lo, hi = t, t
+    elif et == "absence":
+        start, end = t, (claim.time_end or t)
+        during = [r for r in sightings if r.timestamp < end - m and _sighting_end(r) > start + m]
+        if during:
+            r = during[0]
+            return draft(CONTRADICTION, r, "Confirmed CCTV sighting during the claimed absence — requires review",
+                         f"The claim states that {claim.speaker} was not at {loc.name} ({when}). An investigator-confirmed CCTV sighting shows "
+                         f"{speaker.name} at {loc.name} {span(r)}, which overlaps the claimed absence.",
+                         "Confirmed sighting at the place during the claimed absence.", during[1:], max(r.timestamp, start))
+        lo, hi = start, end
+    else:  # arrival / presence
+        lo, hi = (w[0], w[1]) if w else (t, t)
+        fits = [r for r in sightings if r.timestamp <= hi and _sighting_end(r) >= lo]
+        if fits:
+            r = min(fits, key=lambda x: abs((x.timestamp - t).total_seconds()))
+            verb = "arrived at" if et == "arrival" else "was at"
+            return draft(CONSISTENT, r, "Confirmed CCTV sighting consistent with the claim",
+                         f"The claim states that {claim.speaker} {verb} {loc.name} ({when}). An investigator-confirmed CCTV sighting shows "
+                         f"{speaker.name} at {loc.name} {span(r)}" + (f", within the analysis window ({w[2]})." if w else "."),
+                         "Confirmed sighting at the place at a time that fits the claim.", [x for x in fits if x is not r], r.timestamp)
+    if et in {"arrival", "presence"}:  # "covers the claimed time": the stated time itself, not the tolerance window
+        lo, hi = t, (claim.time_end or t)
+    covering = [f for f in footage if f[1] <= lo and f[2] >= hi]
+    if not covering:
+        return None
+    cam = covering[0]
+    d = Draft(status=INSUFFICIENT, rule_id=rule_id, title="Not seen on this camera",
+              explanation=(f"The claim concerns {loc.name} ({when}). Analysed CCTV of {loc.name} ({cam[3]}) covers this time, and no "
+                           f"investigator-confirmed sighting of {speaker.name} there exists for it: {NOT_SEEN}."),
+              confidence="low", uncertainty="Not being confirmed on camera neither supports nor questions the claim.",
+              limitations=[LIMIT_SIGHTING, "The camera may not show the whole place, and not every face is visible or matched."])
+    _finish(d, claim, ctx)
+    return d
+
+
 def rule_location(claim: Claim, ctx: Context, speaker: Person | None) -> Draft:
     """arrival / presence / absence / departure at a place."""
     et = effective_event(claim)
     rule_id = f"LOC-{et.upper()}"
     loc = next((l for l in ctx.locations if l.id == claim.location_id), None)
+    cctv = rule_cctv_sighting(claim, ctx, speaker, loc)
+    if cctv is not None and (cctv.status != INSUFFICIENT or loc is None or loc.latitude is None):
+        return cctv
     if loc is None or loc.latitude is None:
         return unverifiable(
             claim,

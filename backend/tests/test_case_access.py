@@ -30,6 +30,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/auth/logout"): None,
     ("GET", "/api/health"): None,
     ("GET", "/api/system/config"): None,
+    ("GET", "/api/statements/languages"): None,
     ("GET", "/api/analysis/defaults"): None,
     ("GET", "/api/cases/categories"): None,
     ("GET", "/api/cases/same-title"): None,  # only names the user's own cases: tested below
@@ -61,6 +62,10 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/video/appearances/{appearance_id}/reviews"): "viewer",
     ("POST", "/api/video/videos/{item_id}/analyse"): "analyst",
     ("POST", "/api/video/jobs/{job_id}/cancel"): "analyst",
+    ("POST", "/api/video/jobs/{job_id}/faces"): "analyst",
+    ("GET", "/api/video/persons/{person_id}/faces"): "viewer",
+    ("POST", "/api/video/persons/{person_id}/faces/review"): "analyst",
+    ("GET", "/api/video/faces/{face_id}/image"): "viewer",
     ("POST", "/api/video/appearances/{appearance_id}/review"): "analyst",
     ("POST", "/api/video/appearances/{appearance_id}/clip"): "analyst",
     ("GET", "/api/video/cases/{case_id}/targets"): "viewer",
@@ -85,6 +90,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/cases/{case_id}/reports"): "viewer",
     ("GET", "/api/statements/{statement_id}"): "viewer",
     ("GET", "/api/statements/{statement_id}/file"): "viewer",
+    ("GET", "/api/statements/{statement_id}/versions"): "viewer",
+    ("POST", "/api/statements/{statement_id}/verify-original"): "viewer",
     ("GET", "/api/evidence/{item_id}"): "viewer",
     ("GET", "/api/evidence/{item_id}/records"): "viewer",
     ("GET", "/api/evidence/{item_id}/file"): "viewer",
@@ -116,6 +123,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases/{case_id}/statements"): "editor",
     ("PATCH", "/api/statements/{statement_id}"): "editor",
     ("POST", "/api/statements/{statement_id}/transcribe"): "editor",
+    ("POST", "/api/statements/{statement_id}/translate"): "editor",
+    ("PATCH", "/api/statements/{statement_id}/translation"): "editor",
     ("PATCH", "/api/claims/{claim_id}"): "editor",
     ("POST", "/api/claims/{claim_id}/review"): "editor",
     ("POST", "/api/statements/{statement_id}/extract-claims"): "editor",
@@ -151,6 +160,8 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/cases/{case_id}/locations"): {"json": {"name": "Gate"}},
     ("POST", "/api/cases/{case_id}/statements"): {"data": {"title": "T", "text": "I was at home at 9 PM."}},
     ("PATCH", "/api/statements/{statement_id}"): {"json": {"title": "Renamed"}},
+    ("POST", "/api/statements/{statement_id}/translate"): {"json": {}},
+    ("PATCH", "/api/statements/{statement_id}/translation"): {"json": {"text": "Reviewed English text.", "reviewed": True}},
     ("PATCH", "/api/claims/{claim_id}"): {"json": {"action": "x"}},
     ("POST", "/api/claims/{claim_id}/review"): {"json": {"decision": "accept"}},
     ("POST", "/api/cases/{case_id}/members"): {"json": {"identifier": "NOBODY-1", "role": "viewer"}},
@@ -216,6 +227,7 @@ def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: 
         else _photo() if (method, path) == ("POST", "/api/persons/{person_id}/photo")
         else _photo("photo") if (method, path) == ("POST", "/api/video/targets/{target_id}/photo")
         else {"json": {"appearance_id": ids["appearance_id"], "status": "confirmed"}} if path.endswith("/reviews") and method == "POST"
+        else {"json": {"appearance_id": ids["appearance_id"], "status": "needs_review"}} if path.endswith("/faces/review")
         else BODIES.get((method, path), {})
     )
     if path.endswith(("/media-link", "/video-events", "/analyse")):  # video routes address the case's video
@@ -270,7 +282,7 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
 def _video_results(case_id: str, video_id: str) -> dict[str, str]:
     """A finished analysis with one appearance, a queued clip and a finished clip, as the video-worker leaves them,
     and a search target with a reference photograph."""
-    from app.models import VideoAppearance, VideoJob, VideoTarget
+    from app.models import VideoAppearance, VideoFace, VideoJob, VideoTarget
     from app.services import storage
 
     with _session() as db:
@@ -293,8 +305,14 @@ def _video_results(case_id: str, video_id: str) -> dict[str, str]:
         db.flush()
         target.reference_path = f"cases/{case_id}/video_targets/{target.id}/reference.jpg"
         storage.save_bytes(b"jpeg", target.reference_path)
+        face = VideoFace(job_id=done.id, appearance_id=a.id, frame_number=50, seconds=2, box=[0, 0, 10, 10], width_px=30, detector_score=0.9,
+                         frontal=0.9, sharpness=50, quality=0.7, model="sface_2021dec", vector=b"\x00" * 512,
+                         crop_path=f"cases/{case_id}/video/{done.id}/faces/00001_1.jpg")
+        storage.save_bytes(b"jpeg", face.crop_path)
+        db.add(face)
         db.commit()
-        return {"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id, "target_id": target.id}
+        return {"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id, "target_id": target.id,
+                "face_id": str(face.id)}
 
 
 def _share(owner: TestClient, case_id: str, badge: str, role: str) -> str:
@@ -351,8 +369,9 @@ def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: s
         if path.endswith(NEEDS_OTHER_STATUS) and ROLES.index(role) >= ROLES.index(needed):
             assert r.status_code == 409, f"{role} {method} {path}: {r.status_code} {r.text}"
         elif ROLES.index(role) >= ROLES.index(needed):
-            # Transcribing a text statement is refused with 422: allowed for the role, not applicable to the file.
-            assert r.status_code < 300 or (path.endswith("transcribe") and r.status_code == 422), f"{role} {method} {path}: {r.status_code} {r.text}"
+            # Transcribing a text statement, or translating without Sarvam configured, is refused with 422:
+            # allowed for the role, not applicable here.
+            assert r.status_code < 300 or (path.endswith(("transcribe", "translate")) and r.status_code == 422), f"{role} {method} {path}: {r.status_code} {r.text}"
         else:
             assert r.status_code == 403, f"{role} {method} {path}: {r.status_code} {r.text}"
 

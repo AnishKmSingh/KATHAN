@@ -22,7 +22,7 @@ class VideoJob(IdMixin, CreatedAtMixin, Base):
 
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
     evidence_item_id: Mapped[str] = mapped_column(ForeignKey("evidence_items.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(20), default="analysis")  # analysis | clip
+    kind: Mapped[str] = mapped_column(String(20), default="analysis")  # analysis | clip | faces
     # queued | running | completed | failed | cancelled
     status: Mapped[str] = mapped_column(String(20), default="queued")
     stage: Mapped[str] = mapped_column(String(40), default="queued")
@@ -220,3 +220,87 @@ class VideoWorkerStatus(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # device, model, library versions
+
+
+# ---- faces ("Find in CCTV" for people registered in the case) --------------------------------
+
+
+class VideoFace(Base):
+    """One of the best faces of a tracked person, found by a face-indexing job.
+
+    A face vector is only compared with the photographs of people registered in the same case.
+    It is never used to name anyone on its own.
+    """
+
+    __tablename__ = "video_faces"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("video_jobs.id", ondelete="CASCADE"), index=True)  # the face-indexing job
+    appearance_id: Mapped[str] = mapped_column(ForeignKey("video_appearances.id", ondelete="CASCADE"), index=True)
+    frame_number: Mapped[int] = mapped_column(Integer)
+    seconds: Mapped[float] = mapped_column(Float)
+    box: Mapped[list[float]] = mapped_column(JSON)  # x1, y1, x2, y2 of the face in the original frame
+    width_px: Mapped[float] = mapped_column(Float)  # face width in the original frame
+    detector_score: Mapped[float] = mapped_column(Float)
+    frontal: Mapped[float] = mapped_column(Float)  # 0..1 from the landmarks
+    sharpness: Mapped[float] = mapped_column(Float)
+    quality: Mapped[float] = mapped_column(Float)  # 0..1: size, frontal, sharpness
+    model: Mapped[str] = mapped_column(String(40))
+    vector: Mapped[bytes] = mapped_column(LargeBinary)  # float32, unit length
+    crop_path: Mapped[str | None] = mapped_column(String(500))
+
+
+class VideoFaceTrack(Base):
+    """What face indexing found for one tracked person: also recorded when no usable face was seen."""
+
+    __tablename__ = "video_face_tracks"
+    __table_args__ = (UniqueConstraint("job_id", "appearance_id", name="uq_video_face_tracks_job_appearance"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("video_jobs.id", ondelete="CASCADE"), index=True)
+    appearance_id: Mapped[str] = mapped_column(ForeignKey("video_appearances.id", ondelete="CASCADE"), index=True)
+    frames_checked: Mapped[int] = mapped_column(Integer)
+    faces_found: Mapped[int] = mapped_column(Integer)  # faces detected, usable or not
+    faces_too_small: Mapped[int] = mapped_column(Integer)  # narrower than the minimum: not used
+    faces_kept: Mapped[int] = mapped_column(Integer)  # usable faces stored (at most the configured number)
+    largest_face_px: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class PersonFaceReference(IdMixin, CreatedAtMixin, Base):
+    """The face found in a case person's profile photograph, for "Find in CCTV" in that case only.
+
+    Made by the video-worker (which has the face models) whenever the photograph is added or
+    replaced; deleted with the photograph or the person.
+    """
+
+    __tablename__ = "person_face_references"
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[str] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), unique=True)
+    photo_sha256: Mapped[str] = mapped_column(String(64))  # the photograph this was made from
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | ready | failed
+    error: Mapped[str | None] = mapped_column(Text)
+    faces_in_photo: Mapped[int | None] = mapped_column(Integer)  # the largest is used
+    face_box: Mapped[list[float] | None] = mapped_column(JSON)
+    face_width_px: Mapped[float | None] = mapped_column(Float)
+    quality: Mapped[float | None] = mapped_column(Float)
+    model: Mapped[str | None] = mapped_column(String(40))
+    vector: Mapped[bytes | None] = mapped_column(LargeBinary)
+    crop_path: Mapped[str | None] = mapped_column(String(500))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VideoFaceReview(IdMixin, Base):
+    """An investigator's decision on whether a tracked person in the video is a case person (Find in CCTV)."""
+
+    __tablename__ = "video_face_reviews"
+    __table_args__ = (UniqueConstraint("person_id", "appearance_id", name="uq_video_face_reviews_person_appearance"),)
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[str] = mapped_column(ForeignKey("persons.id", ondelete="CASCADE"), index=True)
+    appearance_id: Mapped[str] = mapped_column(ForeignKey("video_appearances.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20))  # confirmed | rejected | needs_review
+    note: Mapped[str | None] = mapped_column(Text)
+    score: Mapped[float | None] = mapped_column(Float)  # the face similarity shown when the decision was made
+    reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

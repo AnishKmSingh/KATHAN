@@ -27,6 +27,7 @@ from app.models import (
     ReviewAction,
     Statement,
     User,
+    VideoJob,
 )
 from app.schemas.analysis import CorrelationParams
 from app.services import audit
@@ -42,6 +43,22 @@ def latest_run(db: Session, case_id: str) -> CorrelationRun | None:
 def _review_key(finding: Finding) -> tuple[str, str, str | None]:
     primary = next((l.evidence_record_id for l in finding.evidence_links if l.role == "primary"), None)
     return finding.claim_id, finding.rule_id, primary
+
+
+def _footage(db: Session, case_id: str) -> list:
+    """Analysed CCTV videos with a known recording start: which place and time each one covers."""
+    from datetime import timedelta
+
+    out = []
+    items = db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case_id, EvidenceItem.category == "video", EvidenceItem.is_current,
+                                                  EvidenceItem.approval_status == "approved", EvidenceItem.recording_started_at.is_not(None)))
+    for item in items:
+        job = db.scalar(select(VideoJob).where(VideoJob.evidence_item_id == item.id, VideoJob.kind == "analysis", VideoJob.status == "completed")
+                        .order_by(VideoJob.created_at.desc()).limit(1))
+        duration = (job.video_info or {}).get("duration_seconds") if job else None
+        if duration:
+            out.append((item.camera_location, item.recording_started_at, item.recording_started_at + timedelta(seconds=float(duration)), item.evidence_code))
+    return out
 
 
 def run_correlation(db: Session, case: Case, params: CorrelationParams, user: User | None) -> CorrelationRun:
@@ -72,6 +89,7 @@ def run_correlation(db: Session, case: Case, params: CorrelationParams, user: Us
         locations=list(db.scalars(select(Location).where(Location.case_id == case.id))),
         records=records,
         items={i.id: i for i in db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.is_current))},
+        footage=_footage(db, case.id),
     )
 
     previous = latest_run(db, case.id)

@@ -19,11 +19,11 @@ from app.core.timeutil import get_zone
 from app.db.base import utcnow
 from app.models import Case, Claim, Location, Person, Statement, User
 from app.schemas.statements import ClaimReview, ClaimUpdate, StatementUpdate
-from app.services import access, audit, storage
+from app.services import access, audit, statement_language, storage
 
 TEXT_EXT = {"txt"}
 PDF_EXT = {"pdf"}
-AUDIO_EXT = {"mp3", "wav", "m4a", "ogg", "flac", "aac", "mpga", "mpeg"}
+AUDIO_EXT = {"mp3", "wav", "m4a", "ogg", "flac", "aac", "mpga", "mpeg", "opus", "amr"}
 VIDEO_EXT = {"mp4", "webm", "mov", "mkv"}
 STATEMENT_EXT = TEXT_EXT | PDF_EXT | AUDIO_EXT | VIDEO_EXT
 
@@ -101,7 +101,7 @@ def create_statement(
             "Use a short title, and put the statement itself in the text box or uploaded file."
         )
     if language and len(language) > 20:
-        raise ValidationFailed("Language must be a short code such as 'en' or 'hi'.")
+        raise ValidationFailed("Language must be a short code such as 'en', 'hi' or 'ml-IN'.")
     statement_date = _check_dates(statement_date, reference_date)
     statement = Statement(
         case_id=case.id,
@@ -138,12 +138,16 @@ def create_statement(
             statement.text_status = "extracted" if statement.text else "failed"
             if not statement.text:
                 statement.extraction_error = "No text layer found in the PDF (scanned image?). Enter the text manually."
+
         else:
             statement.source_type = "audio" if stored.extension in AUDIO_EXT else "video"
-            _run_transcription(statement, language)
+            if get_settings().stt_active_provider != "sarvam":
+                _run_transcription(statement, language)
 
+    background = statement_language.prepare_new(statement, language)
     db.add(statement)
     db.flush()
+    statement_language.after_text_saved(db, statement, user)
     audit.record(
         db,
         action="statement.added",
@@ -157,9 +161,13 @@ def create_statement(
             "original_filename": statement.original_filename,
             "sha256": statement.sha256,
             "transcription_status": statement.transcription_status,
+            "language": statement.language,
+            "language_source": statement.language_source,
         },
     )
     db.commit()
+    if background:
+        statement_language.spawn(statement.id)
     db.refresh(statement)
     return statement
 
@@ -200,6 +208,8 @@ def retry_transcription(db: Session, statement: Statement, user: User) -> Statem
     if statement.text:
         # Never replace text an investigator may have corrected, or that claims already quote.
         raise ValidationFailed("This recording already has a transcript. Use Review text to correct it.")
+    if get_settings().stt_active_provider == "sarvam":
+        return statement_language.request_transcription(db, statement, user)
     _run_transcription(statement, statement.language)
     audit.record(
         db,
@@ -267,7 +277,11 @@ def update_statement(db: Session, statement: Statement, data: StatementUpdate, u
     for k in _AUDITED_FIELDS:
         if k in changes and k not in corrected:
             changes.pop(k)
+    old_text = statement.text
+    reviewed_now = bool(changes.get("text_reviewed")) and not statement.text_reviewed
     if "text" in changes and changes["text"] is not None and changes["text"].strip() != statement.text:
+        if statement.transcription_status == "processing" or statement.translation_status == "processing":
+            raise ConflictError("The statement is being transcribed or translated. Wait until it has finished.")
         statement.text = changes.pop("text").strip()
         if statement.text_status in {"pending", "failed"}:
             statement.text_status = "manual"
@@ -278,6 +292,12 @@ def update_statement(db: Session, statement: Statement, data: StatementUpdate, u
     for key, value in changes.items():
         if key != "text":
             setattr(statement, key, value)
+    if "language" in corrected:
+        statement.language_source = "manual" if statement.language else None
+        statement.language_confidence = None
+    translate_now = statement_language.original_updated(
+        db, statement, user, old_text=old_text, text_changed=changes.get("text") == "(edited)", reviewed_now=reviewed_now
+    )
     audit.record(
         db,
         action="statement.updated",
@@ -289,6 +309,8 @@ def update_statement(db: Session, statement: Statement, data: StatementUpdate, u
         details={"changes": corrected} if corrected else None,
     )
     db.commit()
+    if translate_now:
+        statement_language.spawn(statement.id)
     db.refresh(statement)
     return statement
 

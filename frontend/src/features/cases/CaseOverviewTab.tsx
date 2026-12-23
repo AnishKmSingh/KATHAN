@@ -1,4 +1,4 @@
-import { Check, ImagePlus, MapPin, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react'
+import { Check, ImagePlus, MapPin, Pencil, Plus, ScanFace, Trash2, Undo2, X } from 'lucide-react'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -15,6 +15,7 @@ import { PERSON_ROLE, PERSON_ROLES, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { CaseDetail, Person } from '@/types/api'
 import { workflowSteps } from '@/lib/workflow'
+import { FindInCctv } from '@/features/videoIntel/FaceSearch'
 import { CaseRecordsCard } from './CaseRecordsCard'
 import { CaseStatusCard } from './CaseStatusCard'
 import { useCase } from './CaseLayout'
@@ -466,6 +467,7 @@ function LocationDialog({ c, onSaved }: { c: CaseDetail; onSaved: () => void }) 
 export function CaseOverviewTab() {
   const { caseData: c, reloadCase } = useCase()
   const canEdit = atLeast(c, 'editor')
+  const [cctvPerson, setCctvPerson] = useState<Person | null>(null)
   const removePerson = async (p: Person) => {
     if (!window.confirm(`Remove ${p.name} from this case?`)) return
     try {
@@ -530,6 +532,9 @@ export function CaseOverviewTab() {
                     </p>
                     {p.notes && <p className="mt-1 text-xs text-ink-2">{p.notes}</p>}
                   </div>
+                  <Button size="sm" variant="secondary" onClick={() => setCctvPerson(p)} title="Possible moments this person appears in the case's videos">
+                    <ScanFace /> Find in CCTV
+                  </Button>
                   {canEdit && (
                     <>
                       <PersonDialog caseId={c.id} person={p} onSaved={reloadCase} trigger={<Button size="icon-sm" variant="ghost" aria-label={`Edit ${p.name}`}><Pencil /></Button>} />
@@ -542,6 +547,7 @@ export function CaseOverviewTab() {
               ))}
               {c.persons.length === 0 && <li className="px-4 py-6 text-center text-[13px] text-muted">No persons added yet.</li>}
             </ul>
+            {cctvPerson && <FindInCctv person={cctvPerson} tz={c.timezone} canReview={atLeast(c, 'analyst')} onClose={() => setCctvPerson(null)} />}
           </Card>
 
           <Card>

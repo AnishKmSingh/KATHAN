@@ -32,7 +32,7 @@ from app.schemas.cases import (
     PersonUpdate,
     case_status_label,
 )
-from app.services import access, audit, passwords, storage
+from app.services import access, audit, passwords, storage, video_faces
 from app.services.evidence import current_records
 
 
@@ -401,10 +401,12 @@ def delete_person(db: Session, person: Person, user: User) -> None:
         entity_id=person.id,
     )
     photo = person.photo_path
+    face = video_faces.photo_removed(db, person, delete=False)  # its face reference (Find in CCTV) goes with the person
     db.delete(person)
     db.commit()
-    if photo:
-        storage.delete_file(photo)
+    for path in (photo, face):
+        if path:
+            storage.delete_file(path)
 
 
 # ---- locations -------------------------------------------------------------

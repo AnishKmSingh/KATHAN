@@ -7,6 +7,9 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import DB, CurrentUser
 from app.schemas.video import (
+    FaceReviewRequest,
+    FaceReviewResult,
+    FaceSearchOut,
     AppearanceOut,
     AppearancePage,
     ClipRequest,
@@ -26,6 +29,7 @@ from app.schemas.video import (
     WorkerStatus,
 )
 from app.services import video as svc
+from app.services import video_faces as faces
 from app.services import video_targets as targets
 
 router = APIRouter(prefix="/video", tags=["ai video intelligence"])
@@ -56,6 +60,12 @@ def job(job_id: str, db: DB, user: CurrentUser) -> JobOut:
 @router.post("/jobs/{job_id}/cancel", response_model=JobOut)
 def cancel(job_id: str, db: DB, user: CurrentUser) -> JobOut:
     return svc.job_out(db, svc.cancel(db, user, job_id))
+
+
+@router.post("/jobs/{job_id}/faces", response_model=JobOut, status_code=201)
+def index_faces(job_id: str, db: DB, user: CurrentUser) -> JobOut:
+    """Queue face indexing (Find in CCTV) of a completed analysis; new analyses queue it automatically."""
+    return svc.job_out(db, faces.start_face_index(db, user, job_id))
 
 
 @router.get("/jobs/{job_id}/appearances", response_model=AppearancePage)
@@ -193,3 +203,22 @@ def review_target_match(target_id: str, data: TargetReviewRequest, db: DB, user:
 def plate_search(case_id: str, data: PlateSearchRequest, db: DB, user: CurrentUser) -> PlateSearchResults:
     """Find a registration number in the plates read in a case's analysed videos."""
     return targets.plate_search(db, user, case_id, data)
+
+
+# ---- Find in CCTV (faces of the case's own people) ------------------------------------------------
+
+
+@router.get("/persons/{person_id}/faces", response_model=FaceSearchOut)
+def find_in_cctv(person_id: str, db: DB, user: CurrentUser) -> dict:
+    """Possible moments this case person appears in the case's videos, ranked by face similarity. Never an identification."""
+    return faces.search_person(db, user, person_id)
+
+
+@router.post("/persons/{person_id}/faces/review", response_model=FaceReviewResult)
+def review_face_moment(person_id: str, data: FaceReviewRequest, db: DB, user: CurrentUser) -> dict:
+    return faces.review_moment(db, user, person_id, data.appearance_id, data.status, data.note, data.score)
+
+
+@router.get("/faces/{face_id}/image")
+def face_image(face_id: str, db: DB, user: CurrentUser) -> FileResponse:
+    return FileResponse(faces.face_image(db, user, face_id), media_type="image/jpeg", headers=_PRIVATE)

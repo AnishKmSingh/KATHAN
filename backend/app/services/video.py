@@ -70,7 +70,7 @@ def worker_status(db: Session) -> WorkerStatus:
 
 def _progress(job: VideoJob) -> tuple[float | None, float | None]:
     """Percentage of frames read, and the remaining detection time, both from measured values only."""
-    if job.status != "running" or job.stage != "detecting" or not job.frames_total:
+    if job.status != "running" or job.stage not in ("detecting", "finding_faces") or not job.frames_total:
         return None, None
     percent = round(min(100.0, 100 * job.frames_read / job.frames_total), 1)
     started = job.stats.get("detect_started_at") if job.stats else None

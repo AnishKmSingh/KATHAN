@@ -1,6 +1,6 @@
 import { Cctv, Crosshair, Film, Info, Play, RotateCcw, Settings2, Upload, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingBlock, Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -352,7 +352,7 @@ function SearchPanel({
             )}
           >
             <m.icon className="size-4" /> {m.label}
-            {!m.available && <span className={cn('rounded px-1 text-[10px] uppercase', mode === m.id ? 'bg-white/20' : 'bg-subtle')}>Next stage</span>}
+            {!m.available && !m.onPersonCard && <span className={cn('rounded px-1 text-[10px] uppercase', mode === m.id ? 'bg-white/20' : 'bg-subtle')}>Next stage</span>}
           </button>
         ))}
       </div>
@@ -363,8 +363,9 @@ function SearchPanel({
         <div className="flex gap-3 rounded-lg border border-line bg-canvas p-4 text-[13px] text-ink-2">
           <Info className="mt-0.5 size-4 shrink-0 text-brand" />
           <div>
-            <p className="font-medium text-ink">{modeInfo.label} search is not available yet</p>
+            <p className="font-medium text-ink">{modeInfo.onPersonCard ? 'Face search by reference photo' : `${modeInfo.label} search is not available yet`}</p>
             <p className="mt-1 text-muted">{modeInfo.note}</p>
+            {modeInfo.onPersonCard && <Link to={`/cases/${caseId}/overview`} className="mt-2 inline-block font-medium text-brand hover:underline">Open the case overview</Link>}
           </div>
         </div>
       ) : (

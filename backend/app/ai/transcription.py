@@ -31,11 +31,12 @@ class TranscriptionResult:
     language: str | None
     segments: list[dict[str, Any]] = field(default_factory=list)
     provider: str = ""
+    language_probability: float | None = None
 
 
 def transcribe(path: Path, language: str | None = None) -> TranscriptionResult:
     settings = get_settings()
-    if not settings.stt_configured:
+    if not settings.openai_stt_configured:
         raise ServiceUnavailable("No speech-to-text provider is configured (set STT_PROVIDER and OPENAI_API_KEY).")
     ext = path.suffix.lower().lstrip(".")
     if ext not in OPENAI_FORMATS:

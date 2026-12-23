@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, CreatedAtMixin, IdMixin, utcnow
@@ -45,9 +45,51 @@ class Statement(IdMixin, CreatedAtMixin, Base):
     is_synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
+    # ---- language and English translation (Indian-language statements) ----
+    language_source: Mapped[str | None] = mapped_column(String(20))  # manual | detected
+    language_confidence: Mapped[float | None] = mapped_column(Float)  # speech-to-text's own probability, if given
+    stt_job_id: Mapped[str | None] = mapped_column(String(64))  # Sarvam Batch API job of a long recording
+    transcribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    text_reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    text_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # English version. Machine translations stay labelled as such until an investigator reviews them.
+    translation_text: Mapped[str] = mapped_column(Text, default="")
+    # not_applicable | not_needed | needs_language | pending | processing | completed | failed | unavailable
+    translation_status: Mapped[str] = mapped_column(String(20), default="not_applicable")
+    translation_provider: Mapped[str | None] = mapped_column(String(60))
+    translation_error: Mapped[str | None] = mapped_column(Text)
+    translated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    translation_source_sha256: Mapped[str | None] = mapped_column(String(64))  # SHA-256 of the original text translated
+    translation_reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
+    translation_reviewed_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    translation_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     claims: Mapped[list["Claim"]] = relationship(
         back_populates="statement", cascade="all, delete-orphan", order_by="Claim.sequence"
     )
+
+
+class StatementVersion(IdMixin, CreatedAtMixin, Base):
+    """One saved version of a statement's original-language text or its English translation.
+
+    Versions are only ever added: the machine output, every investigator correction and every review stay readable."""
+
+    __tablename__ = "statement_versions"
+    __table_args__ = (UniqueConstraint("statement_id", "kind", "version", name="uq_statement_versions_number"),)
+
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), index=True)
+    statement_id: Mapped[str] = mapped_column(ForeignKey("statements.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # original | translation
+    version: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    text_sha256: Mapped[str] = mapped_column(String(64))
+    language: Mapped[str | None] = mapped_column(String(20))
+    # machine:<provider> | extracted:<txt|pdf> | typed | investigator
+    origin: Mapped[str] = mapped_column(String(80))
+    reviewed: Mapped[bool] = mapped_column(Boolean, default=False)  # saved as the investigator-reviewed version
+    source_sha256: Mapped[str | None] = mapped_column(String(64))  # translations: SHA-256 of the original text used
+    note: Mapped[str | None] = mapped_column(String(500))
+    created_by_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class Claim(IdMixin, CreatedAtMixin, Base):

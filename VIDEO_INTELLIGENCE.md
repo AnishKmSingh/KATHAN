@@ -343,3 +343,118 @@ even above 0.85, most pairs were different vehicles (car parks are full of simil
 different when it turns or moves into shade). It is weakest when the reference was taken at a very different
 moment (the "≥ 30 s apart" column). The high/medium bands were set from this table. A registration match, when
 the plate is legible, is much stronger evidence, but it has only been tested on photographs (see the limitations above).
+
+---
+
+## 6. Find in CCTV: faces of people registered in the case
+
+**Possible match only. Requires investigator confirmation.** KATHAN never names anyone on its own. A face is
+only ever compared with the profile photographs of the people registered in **the same case**, never with
+anyone else, and never with a gallery built from the video.
+
+### Stage 1: face indexing (done)
+
+* When an analysis completes, the worker queues a **face-indexing job** for it (job kind `faces`). It does
+  not run detection again: it uses the person boxes the analysis stored.
+* For each tracked person it checks about **2 frames per second** (`VIDEO_FACE_FPS`): per half-second slot
+  of the track, the analysed frame closest to the slot's time.
+* In each check it looks for a face (**YuNet**) in the upper part of the person's box, enlarged up to 4× so
+  small CCTV faces can be found. Only a face whose centre lies inside that person's own box is used (not a
+  neighbour's face at the edge).
+* Faces narrower than **24 px** in the original frame (`VIDEO_FACE_MIN_PX`) are **counted but not used**:
+  too few real pixels to compare honestly. Results will say so.
+* Usable faces are aligned and enlarged to 112 × 112 and turned into a vector (**SFace**, 128 numbers).
+  The **5 best faces per track** (`VIDEO_FACES_PER_TRACK`) are kept, ranked by a quality score: size
+  (45 %), how frontal the face is from its landmarks (35 %), sharpness (20 %).
+* For every tracked person a summary is stored, also when **no usable face** was seen (frames checked,
+  faces found, faces too small, largest face). Those tracks will be listed as "no usable face", never guessed.
+* The original video's SHA-256 is checked before and after, like every other job. A face job that fails or
+  is cancelled keeps nothing; the analysis it belongs to is never changed.
+* **Profile photographs**: when a case person's photograph is added or replaced, the worker finds the face
+  in it (the largest, if there are several) and makes its vector. If there is no face, or it is narrower
+  than 24 px, the reference is marked failed with the reason. Removing the photograph or the person removes
+  the reference and its face image.
+* Older analyses: `POST /api/video/jobs/{analysis_id}/faces` (analyst or above) indexes their faces.
+* Audit log: `video.faces_requested` (by an investigator, or automatically after an analysis),
+  `video.faces_completed` / `failed` / `cancelled` (with counts and the original-unchanged check), and
+  `person.face_reference_processed` for each photograph. Face vectors are never written to the audit log.
+* Face images are stored with the case's files and are only served to case members.
+
+### Stage 2: Find in CCTV and investigator review (done)
+
+* Case → Overview → People → **Find in CCTV** on a person (every case member; reviewing needs Analyst or higher).
+* Only that person's photograph is compared, and only with this case's approved videos. Each tracked person
+  scores the **highest** similarity of its kept faces. All are listed, best first: at or above 0.363 =
+  "Possible match", below = "Weak" (shown, not hidden). Tracks with no usable face are listed separately.
+* Each moment: face crop, score, video time and clock time (recording start + offset), camera, faces used,
+  **Play at this moment** (the original video, 2 s before the face), **Confirm / Reject / Requires review**
+  with a note. "Possible match only. Requires investigator confirmation." is always shown.
+* Audit log: `video.face_search` (every search) and `video.face_reviewed` (before, after, note, score).
+
+### Stage 3: confirmed sightings as evidence, and the correlation rule (done)
+
+* Every confirmation (or its withdrawal) writes the case's **"Investigator-confirmed CCTV sightings"** CSV
+  as a new version of one evidence item (CCTV metadata, own SHA-256, Chain of Custody). Each row: clock time
+  from–to, camera ID and location, person (linked to the case person), video file and offsets, who confirmed
+  it and when, the note and the score. A confirmation needs the video's recording start time.
+* The correlation engine compares a person's claims about a place with their confirmed sightings, when the
+  video's **camera location** names a **reference location** (its name or a keyword; no coordinates needed):
+
+  | Claim | Confirmed sighting at that place | Result |
+  |---|---|---|
+  | departure at T | ends more than 60 s after T | potential contradiction |
+  | departure at T | only before T | consistent |
+  | absence during a period | overlaps the period (by more than 60 s) | potential contradiction |
+  | arrival / presence | within the claim's time window | consistent |
+  | arrival / presence / departure / absence | none, while analysed footage of the place covers the claimed time | insufficient evidence: "not seen on this camera; this does not show where the person was" |
+
+  The 60 s allowance covers the camera clock. A finding never says more than "potential" and always lists
+  that a confirmed sighting is an investigator's decision, not an automatic identification.
+
+### Models (all local, CPU)
+
+| Part | Used | Licence |
+|---|---|---|
+| Face detection | **YuNet** `face_detection_yunet_2023mar.onnx` (OpenCV Zoo, 0.2 MB) | MIT |
+| Face vectors | **SFace** `face_recognition_sface_2021dec.onnx` (OpenCV Zoo, 37 MB), cosine similarity | Apache-2.0 |
+
+Both run in OpenCV (already in the video-worker). They download once, from the OpenCV Zoo on GitHub, to
+`video_models/faces/` (not in Git), and are only used if their SHA-256 matches the official files:
+
+```bash
+docker compose run --rm --no-deps video-worker python -m app.video.models faces
+```
+
+The threshold for "same person" published with SFace is a cosine similarity of **0.363**
+(`VIDEO_FACE_THRESHOLD`); results below it will be shown as **weak**, not hidden. ArcFace / InsightFace
+weights were not used: their licence does not allow commercial use.
+
+### Settings (optional, in `.env`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VIDEO_FACES` | `true` | Index faces after each analysis; `false` turns face search off |
+| `VIDEO_FACE_FPS` | `2` | Checks per second of each tracked person |
+| `VIDEO_FACE_MIN_PX` | `24` | Narrower faces (original pixels) are counted, not used |
+| `VIDEO_FACES_PER_TRACK` | `5` | Best faces kept per tracked person |
+| `VIDEO_FACE_THRESHOLD` | `0.363` | SFace's published threshold; below it a result is "weak" |
+
+### Stage 1 measured on 23 Dec 2026 (MacBook Air M5, Docker, CPU only)
+
+Demo video: MEVA camera G508, 15 min 0 s, 1920 × 1072, 30 fps (real MEVA footage, fictional case for
+demonstration; Multiview Extended Video with Activities (MEVA) dataset, Kitware Inc. and IARPA, CC-BY-4.0).
+Run end to end in a separate test database with temporary storage.
+
+| Step | Result |
+|---|---|
+| Analysis (stage 1 detection and tracking, default settings) | 8 min 4 s; 39 tracked people |
+| Face indexing | **89 s for 15 min of video = 5.9 s per minute of video** (165 CPU-seconds, 10 cores) |
+| Frames read for faces / person boxes checked | 1,591 / 3,715 |
+| Faces found / of them narrower than 24 px | 2,775 / 23 |
+| Tracked people with at least one usable face | 34 of 39 (5 listed as "no usable face") |
+| Faces kept (at most 5 per person) | 144; width 26–184 px, median 43 px |
+| Profile photographs | all 4 gave a face reference (faces 28, 32, 42 and 46 px wide) |
+| Original video | unchanged (SHA-256 checked before and after both jobs) |
+
+How well faces are matched (recall, false matches, by face size, both photographs of one person) is
+measured in stage 4, against the hand-checked ground truth of the demo case.

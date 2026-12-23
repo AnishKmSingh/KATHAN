@@ -6,6 +6,7 @@ import {
   FileSearch,
   Info,
   Link2,
+  Play,
   Quote,
   Scale,
   ShieldAlert,
@@ -26,9 +27,10 @@ import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/menu'
 import { Badge, Card, Textarea } from '@/components/ui/primitives'
 import { ClaimTime } from '@/features/claims/ClaimsTab'
-import { RecordSheet, RecordSummary } from '@/features/evidence/components'
+import { EvidenceSheet, RecordSheet, RecordSummary } from '@/features/evidence/components'
 import { api, errorMessage } from '@/lib/api'
 import { formatDateTime, humanizeSeconds } from '@/lib/format'
+import { lastSeenStart } from '@/lib/videoIntel'
 import { CATEGORY_LABEL, EVENT_TYPE_LABEL, FINDING_STATUS } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { Finding } from '@/types/api'
@@ -65,6 +67,9 @@ function SectionLabel({ icon: Icon, children }: { icon: typeof Info; children: R
 export function FindingView({ finding: f, canReview, onChanged }: { finding: Finding; canReview: boolean; onChanged: (f: Finding) => void }) {
   const tz = f.case_timezone
   const [recordId, setRecordId] = useState<string | null>(null)
+  const [playAt, setPlayAt] = useState<number | null>(null)
+  const moment = f.matching_attributes.find((a) => a.video_moment)?.video_moment
+  const lastSeenAt = lastSeenStart(moment)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const primary = f.evidence.find((e) => e.role === 'primary')
@@ -205,6 +210,22 @@ export function FindingView({ finding: f, canReview, onChanged }: { finding: Fin
               <Button size="sm" variant="secondary" onClick={() => setRecordId(primary.record.id)}>
                 <ExternalLink /> Inspect original record
               </Button>
+              {moment && (
+                <div className="space-y-1.5 rounded-md border border-brand/30 bg-brand-soft/40 px-3 py-2.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button size="sm" onClick={() => setPlayAt(moment.play_from_seconds)}>
+                      <Play /> Play from {moment.play_from_label}
+                    </Button>
+                    {lastSeenAt !== null && moment.last_seen_label && (
+                      <Button size="sm" variant="secondary" onClick={() => setPlayAt(lastSeenAt)} title="Opens 5 seconds before the person is last seen in this sighting">
+                        <Play /> Last seen {moment.last_seen_label}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-ink-2">{moment.summary}</p>
+                  <p className="text-xs text-muted">A confirmed sighting is an investigator's review of a possible face match, not an automatic identification.</p>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
@@ -360,6 +381,9 @@ export function FindingView({ finding: f, canReview, onChanged }: { finding: Fin
       </Card>
 
       <RecordSheet recordId={recordId} tz={tz} onClose={() => setRecordId(null)} />
+      {moment && playAt !== null && (
+        <EvidenceSheet key={`${moment.evidence_item_id}@${playAt}`} itemId={moment.evidence_item_id} startAt={playAt} tz={tz} onClose={() => setPlayAt(null)} />
+      )}
     </div>
   )
 }

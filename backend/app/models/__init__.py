@@ -4,12 +4,16 @@ from app.models.analysis import CorrelationRun, Finding, FindingEvidence, Review
 from app.models.audit import AuditLog, Report
 from app.models.case import Case, CaseMember, Location, Person
 from app.models.evidence import EvidenceItem, EvidenceNotification, EvidenceRecord
-from app.models.statement import Claim, Statement
+from app.models.statement import Claim, Statement, StatementVersion
 from app.models.user import OtpChallenge, RevokedSession, User
 from app.models.video import (
+    PersonFaceReference,
     VideoAppearance,
     VideoDetection,
     VideoEmbedding,
+    VideoFace,
+    VideoFaceReview,
+    VideoFaceTrack,
     VideoJob,
     VideoPlateRead,
     VideoTarget,
@@ -35,10 +39,15 @@ __all__ = [
     "ReviewAction",
     "RevokedSession",
     "Statement",
+    "StatementVersion",
     "User",
+    "PersonFaceReference",
     "VideoAppearance",
     "VideoDetection",
     "VideoEmbedding",
+    "VideoFace",
+    "VideoFaceReview",
+    "VideoFaceTrack",
     "VideoJob",
     "VideoPlateRead",
     "VideoTarget",

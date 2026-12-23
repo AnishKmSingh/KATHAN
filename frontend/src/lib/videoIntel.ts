@@ -2,13 +2,13 @@ import { Bike, Box, Bus, Car, CarFront, RectangleHorizontal, ScanFace, Shapes, T
 import type { PlateStatus, TargetKind, TargetMatch, TargetReviewStatus, VideoDetection, VideoJob, VideoReviewStatus } from '@/types/api'
 
 /** Ways to search one analysed video. Face and object search are later stages and say so honestly. */
-export const SEARCH_MODES: { id: string; label: string; icon: LucideIcon; available: boolean; note?: string }[] = [
+export const SEARCH_MODES: { id: string; label: string; icon: LucideIcon; available: boolean; note?: string; onPersonCard?: boolean }[] = [
   { id: 'person', label: 'Person', icon: UserRound, available: true },
   { id: 'vehicle', label: 'Vehicle', icon: CarFront, available: true },
   { id: 'plate', label: 'Registration number', icon: RectangleHorizontal, available: true },
   {
-    id: 'face', label: 'Reference face', icon: ScanFace, available: false,
-    note: 'Search by an authorised reference photograph of a person (OpenCV YuNet + SFace) is the next stage. Until then nobody is identified by their face.',
+    id: 'face', label: 'Reference face', icon: ScanFace, available: false, onPersonCard: true,
+    note: 'Face search by reference photo is on each person\'s card: Case → Overview → People → Find in CCTV',
   },
   {
     id: 'object', label: 'Object', icon: Shapes, available: false,
@@ -168,4 +168,12 @@ export const VEHICLE_COLOURS = ['white', 'silver/grey', 'black/dark', 'red', 'or
 /** Order of a match list as the investigator reads it: confirmed first, then undecided, rejected last. */
 export function reviewRank(m: Pick<TargetMatch, 'review'>): number {
   return m.review?.status === 'confirmed' ? 0 : m.review?.status === 'rejected' ? 2 : 1
+}
+
+export const LAST_SEEN_LEAD = 5 // seconds shown before the person is last seen, so the investigator sees them leave
+
+/** Where "Last seen" opens the video: a few seconds before the last sighting, never before the start; null if unknown. */
+export function lastSeenStart(moment: { last_seen_seconds?: number | null } | null | undefined): number | null {
+  const at = moment?.last_seen_seconds
+  return typeof at === 'number' && Number.isFinite(at) ? Math.max(0, at - LAST_SEEN_LEAD) : null
 }

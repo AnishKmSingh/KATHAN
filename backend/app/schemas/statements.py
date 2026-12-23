@@ -106,6 +106,9 @@ class StatementSummary(ORMModel):
     is_synthetic: bool
     created_at: datetime
     claim_count: int = 0
+    language_source: str | None = None
+    translation_status: str = "not_applicable"
+    translation_reviewed: bool = False
 
 
 class StatementDetail(StatementSummary):
@@ -115,6 +118,62 @@ class StatementDetail(StatementSummary):
     transcript_segments: list[dict[str, Any]]
     extraction_error: str | None
     claims: list[ClaimOut]
+    language_name: str | None = None
+    language_confidence: float | None = None
+    transcribed_at: datetime | None = None
+    text_reviewed_at: datetime | None = None
+    text_reviewed_by: str | None = None
+    translation_text: str = ""
+    translation_provider: str | None = None
+    translation_error: str | None = None
+    translated_at: datetime | None = None
+    translation_label: str | None = None  # e.g. "AI-generated translation – Pending Investigator Review"
+    translation_outdated: bool = False  # the original text changed after it was translated
+    translation_reviewed_at: datetime | None = None
+    translation_reviewed_by: str | None = None
+    processing: bool = False  # transcription or translation is running; poll the statement
+    text_warning: str | None = None  # e.g. a PDF whose Indian-script text was extracted in display order
+
+
+class TranslationReview(BaseModel):
+    """Save a corrected English translation and/or mark it as reviewed by the investigator."""
+
+    text: str | None = Field(default=None, max_length=200_000)
+    reviewed: bool = True
+    note: str | None = Field(default=None, max_length=500)
+
+
+class TranslateRequest(BaseModel):
+    language: str | None = Field(default=None, max_length=20)  # choose the source language; empty = the statement's
+    replace_reviewed: bool = False  # confirm replacing an investigator-reviewed translation
+
+
+class StatementVersionOut(ORMModel):
+    id: str
+    kind: str
+    version: int
+    text: str
+    text_sha256: str
+    language: str | None
+    origin: str
+    reviewed: bool
+    source_sha256: str | None
+    note: str | None
+    created_at: datetime
+    created_by_id: str | None
+    created_by: str | None = None
+
+
+class LanguageOption(BaseModel):
+    code: str
+    name: str
+
+
+class IntegrityResult(BaseModel):
+    result: str  # intact | changed | missing
+    recorded_sha256: str | None
+    current_sha256: str | None
+    checked_at: datetime
 
 
 class ExtractionResult(BaseModel):

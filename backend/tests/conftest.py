@@ -17,6 +17,7 @@ os.environ["STORAGE_DIR"] = _TMP
 os.environ["SECRET_KEY"] = secrets.token_hex(32)
 os.environ["LLM_PROVIDER"] = "none"
 os.environ["STT_PROVIDER"] = "none"
+os.environ["SARVAM_API_KEY"] = ""  # tests never call Sarvam, even when the real key is in the environment
 os.environ["SMTP_HOST"] = ""  # tests never send real email
 
 from sqlalchemy import create_engine, text  # noqa: E402
