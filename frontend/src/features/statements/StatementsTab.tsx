@@ -25,6 +25,7 @@ import { EVENT_TYPE_LABEL, personRoleLabel } from '@/lib/labels'
 import { cn } from '@/lib/utils'
 import type { ExtractionResult, StatementDetail, StatementSummary, SystemConfig } from '@/types/api'
 import { languageLabel, useLanguages } from '@/lib/statementLanguage'
+import { ClothingCard } from './Clothing'
 import { HistoryDialog, LanguageOptions, OriginalDocumentLink, OriginalPlayer, TranslationBadge, TranslationTab, VerifyOriginalButton } from './StatementLanguage'
 
 const SOURCE_ICON = { text: Type, txt: FileText, pdf: FileText, audio: FileAudio, video: FileVideo }
@@ -637,6 +638,8 @@ function StatementPanel({ id, onChanged }: { id: string; onChanged: () => void }
           />
         </div>
       </Card>
+
+      <ClothingCard key={st.id} st={st} c={c} canEdit={canEdit} />
 
       <Card>
         <CardHeader

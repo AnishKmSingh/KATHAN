@@ -4,6 +4,7 @@ import { formatDateTime, humanizeSeconds } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { ANALYSIS_STAGES, clock, duration, LABEL_NAME, ordinal, percent, PLATE_STATUS, plateDisplay, REVIEW, stageState } from '@/lib/videoIntel'
 import type { VideoAppearance, VideoItem, VideoJob, VideoReviewStatus, VideoWorker } from '@/types/api'
+import { PlateEvidencePanel } from './PlateEvidence'
 import { useAuthImage } from './useAuthImage'
 
 export function AppearanceImage({ appearance, kind = 'crop', className }: { appearance: VideoAppearance; kind?: 'crop' | 'frame' | 'plate'; className?: string }) {
@@ -36,8 +37,17 @@ export function PlateInfo({ a, compact = false }: { a: VideoAppearance; compact?
         )}
         <Badge className={cn('text-[10.5px]', s.tone)} title={s.hint}>
           {s.label}
-          {a.plate_text && a.plate_reads ? ` · ${a.plate_support}/${a.plate_reads} frames` : ''}
+          {a.plate_text && a.plate_frames != null
+            ? ` · ${a.plate_frames} frame${a.plate_frames === 1 ? '' : 's'} combined`
+            : a.plate_text && a.plate_reads
+              ? ` · ${a.plate_support}/${a.plate_reads} frames`
+              : ''}
         </Badge>
+        {a.plate_masked && a.plate_masked.includes('?') && (
+          <div className="mt-0.5 font-mono text-[11px] text-warn" title="Characters the frames did not agree on are shown as ?">
+            Agreed so far: {a.plate_masked}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -252,6 +262,7 @@ export function ResultCard({ a, tz, onOpen }: { a: VideoAppearance; tz: string; 
           <ReviewBadge status={a.review_status} />
         </div>
         <PlateInfo a={a} />
+        {a.plate_evidence && a.plate_evidence !== 'insufficient' && <PlateEvidencePanel a={a} />}
         <div className="flex flex-wrap gap-1.5 text-[11.5px]">
           <Badge className="bg-subtle text-ink-2" title="Links detections within this analysis only. It is not an identity.">Track {a.track_id}</Badge>
           {a.colour && <Badge className="bg-subtle text-ink-2" title="Dominant colour of the vehicle's middle, from pixel statistics. Lighting changes how colours look.">Looks {a.colour}</Badge>}

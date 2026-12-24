@@ -188,7 +188,7 @@ def _tracker_for(job: VideoJob):  # noqa: ANN202
 _recognition: dict[str, Any] = {}  # loaded once per worker process: plate reader, embedder
 
 
-def _recogniser():  # noqa: ANN202
+def _recogniser(plate_ocr_frames: int | None = None):  # noqa: ANN202
     from app.video.recognition import DinoEmbedder, PlateReader, Recogniser
 
     models = get_settings().video_models_dir
@@ -196,7 +196,7 @@ def _recogniser():  # noqa: ANN202
         _recognition["plates"] = PlateReader(models)
     if "embedder" not in _recognition:
         _recognition["embedder"] = DinoEmbedder(models)
-    return Recogniser(_recognition["plates"], _recognition["embedder"])
+    return Recogniser(_recognition["plates"], _recognition["embedder"], plate_samples=plate_ocr_frames or get_settings().video_plate_ocr_frames)
 
 
 def _clear_results(db: Session, job: VideoJob) -> None:
@@ -236,7 +236,7 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
     recogniser = None
     if recognition:
         try:
-            recogniser = _recogniser()
+            recogniser = _recogniser(recognition.get("plate_ocr_frames"))
         except Exception as exc:
             log.exception("Recognition models could not be loaded")
             raise JobFailed(
@@ -267,7 +267,10 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
             source, tracker,
             Settings(sample_fps=settings["sample_fps"], gap_seconds=settings["gap_seconds"],
                      samples_per_track=recognition.get("samples_per_track", 0) if recognition else 0,
-                     sample_categories=tuple(recognition.get("categories", ["vehicle"]))),
+                     sample_categories=tuple(recognition.get("categories", ["vehicle"])),
+                     # Jobs queued before moving-vehicle sampling existed keep their old behaviour.
+                     plate_extra_frames=recognition.get("plate_extra_frames", 0) if recognition else 0,
+                     sample_max_side=recognition.get("sample_max_side", 640) if recognition else 640),
             fps_hint=info.get("fps"), frames_total=info.get("frame_count"), on_progress=progress,
             on_segment=on_segment if recogniser else None,
         )
@@ -315,6 +318,13 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
             consensus = [s.recognised.consensus for s in result.segments if s.recognised is not None and s.recognised.consensus]
             job.stats["plates_seen"] = sum(1 for c in consensus if c.reads)  # vehicles on which a plate was found
             job.stats["plates_read"] = sum(1 for c in consensus if c.text)  # ... and read as a registration number
+            evidence = [c.evidence for c in consensus if c.reads]
+            job.stats["plate_evidence"] = {k: evidence.count(k) for k in ("high", "possible", "uncertain", "insufficient")}
+            job.stats["plates_recovered_across_frames"] = sum(1 for c in consensus if c.recovered)
+            runs = [s.recognised.plate_stats for s in result.segments if s.recognised is not None and s.recognised.plate_stats]
+            job.stats["plate_ocr_runs"] = sum(r["ocr_runs"] for r in runs)
+            job.stats["plate_frames_searched"] = sum(r["samples_searched"] for r in runs)
+            job.stats["plate_ocr_stopped_early"] = sum(1 for r in runs if r["stopped_early"])
         db.commit()
 
     if not media.browser_playable(info):
@@ -334,6 +344,7 @@ def run_analysis(job_id: str, beat: Heartbeat) -> None:
 
 
 def _save_recognition(db: Session, job: VideoJob, a: VideoAppearance, r: Any, stem: str) -> None:
+    from app.video import plates
     from app.video.recognition import to_jpeg
 
     a.colour, a.colour_share = r.colour, r.colour_share
@@ -347,11 +358,27 @@ def _save_recognition(db: Session, job: VideoJob, a: VideoAppearance, r: Any, st
     a.plate_reads, a.plate_support, a.plate_corrections = c.reads, c.support, (c.corrections if c.text else None)
     a.plate_confidence = c.confidence if c.text else None
     a.plate_alternatives = c.alternatives or None
+    f = c.fusion
+    a.plate_evidence = c.evidence
+    if f is not None:
+        a.plate_masked = f.masked
+        a.plate_frames, a.plate_frames_with_plate = f.frames, f.frames_with_plate
+        a.plate_agreement = f.agreement if f.positions else None
+        a.plate_characters = [p.as_dict() for p in f.positions] or None
+    a.plate_recovered = c.recovered
+    if r.plate_reads:
+        a.plate_detector_confidence = round(sum(x[2].detector_confidence for x in r.plate_reads) / len(r.plate_reads), 4)
     best = None
-    for seconds, frame, read, parsed in r.plate_reads:
+    for i, (seconds, frame, read, parsed) in enumerate(r.plate_reads):
+        crop_rel = f"{stem}_plate_{i:02d}.jpg"
+        storage.save_bytes(to_jpeg(read.crop), crop_rel)
+        used = bool(parsed and f is not None and f.layout and plates.layout(parsed.text) == f.layout)
         db.add(VideoPlateRead(job_id=job.id, appearance_id=a.id, frame_number=frame, seconds=seconds, raw=read.raw[:120],
                               text=parsed.text if parsed else None, corrections=parsed.corrections if parsed else None,
-                              ocr_confidence=read.ocr_confidence, detector_confidence=read.detector_confidence))
+                              ocr_confidence=read.ocr_confidence, detector_confidence=read.detector_confidence,
+                              sharpness=getattr(read, "sharpness", None), contrast=getattr(read, "contrast", None),
+                              quality=getattr(read, "quality", None), variant=getattr(read, "variant", None),
+                              used=used, crop_path=crop_rel))
         # The plate image shown to the investigator: the most confident read of the agreed number
         # (or, with no agreed number, the most confident plate the detector found).
         agrees = parsed is not None and parsed.text == c.text

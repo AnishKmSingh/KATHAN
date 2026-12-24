@@ -6,13 +6,17 @@ The stand-in's answers are clearly test data; the real API is tested separately 
 
 import hashlib
 import io
+import shutil
+import subprocess
 import wave
+from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.ai.sarvam import prepare_audio as _REAL_PREPARE
 from tests.test_workflow import _create_case
 
 MALAYALAM = "ഞാൻ രാത്രി പതിനൊന്ന് മണിക്ക് വീട്ടിലെത്തി."
@@ -31,6 +35,22 @@ class FakeSarvam:
         self.too_long = False
         self.uploaded: bytes | None = None
         self.states = ["Running", "Completed"]
+        self.duration = 10.0  # length the stand-in audio extraction reports for non-WAV files
+        self.no_audio = False
+        self.prepared: list[Path] = []
+
+    def prepare_audio(self, source: Path, workdir: Path):  # noqa: ANN201
+        """Stand-in for the ffmpeg step: copies the bytes (so tests can compare them) and reports a length."""
+        from app.ai import sarvam as client
+
+        if self.no_audio:
+            raise client.SarvamError("This file has no audio track, so there is nothing to transcribe.")
+        out = workdir / "statement_audio.wav"
+        out.write_bytes(source.read_bytes())
+        self.prepared.append(out)
+        seconds = _wav_seconds(source.read_bytes())
+        return client.PreparedAudio(path=out, seconds=seconds if seconds is not None else self.duration,
+                                    sha256=hashlib.sha256(out.read_bytes()).hexdigest(), settings="test stand-in")
 
     def _answer(self, method: str, url: str, status: int, body: dict) -> httpx.Response:
         return httpx.Response(status, json=body, request=httpx.Request(method, url))
@@ -97,9 +117,18 @@ def sarvam(monkeypatch: pytest.MonkeyPatch) -> FakeSarvam:
     monkeypatch.setattr(client.httpx, "put", fake.put)
     monkeypatch.setattr(client.httpx, "get", fake.get)
     monkeypatch.setattr(client.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(client, "prepare_audio", fake.prepare_audio)
     monkeypatch.setattr(get_settings(), "sarvam_api_key", SecretStr("sarvam-test-key-only"))
     monkeypatch.setattr(statement_language, "spawn", statement_language.process)  # run the background work at once
     return fake
+
+
+def _wav_seconds(data: bytes) -> float | None:
+    try:
+        with wave.open(io.BytesIO(data), "rb") as w:
+            return w.getnframes() / float(w.getframerate())
+    except (wave.Error, EOFError):
+        return None
 
 
 def _wav(seconds: float) -> bytes:
@@ -200,7 +229,8 @@ def test_short_recording_is_transcribed_in_its_script_and_translated(client: Tes
     assert st["translation_status"] == "completed" and st["text_reviewed"] is False
     method, path, info = sarvam.calls[0]
     assert (path, info["data"]["language_code"], info["data"]["mode"], info["data"]["model"]) == ("/speech-to-text", "unknown", "transcribe", "saaras:v4")
-    assert info["audio"] == audio  # the stored original is what was sent
+    assert info["audio"] == audio  # (the stand-in passes bytes through; the real step sends the extracted WAV)
+    assert info["filename"] == "statement_audio.wav"
     # The original recording is preserved byte for byte and can be played back.
     assert client.get(f"/api/statements/{st['id']}/file").content == audio
     check = client.post(f"/api/statements/{st['id']}/verify-original").json()
@@ -274,10 +304,32 @@ def test_network_failure_and_timeout(client: TestClient, sarvam: FakeSarvam, mon
     assert st["translation_status"] == "failed" and "timed out" in st["translation_error"]
 
 
-def test_unsupported_recording_format_is_refused_clearly(client: TestClient, sarvam: FakeSarvam) -> None:
+def test_a_file_without_audio_is_refused_clearly(client: TestClient, sarvam: FakeSarvam) -> None:
+    sarvam.no_audio = True
     st = _add(client, file=("clip.mov", b"\x00\x00\x00\x14ftypqt  ", "video/quicktime"))
-    assert st["transcription_status"] == "failed" and ".mov" in st["transcription_error"]
+    assert st["transcription_status"] == "failed" and "no audio track" in st["transcription_error"]
     assert sarvam.calls == []
+
+
+def test_a_42_second_video_goes_to_batch_by_its_measured_length(client: TestClient, sarvam: FakeSarvam) -> None:
+    """The case that failed for real: Arjun_audio.mp4, 42.6 s of H.264 video with AAC audio."""
+    sarvam.duration = 42.6
+    video = b"\x00\x00\x00\x18ftypisom" + b"\x01" * 2048
+    st = _add(client, file=("Arjun_audio.mp4", video, "video/mp4"))
+    assert st["source_type"] == "video" and st["transcription_status"] == "completed"
+    assert "/speech-to-text" not in sarvam.paths()  # never tried the 30-second endpoint
+    assert sarvam.uploaded == video  # (the stand-in copies bytes; the real step sends the extracted FLAC)
+    assert all(not p.exists() for p in sarvam.prepared)  # the working copy is deleted
+    assert client.get(f"/api/statements/{st['id']}/file").content == video  # the original is untouched
+    done = next(e for e in client.get(f"/api/audit?case_id={st['case_id']}&limit=50").json()["items"] if e["summary"].startswith("Transcribed"))
+    assert done["details"]["route"] == "batch" and done["details"]["sent_audio_seconds"] == 42.6
+
+
+def test_sarvams_own_error_text_is_kept_without_the_key(client: TestClient, sarvam: FakeSarvam) -> None:
+    sarvam.fail["/speech-to-text"] = (400, "invalid_request_error", "Unsupported audio for key sarvam-test-key-only")
+    st = _add(client, file=("note.wav", _wav(3), "audio/wav"))
+    assert 'Sarvam said: "Unsupported audio for key [key removed]"' in st["transcription_error"]
+    assert "sarvam-test-key-only" not in st["transcription_error"]
 
 
 def test_without_a_sarvam_key_nothing_is_sent(client: TestClient) -> None:
@@ -376,3 +428,74 @@ def test_a_garbled_pdf_is_flagged_and_not_translated_until_checked(client: TestC
     assert r.json()["text_warning"] is None
     st = client.get(f"/api/statements/{st['id']}").json()
     assert st["translation_status"] == "completed" and sarvam.calls[0][2]["json"]["input"] == fixed
+
+
+# ---- the real ffmpeg step (runs where ffmpeg is installed: the backend image) ---------------------------
+
+needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg is not installed here")
+
+
+def _make(tmp_path: Path, name: str, args: list[str]) -> Path:
+    out = tmp_path / name
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args, str(out)], check=True, timeout=120)
+    return out
+
+
+def _probe(path: Path) -> str:
+    return subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name,sample_rate,channels", "-of", "compact", str(path)],
+                          capture_output=True, text=True, check=True).stdout
+
+
+@needs_ffmpeg
+def test_real_extraction_from_a_video_keeps_the_original(tmp_path: Path) -> None:
+    from app.ai.sarvam import prepare_audio
+
+    video = _make(tmp_path, "arjun.mp4", ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                                          "-ac", "2", "-t", "42.6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+    before = hashlib.sha256(video.read_bytes()).hexdigest()
+    work = tmp_path / "work"
+    work.mkdir()
+    audio = prepare_audio(video, work)
+    assert 42.0 <= audio.seconds <= 43.0
+    info = _probe(audio.path)
+    assert "codec_type=audio" in info and "codec_type=video" not in info
+    assert "codec_name=pcm_s16le" in info and "sample_rate=16000" in info and "channels=1" in info
+    assert hashlib.sha256(video.read_bytes()).hexdigest() == before  # the original was only read
+    assert audio.sha256 == hashlib.sha256(audio.path.read_bytes()).hexdigest()
+
+
+@needs_ffmpeg
+def test_real_extraction_refuses_a_video_without_sound(tmp_path: Path) -> None:
+    from app.ai.sarvam import SarvamError, prepare_audio
+
+    silent = _make(tmp_path, "silent.mp4", ["-f", "lavfi", "-i", "testsrc=size=160x120:rate=10", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+    with pytest.raises(SarvamError, match="no audio track"):
+        prepare_audio(silent, tmp_path)
+
+
+@needs_ffmpeg
+def test_a_long_m4a_is_measured_and_sent_to_batch(client: TestClient, sarvam: FakeSarvam, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from app.ai import sarvam as client_mod
+
+    monkeypatch.setattr(client_mod, "prepare_audio", _REAL_PREPARE)  # the fixture's stand-in is replaced by the real step
+    m4a = _make(tmp_path, "call.m4a", ["-f", "lavfi", "-i", "sine=frequency=300:sample_rate=44100", "-t", "45", "-c:a", "aac"])
+    st = _add(client, file=("call.m4a", m4a.read_bytes(), "audio/mp4"))
+    assert st["transcription_status"] == "completed" and "/speech-to-text" not in sarvam.paths()
+    assert sarvam.uploaded is not None and sarvam.uploaded[:4] == b"RIFF"  # the extracted WAV, not the M4A
+    put = next(c for c in sarvam.calls if c[0] == "PUT")
+    assert put[2]["headers"] == {"Content-Type": "audio/wav"}  # labelled as Sarvam's SDK does
+
+
+def test_an_empty_result_tells_the_investigator_what_to_do(client: TestClient, sarvam: FakeSarvam) -> None:
+    """What Sarvam really returned for a 42 s recording: Success, but no transcript and no language."""
+    sarvam.stt = {"request_id": "r", "transcript": "", "language_code": None, "language_probability": None}
+    st = _add(client, file=("note.wav", _wav(5), "audio/wav"))
+    assert st["transcription_status"] == "failed" and st["text"] == ""
+    assert st["transcription_error"] == ("Sarvam returned no text and detected no language. "
+                                         "If the recording contains speech, set its language and try again.")
+    sarvam.stt = {"request_id": "r", "transcript": MALAYALAM, "language_code": "ml-IN"}
+    client.patch(f"/api/statements/{st['id']}", json={"language": "ml-IN"})
+    client.post(f"/api/statements/{st['id']}/transcribe")
+    st = client.get(f"/api/statements/{st['id']}").json()
+    assert (st["transcription_status"], st["language"], st["language_source"]) == ("completed", "ml-IN", "manual")
+    assert [c[2]["data"]["language_code"] for c in sarvam.calls if c[1] == "/speech-to-text"][-1] == "ml-IN"

@@ -12,9 +12,11 @@
 import hashlib
 import logging
 import re
+import tempfile
 import threading
 import unicodedata
 from collections.abc import Callable
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -330,20 +332,25 @@ def _mark_crashed(statement_id: str) -> None:
 
 def _transcribe(db: Session, st: Statement) -> bool:
     path = storage.absolute_path(st.stored_path or "")
+    prepared: sarvam.PreparedAudio | None = None
+    route = "batch (resumed)"
     try:
         if st.stt_job_id:
             result = sarvam.wait_for_batch(st.stt_job_id)
         else:
-            seconds = sarvam.wav_seconds(path)
-            try:
-                if seconds is not None and seconds > sarvam.REST_MAX_SECONDS:
-                    raise sarvam.RecordingTooLong("longer than 30 seconds")
-                result = sarvam.transcribe_short(path, st.language)
-            except sarvam.RecordingTooLong:
-                job = sarvam.start_batch(path, st.language)
-                st.stt_job_id = job.job_id
-                db.commit()  # if the server restarts now, the job can still be picked up
-                result = sarvam.wait_for_batch(job.job_id)
+            with tempfile.TemporaryDirectory(prefix="kathan-stt-") as tmp:
+                prepared = sarvam.prepare_audio(path, Path(tmp))  # the original file is only read
+                route = "rest"
+                try:
+                    if prepared.seconds > sarvam.REST_MAX_SECONDS - 0.5:  # measured, with a margin
+                        raise sarvam.RecordingTooLong("longer than 30 seconds")
+                    result = sarvam.transcribe_short(prepared.path, st.language)
+                except sarvam.RecordingTooLong:
+                    route = "batch"
+                    job = sarvam.start_batch(prepared.path, st.language)
+                    st.stt_job_id = job.job_id
+                    db.commit()  # if the server restarts now, the job can still be picked up
+                    result = sarvam.wait_for_batch(job.job_id)
     except sarvam.SarvamError as exc:
         db.refresh(st)
         st.transcription_status = "failed"
@@ -352,7 +359,9 @@ def _transcribe(db: Session, st: Statement) -> bool:
         if not exc.retryable:
             st.stt_job_id = None  # a fresh job on the next attempt
         audit.record(db, action="statement.transcription", summary=f"Transcription of '{st.title}' failed", user=None, case_id=st.case_id,
-                     entity_type="statement", entity_id=st.id, details={"error": st.transcription_error})
+                     entity_type="statement", entity_id=st.id,
+                     details={"error": st.transcription_error, "route": route, "status": exc.status, "code": exc.code,
+                              **_prepared_details(prepared)})
         db.commit()
         return False
     db.refresh(st)
@@ -376,10 +385,18 @@ def _transcribe(db: Session, st: Statement) -> bool:
     audit.record(db, action="statement.transcription", summary=f"Transcribed '{st.title}' with {result.provider}", user=None, case_id=st.case_id,
                  entity_type="statement", entity_id=st.id,
                  details={"provider": result.provider, "language": st.language, "language_source": st.language_source,
-                          "text_sha256": sha256_text(st.text), "original_sha256": st.sha256})
+                          "text_sha256": sha256_text(st.text), "original_sha256": st.sha256, "route": route,
+                          **_prepared_details(prepared)})
     _plan_translation(st)
     db.commit()
     return True
+
+
+def _prepared_details(prepared: "sarvam.PreparedAudio | None") -> dict[str, object]:
+    """What was actually sent: the temporary audio copy's hash, length and how it was made from the original."""
+    if prepared is None:
+        return {}
+    return {"sent_audio_sha256": prepared.sha256, "sent_audio_seconds": prepared.seconds, "sent_audio_made_with": prepared.settings}
 
 
 def _translate(db: Session, st: Statement) -> None:

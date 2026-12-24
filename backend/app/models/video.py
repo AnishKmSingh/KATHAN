@@ -99,6 +99,15 @@ class VideoAppearance(IdMixin, Base):
     plate_alternatives: Mapped[list[str] | None] = mapped_column(JSON)
     plate_seconds: Mapped[float | None] = mapped_column(Float)  # when the shown plate crop was taken
     plate_crop_path: Mapped[str | None] = mapped_column(String(500))
+    # Multi-frame evidence (app.video.plates.fuse). NULL for analyses made before it existed.
+    plate_evidence: Mapped[str | None] = mapped_column(String(16))  # high | possible | uncertain | insufficient
+    plate_masked: Mapped[str | None] = mapped_column(String(16))  # fused reading, '?' where frames did not agree
+    plate_frames: Mapped[int | None] = mapped_column(Integer)  # frames whose reading was combined
+    plate_frames_with_plate: Mapped[int | None] = mapped_column(Integer)  # frames in which any plate text was read
+    plate_agreement: Mapped[float | None] = mapped_column(Float)  # weakest character's share of the vote (0-1)
+    plate_characters: Mapped[list[dict] | None] = mapped_column(JSON)  # per position: char, share, frames, votes, agreed
+    plate_detector_confidence: Mapped[float | None] = mapped_column(Float)  # mean plate-detector score of the OCR'd plates
+    plate_recovered: Mapped[bool | None] = mapped_column(Boolean)  # assembled from characters agreed across frames
     colour: Mapped[str | None] = mapped_column(String(20))
     colour_share: Mapped[float | None] = mapped_column(Float)
 
@@ -144,6 +153,12 @@ class VideoPlateRead(Base):
     corrections: Mapped[int | None] = mapped_column(Integer)
     ocr_confidence: Mapped[float] = mapped_column(Float)
     detector_confidence: Mapped[float] = mapped_column(Float)
+    sharpness: Mapped[float | None] = mapped_column(Float)  # Laplacian variance of the plate at 48 px high
+    contrast: Mapped[float | None] = mapped_column(Float)  # grey-level standard deviation of the plate
+    quality: Mapped[float | None] = mapped_column(Float)  # ranking used to choose which frames to OCR
+    variant: Mapped[str | None] = mapped_column(String(20))  # plain | rec_only | enhanced...
+    used: Mapped[bool | None] = mapped_column(Boolean)  # combined into the multi-frame reading
+    crop_path: Mapped[str | None] = mapped_column(String(500))  # this frame's plate image
 
 
 class VideoEmbedding(Base):

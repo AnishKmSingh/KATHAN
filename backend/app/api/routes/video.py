@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import DB, CurrentUser
 from app.schemas.video import (
+    PlateReadOut,
     FaceReviewRequest,
     FaceReviewResult,
     FaceSearchOut,
@@ -111,6 +112,17 @@ def appearance(appearance_id: str, db: DB, user: CurrentUser) -> AppearanceOut:
 @router.get("/appearances/{appearance_id}/image")
 def image(appearance_id: str, db: DB, user: CurrentUser, kind: Literal["crop", "frame", "plate"] = "crop") -> FileResponse:
     return FileResponse(svc.image_path(db, user, appearance_id, kind), media_type="image/jpeg", headers=_PRIVATE)
+
+
+@router.get("/appearances/{appearance_id}/plate-reads", response_model=list[PlateReadOut])
+def plate_reads(appearance_id: str, db: DB, user: CurrentUser) -> list[PlateReadOut]:
+    """Each frame's plate reading for one vehicle, with the quality measures used to choose the frames."""
+    return svc.plate_reads(db, user, appearance_id)
+
+
+@router.get("/plate-reads/{read_id}/image")
+def plate_read_image(read_id: str, db: DB, user: CurrentUser) -> FileResponse:
+    return FileResponse(svc.plate_read_image(db, user, read_id), media_type="image/jpeg", headers=_PRIVATE)
 
 
 @router.get("/appearances/{appearance_id}/reviews")

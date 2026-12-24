@@ -3,6 +3,7 @@
 from app.models.analysis import CorrelationRun, Finding, FindingEvidence, ReviewAction
 from app.models.audit import AuditLog, Report
 from app.models.case import Case, CaseMember, Location, Person
+from app.models.clothing import ClothingDescription
 from app.models.evidence import EvidenceItem, EvidenceNotification, EvidenceRecord
 from app.models.statement import Claim, Statement, StatementVersion
 from app.models.user import OtpChallenge, RevokedSession, User
@@ -26,6 +27,7 @@ __all__ = [
     "Case",
     "CaseMember",
     "Claim",
+    "ClothingDescription",
     "CorrelationRun",
     "EvidenceItem",
     "EvidenceNotification",

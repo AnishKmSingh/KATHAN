@@ -32,7 +32,10 @@ class Settings:
     # categories and hand finished segments to `on_segment`. 0 = off (stage 1 behaviour).
     samples_per_track: int = 0
     sample_categories: tuple[str, ...] = ("vehicle",)
-    sample_max_side: int = 640
+    sample_max_side: int = 960
+    # Moving vehicles: also take this many frames between two analysed frames (box interpolated from
+    # its neighbours, no extra detection) as plate samples. 0 = only analysed frames.
+    plate_extra_frames: int = 0
 
 
 @dataclass
@@ -76,16 +79,30 @@ def _images(frame: np.ndarray, box: Box) -> dict[str, bytes]:
     return {"crop": _jpeg(crop) if crop.size else b"", "frame": _jpeg(shown, 80)}
 
 
-def _sample_crop(frame: np.ndarray, box: Box, max_side: int) -> np.ndarray:
+def _sample_crop(frame: np.ndarray, box: Box, max_side: int, margin: float = 0.05) -> np.ndarray:
     """The object with a small margin, at most `max_side` pixels on its longer side (for recognition)."""
     h, w = frame.shape[:2]
     x1, y1, x2, y2 = box.box
-    mx, my = (x2 - x1) * 0.05, (y2 - y1) * 0.05
+    mx, my = (x2 - x1) * margin, (y2 - y1) * margin
     crop = frame[max(0, int(y1 - my)) : min(h, int(y2 + my)), max(0, int(x1 - mx)) : min(w, int(x2 + mx))]
     if crop.size and max(crop.shape[:2]) > max_side:
         scale = max_side / max(crop.shape[:2])
         crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     return crop.copy()
+
+
+def sample_score(box: Box, frame_area: float, width: int, height: int) -> float:
+    """box_score, halved when the box touches the frame edge (the vehicle, and its plate, may be cut off)."""
+    x1, y1, x2, y2 = box.box
+    cut = x1 <= 2 or y1 <= 2 or x2 >= width - 2 or y2 >= height - 2
+    return box_score(box, frame_area) * (0.5 if cut else 1.0)
+
+
+def _interpolate(a: Box, b: Box, frame_no: int, seconds: float) -> Box:
+    """The box of a track in a frame between two analysed frames, assuming steady motion in between."""
+    t = (frame_no - a.frame_number) / max(1, b.frame_number - a.frame_number)
+    xyxy = tuple(pa + (pb - pa) * t for pa, pb in zip(a.box, b.box, strict=True))
+    return Box(a.track_id, frame_no, round(seconds, 3), b.label, min(a.confidence, b.confidence), xyxy)
 
 
 def _signature(frame: np.ndarray) -> np.ndarray:
@@ -142,6 +159,12 @@ def analyse(
         track_ids: set[int] = set()
         recognition_seconds = 0.0
         recognised = 0
+        # Frames between analysed ones, kept until the next analysed frame gives the second box to interpolate.
+        extra = max(0, min(settings.plate_extra_frames, step - 1)) if settings.samples_per_track else 0
+        extra_offsets = {round(step * (i + 1) / (extra + 1)) for i in range(extra)} if extra else set()
+        between: list[tuple[int, float, np.ndarray]] = []
+        last_boxes: dict[int, Box] = {}
+        extra_samples = 0
 
         def hand_over(segments: list[Segment]) -> None:
             nonlocal recognition_seconds, recognised
@@ -160,6 +183,10 @@ def analyse(
                 last_report = now
                 on_progress(Progress(frame_no, analysed, frames_total, now - started))
             if frame_no % step:
+                if frame_no % step in extra_offsets and last_boxes:
+                    ok, frame = cap.retrieve()
+                    if ok and frame is not None:
+                        between.append((frame_no, cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0, frame))
                 continue
             ok, frame = cap.retrieve()
             if not ok or frame is None:
@@ -183,8 +210,10 @@ def analyse(
             previous_sig, previous_tracks = sig, tracks
             analysed += 1
 
+            current: dict[int, Box] = {}
             for track_id, label, confidence, xyxy in tracks:
                 box = Box(track_id, frame_no, round(seconds, 3), label, round(confidence, 4), xyxy)
+                current[track_id] = box
                 track_ids.add(track_id)
                 box_count += 1
                 if keep_boxes:
@@ -193,9 +222,23 @@ def analyse(
                 if improved:
                     segment.images = _images(frame, box)
                 keep = settings.samples_per_track if segment.category in settings.sample_categories else 0
-                score = box_score(box, builder.frame_area)
+                score = sample_score(box, builder.frame_area, width, height)
                 if segment.wants_sample(score, keep):
                     segment.add_sample(score, box.seconds, frame_no, _sample_crop(frame, box, settings.sample_max_side), keep)
+            for b_frame, b_seconds, b_image in between:
+                for track_id, box in current.items():
+                    prev = last_boxes.get(track_id)
+                    segment = builder.open.get(track_id)
+                    if prev is None or segment is None or segment.category not in settings.sample_categories:
+                        continue
+                    mid = _interpolate(prev, box, b_frame, b_seconds if b_seconds > prev.seconds else prev.seconds)
+                    score = sample_score(mid, builder.frame_area, width, height)
+                    if segment.wants_sample(score, settings.samples_per_track):
+                        # A wider margin: an interpolated box can be a little off.
+                        segment.add_sample(score, mid.seconds, b_frame, _sample_crop(b_image, mid, settings.sample_max_side, 0.1), settings.samples_per_track)
+                        extra_samples += 1
+            between = []
+            last_boxes = current if extra else {}
             if settings.samples_per_track:
                 hand_over(builder.ready(seconds))
 
@@ -229,7 +272,8 @@ def analyse(
         }
         if settings.samples_per_track:
             stats |= {"recognition_seconds": round(recognition_seconds, 2), "appearances_recognised": recognised,
-                      "samples_per_track": settings.samples_per_track, "sample_categories": list(settings.sample_categories)}
+                      "samples_per_track": settings.samples_per_track, "sample_categories": list(settings.sample_categories),
+                      "plate_extra_frames": extra, "samples_from_frames_between": extra_samples}
         return Result(segments, dropped, stats, all_boxes)
     finally:
         cap.release()

@@ -7,7 +7,10 @@ Stage 1 is built: person and vehicle detection, tracking, timestamps, search, pl
 Stage 2, step 1 is built: **vehicle target search**. An investigator describes a target vehicle with a
 reference photo and/or a registration number, and KATHAN lists *possible* appearances in the analysed footage:
 registration matches (from number-plate reading) and visually similar vehicles, shown separately and each
-with its own measure. See [section 5](#5-stage-2-vehicle-target-search).
+with its own measure. See [section 5](#5-stage-2-vehicle-target-search). Vehicles do not have to stop: the plate
+of every tracked vehicle is read from several frames and combined character by character, with each frame's
+evidence shown and *Insufficient visual evidence* reported instead of a guess. See
+[section 5a](#5a-moving-vehicles-multi-frame-plate-reading) for how, and for what it can and cannot read (measured).
 
 Reference **person** (face) search, reference **object** search and cross-camera re-identification are the
 next steps and are **not built yet**. The page says so, and never shows a result that was not computed.
@@ -231,13 +234,14 @@ See `video_testdata/reports/` on the computer that ran the tests for the full re
 
 ### How it works
 
-During analysis (Stage 1 pipeline, unchanged), the worker now keeps up to 8 sample crops of every vehicle
-track (`VIDEO_SAMPLES_PER_TRACK`), spread over the track's life. When an appearance is complete it:
+During analysis (Stage 1 pipeline, unchanged), the worker keeps up to 12 sample crops of every vehicle
+track (`VIDEO_SAMPLES_PER_TRACK`), the largest and most confident views, at up to 960 px. When an appearance
+is complete it:
 
-* runs the **plate detector** on the samples and **OCR** on each plate found, then combines the readings
-  across frames (a reading must agree across frames and fit an Indian registration format: state code,
-  district, series, number; or the Bharat series `22 BH 1234 AB`). Status: *read*, *uncertain* (readings
-  disagree), *partial* (no complete valid reading), or none;
+* reads the plate **from several frames** (see [5a](#5a-moving-vehicles-multi-frame-plate-reading)): the plate
+  detector runs on every sample, OCR only on the best few, and the readings are combined character by
+  character. A reading must fit an Indian registration format: state code, district, series, number; or the
+  Bharat series `22 BH 1234 AB`. Status: *read*, *uncertain*, *partial* (no complete valid reading), or none;
 * computes **DINOv2** embeddings of up to 3 samples, stored as vectors in PostgreSQL;
 * estimates the dominant **colour** from pixel statistics (a hint only: lighting changes colours).
 
@@ -265,7 +269,8 @@ Weights download once into `video_models/plates` and `video_models/torch_hub` th
 with recognition on, then load from disk. No image is sent anywhere. Each part sits behind a small interface in
 `backend/app/video/recognition.py` and can be replaced.
 
-Settings (`.env`): `VIDEO_RECOGNITION=true` (set `false` for Stage 1 behaviour only), `VIDEO_SAMPLES_PER_TRACK=8`.
+Settings (`.env`): `VIDEO_RECOGNITION=true` (set `false` for Stage 1 behaviour only), `VIDEO_SAMPLES_PER_TRACK=12`,
+`VIDEO_PLATE_OCR_FRAMES=6`, `VIDEO_SAMPLE_MAX_SIDE=960`, `VIDEO_PLATE_EXTRA_FRAMES` (see 5a).
 
 ### Datasets used for testing, and their limits
 
@@ -343,6 +348,206 @@ even above 0.85, most pairs were different vehicles (car parks are full of simil
 different when it turns or moves into shade). It is weakest when the reference was taken at a very different
 moment (the "≥ 30 s apart" column). The high/medium bands were set from this table. A registration match, when
 the plate is legible, is much stronger evidence, but it has only been tested on photographs (see the limitations above).
+
+---
+
+## 5a. Moving vehicles: multi-frame plate reading
+
+A vehicle does not have to stop to be searchable by its registration number. Every tracked vehicle, moving or
+not, has its plate read from **several frames**, and the readings are combined. What this can and cannot do was
+measured (below). In short: it reads moving vehicles about as well as stationary ones **when the plate is sharp
+in at least two or three frames**. It cannot read plates that motion blur, darkness or low resolution have
+destroyed in every frame, and it then says so instead of guessing.
+
+### How a moving vehicle's plate is read
+
+1. **Samples.** While a vehicle is tracked (YOLO26 + ByteTrack, unchanged), its 12 best views are kept: large
+   and confident boxes first. A box touching the edge of the picture ranks lower (the plate may be cut off).
+   Optionally (`VIDEO_PLATE_EXTRA_FRAMES`), frames *between* two analysed frames are also used, with the
+   vehicle's box interpolated from its neighbours (no extra detection).
+2. **Plate detection on every sample** (cheap). Each plate found gets measures: size, sharpness (variance of
+   the Laplacian at a fixed height), contrast, detector score, and whether it touches the image edge. In each
+   frame, the most promising plate near the vehicle's centre is kept (not a neighbour's plate at the edge).
+3. **OCR on the best frames only** (expensive): at most 6 per vehicle (`VIDEO_PLATE_OCR_FRAMES`), best first,
+   stopping early when 3 frames read the same valid number without corrections. If a plate gives no valid
+   reading, OCR is tried once more on a **contrast-enhanced** copy (CLAHE and mild sharpening). Enhancement only
+   redistributes the contrast of recorded pixels. It cannot restore detail that blur or low resolution never
+   captured, and an enhanced read is cross-checked against the other frames like any other.
+   Perspective: PP-OCR already straightens each text line it finds (a perspective crop of the line's four
+   corners). No separate plate-corner model is used.
+4. **Character-level fusion** (`app/video/plates.py: fuse`). Readings with the most common layout
+   (e.g. `LLDDLLDDDD`) are aligned position by position, one vote per frame. A character is **agreed** when at
+   least 2 frames read it and it carries at least 60 % of the weight. A character that is not agreed is shown
+   as `?` and **never filled in**. Readings of another length (a character dropped or added) count as dissent.
+5. **Label.** These are rules chosen in advance, not calibrated probabilities:
+
+| Label | Rule |
+|---|---|
+| **High-confidence candidate** | every character agreed, at least 3 frames, the weakest character won ≥ 75 % of the vote, ≤ 25 % dissent, at least 2 frames read the whole number, and the plate was not cut off at the image edge in every frame |
+| **Possible match** | every character agreed (or a single clean, confident read) |
+| **Uncertain reading** | frames disagree on some characters, or the plate touched the image edge in every frame |
+| **Insufficient visual evidence** | no frame gave a valid registration |
+
+A registration match gets one of the same labels: *High-confidence candidate* needs an **exact** match of a
+high-evidence plate; exact or close matches of possible-evidence plates are *Possible match*; the rest,
+including matches against a partly agreed reading such as `MH12AB1?34`, are *Uncertain reading*. Vehicles with
+insufficient evidence are counted in the search ("cannot be matched or ruled out by plate"), never listed as matches.
+
+### What the investigator sees
+
+On each registration result and vehicle card: the label; **four separate scores**: vehicle detection, plate
+detection, OCR and multi-frame agreement (model scores, not probabilities, and labelled so); how many frames
+were combined; the reading character by character (green = agreed, `?` = not agreed, with each frame's vote
+on hover); and **each frame's reading**: its plate image, time, raw OCR text, the formatted reading, scores,
+sharpness and whether enhancement was used. **View footage** opens the original video at that moment; the
+clip extraction, review, audit log and SHA-256 checks are unchanged.
+
+New API: `GET /api/video/appearances/{id}/plate-reads` and `GET /api/video/plate-reads/{id}/image`, both
+for case members only (an outsider gets the same answer as for an ID that does not exist). Migration
+`9c4b7e2a1f58` only **adds** columns (`video_appearances.plate_evidence`, `plate_masked`, `plate_frames`,
+`plate_frames_with_plate`, `plate_agreement`, `plate_characters`, `plate_detector_confidence`,
+`plate_recovered`; `video_plate_reads.sharpness`, `contrast`, `quality`, `variant`, `used`, `crop_path`).
+Videos analysed before must be analysed again to get the new evidence; their old readings still work in search.
+
+| Setting (`.env`) | Default | Meaning |
+|---|---|---|
+| `VIDEO_SAMPLES_PER_TRACK` | `12` | Views of each vehicle searched for a plate |
+| `VIDEO_PLATE_OCR_FRAMES` | `6` | Most frames OCR'd per vehicle |
+| `VIDEO_SAMPLE_MAX_SIDE` | `960` | Longest side of a kept vehicle view, pixels |
+| `VIDEO_PLATE_EXTRA_FRAMES` | `0` | Frames taken between two analysed frames as extra plate samples |
+
+### Measured on 23 Dec 2026 (MacBook Air M5, Docker, CPU only)
+
+**No public CCTV video of moving vehicles with readable Indian plates was found** (searched again for this
+work). So the tests below use **real Indian plates with simulated motion**, plus real CCTV with unreadable
+plates. They compare the reading methods on identical frames; they are **not** CCTV accuracy figures. The
+command for measuring on real annotated footage (the mentors' recordings) is given at the end.
+
+The "previous" method is the Stage 2 reading as committed before this change (whole-number vote over the
+first 6 views by size), run on exactly the same frames.
+
+**A. OCR and fusion on 100 real plate crops** (zenitsu09, only crops not used for any earlier choice), each made
+into a 10-frame pass per condition: shrunk to CCTV plate sizes, moved sub-pixel per frame, smeared by motion,
+noise and JPEG compression; plus a perspective turn, night (dark and noisy), partial cover or a cut-off edge.
+Plate detector bypassed. Same 6-OCR budget for both methods.
+
+| Condition (100 vehicles each) | One frame, read right | Previous: right / wrong | New: right / wrong | New: High-confidence right |
+|---|---|---|---|---|
+| stationary | 49 % | 66 / 10 % | 68 / 9 % | 54 of 56 |
+| slow (1–3 px smear) | 40 % | 65 / 11 % | 63 / 8 % | 57 of 60 |
+| fast (5–9 px smear) | 1 % | 9 / 3 % | 7 / 3 % | 1 of 2 |
+| turning (0–40°) | 24 % | 49 / 12 % | 46 / 13 % | 33 of 34 |
+| night | 4 % | 20 / 12 % | 21 / 6 % | 6 of 6 |
+| low resolution (11–15 px plates) | 2 % | 12 / 6 % | 9 / 4 % | 5 of 5 |
+| partly hidden (half the frames) | 20 % | 56 / 7 % | 54 / 8 % | 37 of 40 |
+| plate cut off at the edge | 0 % | 0 / 9 % | 0 / 8 % | 0 of 4 (see B) |
+| **all moving conditions (600)** | **15 %** | **35 / 9 %** | **33 / 7 %** | |
+
+"Wrong" = shown as a read plate but not the right number. False matches (each vehicle searched with the other
+99 registrations): **0 of 359,400 searches** for both methods. All labels together: High-confidence candidate
+193 of 207 right (93 %), Possible match 75 of 120 (62 %), Uncertain 36 of 158 (23 %), Insufficient 315 (never
+shown as a reading). A plate assembled from characters no single frame read whole happened **0 times**: when
+blur spoils characters, OCR mostly drops them (changing the layout), so such frames cannot be aligned.
+
+**B. With the plate detector, on 24 real vehicle photographs** (Dataclusterlabs), the same conditions, each
+frame cut to the plate and one plate width around it. The first run of this test showed the whole photograph;
+one photo shows six vehicles, so the reader was scored against other vehicles' plates. That was a flaw in the
+test, corrected before these figures.
+
+| All moving conditions (144) | Plate found (≥ 1 frame) | Previous: right / wrong | New: right / wrong | False matches |
+|---|---|---|---|---|
+| | 44 % | 6.2 / 4.2 % | 3.5 / 2.8 % | 0 / 0 of 20,592 |
+
+High-confidence candidate 6 of 6 right, Possible 5 of 11, Uncertain 3 of 24. With the plate-edge rule, **no
+plate cut off at the image edge was reported as read** (8 % were, wrongly, before the rule).
+
+**C. End to end on video**: a 1080p, 25 fps, H.264 (CRF 28) drive-by video, 7 min 19 s, built from 19 of these
+photographs (photos showing one vehicle) moving across a real VIRAT street frame. Each vehicle passes 4 times:
+stationary (3 s), slow (160 px/s), fast (800 px/s) and very fast (1,600 px/s), with motion smear for a 1/100 s
+shutter (1.6 / 8 / 16 px). Plates 110 px wide. Full pipeline: YOLO26n 960 px, ByteTrack, 5 frames/s, recognition.
+
+| | Previous | New (with frames between) | **New (default, without)** |
+|---|---|---|
+| Passes read exactly (76) | 25 (33 %) | 25 (33 %) | **26 (34 %)** |
+| … stationary / slow / fast / very fast (19 each) | 11 / 14 / 0 / 0 | 12 / 13 / 0 / 0 | 13 / 13 / 0 / 0 |
+| Found by registration search (High-confidence or Possible / exact) | 25 | 26 | 27 |
+| False matches (vehicle found when its plate was not in view) | 0 | 0 | 0 |
+| Wrong readings shown as read | 1 (`GJ01OY6855` for `GJ01DY6855`) | 1 | 1 |
+| OCR runs | 248 | 187 | 184 |
+| Processing time (video 439 s; the original was unchanged, SHA-256) | 347 s | 432 s | **336 s** |
+
+On the fast passes the plate **was found** on 12 of 19 vehicles and 67 frames were OCR'd, but **not one frame**
+was readable: an 8 px smear on characters about 10 px wide leaves nothing to read. More frames of the same
+smear do not help.
+
+**D. Real CCTV** (VIRAT_S_040003_02, 5 min 55 s, car park, moving and parked vehicles, plates a few pixels high):
+42 vehicle appearances, **no plate found on any, all labelled *Insufficient visual evidence*, no reading
+claimed and no false reading**. Processing 220 s (1.6× real time, with frames between switched on); original unchanged (SHA-256).
+This is the expected answer for plates this small, and it shows the new method does not invent readings.
+
+**E. Real video of moving vehicles: LSV-LP sample** (Wang et al., IEEE TPAMI 2022; academic research use only).
+Real 1080p video, every plate labelled in every frame. Its plates are **Chinese**, so this test uses a test-only
+format (`KATHAN_PLATE_FORMAT=cn`: the province character is ignored and the 6 letters/digits compared); KATHAN
+itself stays India-only. Only the public sample was used (3 videos of 12 s; the full set is 129 GB).
+
+| Video (12 s each) | Plates labelled (in view ≥ 1 s) | Previous: found (≥ 1 s) | **New: found (≥ 1 s)** | New: High-confidence (wrong) | Processing |
+|---|---|---|---|---|---|
+| fixed camera, traffic moving through (CCTV case) | 19 (9) | 10 (8) | **11 (9)** | 9 (0) | 37 s → 32 s |
+| camera in a moving car, moving traffic | 12 (6) | 6 (5) | 5 (4) | 3 (0, see below) | 25 s → 29 s |
+| camera in a moving car, parked cars | 3 (2) | 3 (2) | 3 (2) | 2 (0) | 10 s → 10 s |
+
+"Found" = a registration search for that plate returns it as High-confidence or Possible (new) or exact (previous)
+while the plate is in view. Plates in view for less than a second (10 of 34) were mostly not read by either
+method. Two dataset labels are wrong (checked by eye in the frames): `A68R96` is `G8R96` on the plate, and
+`P20886` is `2D886` on the plate. KATHAN read both correctly, which the table counts against it (the second is
+the one "wrong" High-confidence reading above). One reading (`AX9268`, a vehicle half hidden for 0.4 s) matches
+no label and could not be checked. This is a small sample: 34 plates in 3 videos.
+
+### What this means
+
+* **On real footage of traffic moving past a fixed camera (E), every plate in view for at least a second was
+  found, all 9 High-confidence readings were right, and nothing was wrongly matched.**
+* **A moving vehicle can be found by its plate** when the plate is legible in a few frames: slow and turning
+  vehicles were read about as often as stationary ones in every test. Multi-frame reading roughly doubles what a
+  single frame gives (15 % → 33–35 % across moving conditions in A). The previous method already used several
+  frames, so most of this was already there.
+* **Frames between analysed frames** (`VIDEO_PLATE_EXTRA_FRAMES=1`) gave more OCR attempts on fast passes but
+  no extra readings, and cost about 100 s on the 7-minute video, so they are **off by default**. They may help
+  cameras with a fast shutter, where in-between frames are sharp; measure on such footage before switching on.
+* **The new fusion did not read more plates than the previous method** in these tests (differences are within
+  the noise of 100 vehicles). Its measured value is in **what it claims**: fewer wrong readings shown as read
+  (A: 8.5 → 7.0 %; B: 4.2 → 2.8 %; cut-off plates 8 → 0 %), labels that mean something (High-confidence right
+  93 % in A, 6 of 6 in B), each frame's evidence shown, and `?` instead of guessed characters.
+* **Fast vehicles, night and very small plates are not solved.** When every frame is smeared or dark, the
+  characters are not in the footage; the honest answer is *Insufficient visual evidence*. A faster camera
+  shutter (most CCTV cameras allow a fixed 1/250 s or faster), more light, or a camera closer to the road
+  changes this; software cannot.
+* **Agreement between frames is not proof.** Near-identical frames (a stopped vehicle) repeat the same OCR
+  mistake: in one photograph test, `WB42AX7446` was read as `WB22AX7446` in every frame. Every result still needs
+  the investigator to compare the plate images.
+* The thresholds were set before testing and not tuned on these results. They should be checked on real
+  annotated footage before relying on the labels.
+
+### Measuring on real footage
+
+Annotate each vehicle whose plate a person can read: `plate,start_seconds,end_seconds,condition` (condition is
+free text, e.g. `stationary`, `slow`, `fast`, `night`, `turning`). Then run both methods on the same file:
+
+```bash
+docker compose run --rm -v "$PWD/video_testdata:/data" video-worker \
+  python -m app.video.benchmark run /data/mentors/cam1.mp4 --recognition --gt-plates /data/mentors/cam1_plates.csv --md /data/reports/cam1_new.md
+docker compose run --rm -v "$PWD/video_testdata:/data" video-worker \
+  python -m app.video.benchmark run /data/mentors/cam1.mp4 --recognition --legacy-plates --gt-plates /data/mentors/cam1_plates.csv --md /data/reports/cam1_previous.md
+```
+
+It reports plate detection recall, exact registration accuracy, single-frame vs multi-frame, results per
+condition, false matches and wrong readings. The simulations above:
+
+```bash
+docker compose run --rm -v "$PWD/video_testdata:/data" video-worker python -m app.video.benchmark_moving sequences /data/indian_plates_hf/crops --plates 100 --md /data/reports/moving_sequences.md
+docker compose run --rm -v "$PWD/video_testdata:/data" video-worker python -m app.video.benchmark_moving photos /data/indian_plates_dcl --md /data/reports/moving_photos.md
+docker compose run --rm -v "$PWD/video_testdata:/data" video-worker python -m app.video.benchmark_moving make-video /data/indian_plates_dcl /data/moving/background.png /data/moving/driveby.mp4
+```
 
 ---
 

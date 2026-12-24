@@ -278,6 +278,13 @@ def _registration_matches(registration: str, appearances: list[VideoAppearance])
         if not a.plate_status:
             continue
         m = plates.match(registration, a.plate_text, a.plate_partial, uncertain=a.plate_status == "uncertain")
+        if (m is None or m.kind != "exact") and a.plate_masked and 0 < a.plate_masked.count("?") <= 2:
+            # Moving vehicle: most characters agreed across frames, one or two did not. Shown as "close", never exact.
+            masked = plates.match(registration, a.plate_masked, uncertain=True)
+            if masked and masked.kind != "partial" and masked.distance == 0:
+                m = plates.PlateMatch("close", a.plate_masked, 0.0,
+                                      f"Read across frames as {plates.display(a.plate_masked)}: the readable characters agree; "
+                                      f"{a.plate_masked.count('?')} could not be read consistently.")
         if m is None and a.plate_alternatives:  # a less supported reading of the same plate
             for alt in a.plate_alternatives:
                 alt_match = plates.match(registration, alt, uncertain=True)
@@ -314,12 +321,30 @@ def _similarities(db: Session, target: VideoTarget, job_ids: list[str]) -> dict[
     return best
 
 
+def match_label(kind: str | None, evidence: str | None, status: str | None) -> str | None:
+    """One label for a registration match, from how well it matched and how strong the plate evidence was.
+
+    A rule, not a probability: "High-confidence candidate" needs an exact match of a plate whose every
+    character agreed across at least three frames. It still needs an investigator to confirm it.
+    """
+    if kind is None:
+        return None
+    if evidence is None:  # analysed before multi-frame evidence existed
+        evidence = "possible" if status == "read" else "uncertain"
+    if kind == "exact" and evidence == "high":
+        return plates.EVIDENCE_LABELS["high"]
+    if kind in ("exact", "close") and evidence in ("high", "possible"):
+        return plates.EVIDENCE_LABELS["possible"]
+    return plates.EVIDENCE_LABELS["uncertain"]
+
+
 def _match(db: Session, a: VideoAppearance, items: dict[str, tuple[EvidenceItem, VideoRef]], reviews: dict[str, VideoTargetReview],
            colour: str | None, plate: plates.PlateMatch | None = None, similarity: float | None = None) -> TargetMatch:
     item, ref = items[a.evidence_item_id]
     m = TargetMatch(appearance=video_svc._appearance_out(db, a, item), video=ref, review=_review_out(db, reviews.get(a.id)))  # noqa: SLF001
     if plate:
         m.plate_match, m.plate_detail, m.plate_distance = plate.kind, plate.detail, plate.distance
+        m.match_label = match_label(plate.kind, a.plate_evidence, a.plate_status)
     if similarity is not None:
         m.similarity, m.similarity_band = round(similarity, 4), _band(similarity)
     if colour and a.colour:
@@ -406,7 +431,8 @@ def plate_search(db: Session, user: User, case_id: str, data: PlateSearchRequest
                           "exact": sum(1 for m in found.values() if m.kind == "exact"), "results": len(found)})
     db.commit()
     return PlateSearchResults(registration_searched=registration, videos=[r for _, r in refs.values()], matches=matches,
-                              vehicles_compared=len(appearances), plates_read=sum(1 for a in appearances if a.plate_text))
+                              vehicles_compared=len(appearances), plates_read=sum(1 for a in appearances if a.plate_text),
+                              insufficient_evidence=sum(1 for a in appearances if a.plate_status is not None and not a.plate_text))
 
 
 REVIEW_WORDS = {"confirmed": "confirmed as", "rejected": "rejected as not", "needs_review": "marked for further review as possibly",

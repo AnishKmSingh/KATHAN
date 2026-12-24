@@ -86,7 +86,12 @@ class Settings(BaseSettings):
     # Stage 2 recognition on vehicles: number plates (open-image-models + RapidOCR) and appearance
     # fingerprints (DINOv2) for target search. Off = stage 1 detection and tracking only.
     video_recognition: bool = True
-    video_samples_per_track: int = Field(default=8, ge=1, le=30)  # best crops of each vehicle kept for recognition
+    video_samples_per_track: int = Field(default=12, ge=1, le=30)  # best crops of each vehicle kept for recognition
+    # Moving vehicles: frames taken between two analysed frames as extra plate samples (box interpolated).
+    # Off by default: on the drive-by test it cost ~25 % more time and read no more plates (VIDEO_INTELLIGENCE.md 5a).
+    video_plate_extra_frames: int = Field(default=0, ge=0, le=5)
+    video_plate_ocr_frames: int = Field(default=6, ge=1, le=20)  # most frames OCR'd per vehicle (best plates first)
+    video_sample_max_side: int = Field(default=960, ge=320, le=1920)  # vehicle crops kept for recognition, longer side
     # "Find in CCTV" for people registered in a case: faces inside tracked people (YuNet + SFace,
     # OpenCV Zoo). Compared only with the photographs of that case's people. Off = no face indexing.
     video_faces: bool = True

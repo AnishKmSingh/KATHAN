@@ -326,7 +326,8 @@ def test_analyses_record_whether_recognition_ran(client: TestClient, monkeypatch
     case_id = _case(client)
     video = _video(client, case_id).json()
     job = client.post(f"/api/video/videos/{video['id']}/analyse").json()
-    assert job["settings"]["recognition"] == {"plates": True, "samples_per_track": 8, "categories": ["vehicle"]}
+    assert job["settings"]["recognition"] == {"plates": True, "samples_per_track": 12, "categories": ["vehicle"],
+                                              "plate_extra_frames": 0, "plate_ocr_frames": 6, "sample_max_side": 960}
     client.post(f"/api/video/jobs/{job['id']}/cancel")
     monkeypatch.setattr(get_settings(), "video_recognition", False)
     assert client.post(f"/api/video/videos/{video['id']}/analyse").json()["settings"]["recognition"] is None

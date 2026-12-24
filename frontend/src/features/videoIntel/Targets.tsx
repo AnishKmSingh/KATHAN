@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils'
 import {
   clock,
   LABEL_NAME,
+  MATCH_LABEL_TONE,
   normalisePlate,
   PLATE_MATCH,
   plateDisplay,
@@ -54,6 +55,7 @@ import type {
 } from '@/types/api'
 import { FootagePlayer } from './Player'
 import { AppearanceImage, PlateInfo } from './parts'
+import { PlateEvidencePanel } from './PlateEvidence'
 import { useAuthImage } from './useAuthImage'
 
 const MAX_PHOTO_MB = 5
@@ -713,6 +715,11 @@ function MatchCard({
           {a.recorded_start && <div className="text-xs text-muted">{formatDateTime(a.recorded_start, tz, { seconds: true })} (recorded time)</div>}
         </div>
         <div className="flex flex-wrap gap-1.5 text-[11.5px]">
+          {m.match_label && (
+            <Badge className={MATCH_LABEL_TONE[m.match_label] ?? 'bg-subtle text-ink-2'} title="A rule over the match and the plate evidence, not a probability. An investigator must confirm.">
+              {m.match_label}
+            </Badge>
+          )}
           {plate && <Badge className={plate.tone} title={plate.hint}>{plate.label}</Badge>}
           {m.similarity != null && band && (
             <Badge className={band.tone} title="Cosine similarity of appearance fingerprints, from -1 to 1. Not a probability.">{band.label} · {m.similarity.toFixed(2)}</Badge>
@@ -723,6 +730,7 @@ function MatchCard({
         </div>
         {m.plate_detail && <p className="text-xs text-ink-2">{m.plate_detail}</p>}
         <PlateInfo a={a} compact={mode === 'plate'} />
+        {mode === 'plate' && <PlateEvidencePanel a={a} />}
         {m.review && (
           <div className="rounded-md bg-canvas px-2.5 py-1.5 text-xs">
             <Badge className={TARGET_REVIEW[m.review.status].tone}>{TARGET_REVIEW[m.review.status].label}</Badge>
@@ -786,6 +794,13 @@ export function PlateSearch({ caseId, videos, onlyVideo, tz, canEdit }: { caseId
           <p className="text-[13px] text-ink-2">
             <span className="font-mono font-semibold text-ink">{plateDisplay(results.registration_searched)}</span> was compared with {results.plates_read} plate
             {results.plates_read === 1 ? '' : 's'} read on {results.vehicles_compared} vehicle appearance{results.vehicles_compared === 1 ? '' : 's'}.
+            {!!results.insufficient_evidence && (
+              <span className="text-muted">
+                {' '}
+                {results.insufficient_evidence} vehicle{results.insufficient_evidence === 1 ? '' : 's'} had insufficient visual evidence (no plate readable in any frame): they can
+                neither be matched nor ruled out by plate.
+              </span>
+            )}
           </p>
           {noRecognition.length > 0 && (
             <p className="flex gap-2 rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">

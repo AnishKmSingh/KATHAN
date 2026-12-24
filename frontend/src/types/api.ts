@@ -906,6 +906,16 @@ export interface VideoAppearance {
   plate_alternatives: string[] | null
   plate_seconds: number | null
   has_plate_crop: boolean
+  // Multi-frame plate evidence; null for analyses made before it existed.
+  plate_evidence?: PlateEvidence | null
+  plate_evidence_label?: string | null
+  plate_masked?: string | null
+  plate_frames?: number | null
+  plate_frames_with_plate?: number | null
+  plate_agreement?: number | null
+  plate_characters?: PlateCharacter[] | null
+  plate_detector_confidence?: number | null
+  plate_recovered?: boolean | null
   colour: string | null
   colour_share: number | null
 }
@@ -999,6 +1009,7 @@ export interface TargetMatch {
   plate_match: 'exact' | 'close' | 'partial' | null
   plate_detail: string | null
   plate_distance: number | null
+  match_label?: string | null
   similarity: number | null
   similarity_band: 'high' | 'medium' | 'low' | null
   colour_agrees: boolean | null
@@ -1022,6 +1033,7 @@ export interface PlateSearchResults {
   matches: TargetMatch[]
   vehicles_compared: number
   plates_read: number
+  insufficient_evidence?: number
 }
 
 /* ---- Find in CCTV (faces of the case's own people) ---- */
@@ -1088,4 +1100,111 @@ export interface FaceSearch {
   moments: FaceMoment[]
   no_usable_face: NoFaceMoment[]
   sightings_evidence: SightingsEvidence | null
+}
+
+export type PlateEvidence = 'high' | 'possible' | 'uncertain' | 'insufficient'
+
+export interface PlateCharacter {
+  char: string
+  share: number
+  frames: number
+  votes: Record<string, number>
+  agreed: boolean
+}
+
+/** One frame's OCR reading of a vehicle's plate. */
+export interface PlateRead {
+  id: number
+  frame_number: number
+  seconds: number
+  raw: string
+  text: string | null
+  corrections: number | null
+  ocr_confidence: number
+  detector_confidence: number
+  sharpness: number | null
+  contrast: number | null
+  quality: number | null
+  variant: string | null
+  used: boolean | null
+  has_crop: boolean
+}
+
+// ---- clothing descriptions (clothing match only – never an identification) ----
+
+export interface ClothingDescription {
+  id: string
+  case_id: string
+  statement_id: string | null
+  statement_title: string | null
+  person_id: string | null
+  person_name: string
+  top_colour: string | null
+  bottom_colour: string | null
+  headwear_colour: string | null
+  carried: string[]
+  quote: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface ClothingOptions {
+  colours: string[]
+  notice: string
+}
+
+export type ClothingItemStatus = 'match' | 'partial' | 'no_match' | 'unclear' | 'not_measured'
+
+export interface ClothingItemResult {
+  part: 'top' | 'bottom' | 'head' | 'carried'
+  label: string
+  described: string
+  measured: string
+  status: ClothingItemStatus
+  note: string | null
+}
+
+export interface ClothingPerson {
+  appearance_id: string
+  number: number
+  evidence_id: string
+  evidence_code: string
+  video_title: string
+  camera_id: string | null
+  camera_location: string | null
+  start_seconds: number
+  end_seconds: number
+  best_seconds: number
+  recorded_start: string | null
+  recorded_end: string | null
+  items: ClothingItemResult[]
+  matched: number
+  partial: number
+  no_match: number
+  compared: number
+  low_light: boolean
+}
+
+export interface ClothingMatches {
+  description_id: string
+  notice: string
+  method: string
+  videos: { evidence_id: string; evidence_code: string; title: string; people: number; message: string | null }[]
+  people: ClothingPerson[]
+}
+
+export interface ClothingSuggestion {
+  quote: string
+  top_colour: string | null
+  bottom_colour: string | null
+  headwear_colour: string | null
+  carried: string[]
+  people: { person_id: string | null; name: string }[]
+}
+
+export interface ClothingSuggestions {
+  statement_id: string
+  source: 'original' | 'english_translation'
+  suggestions: ClothingSuggestion[]
 }

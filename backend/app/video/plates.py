@@ -14,6 +14,7 @@ correction is reported. Matching against a target registration keeps exact, clos
 results apart, and only an exact match of a cleanly read plate is called "exact".
 """
 
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -94,7 +95,39 @@ def _patterns(n: int) -> list[tuple[str, str]]:
     return found
 
 
+# Which registration format parse() accepts. KATHAN is built for Indian plates ("india"). "cn" (mainland
+# Chinese plates, province character ignored) exists ONLY to measure moving-plate reading on the public
+# LSV-LP video dataset; it is never used for evidence (app.video.benchmark_moving sets it for its own process).
+PLATE_FORMAT = os.environ.get("KATHAN_PLATE_FORMAT", "india")
+
+
+def _parse_cn(raw: str) -> Plate | None:
+    """Chinese plate without its province character: a letter, then 5 (or 6, new-energy) letters/digits.
+    I and O are not used on these plates, so they become 1 and 0 (counted as corrections)."""
+    text = clean(raw)
+    best = None
+    for n in (6, 7):
+        for start in range(0, len(text) - n + 1):
+            chunk = text[start : start + n]
+            if not chunk[0].isalpha():
+                continue
+            fixed = chunk[0] + chunk[1:].replace("O", "0").replace("I", "1")
+            changes = sum(1 for a, b in zip(chunk, fixed, strict=True) if a != b)
+            if sum(c.isdigit() for c in fixed) < 2 or changes > 2:
+                continue
+            rank = (changes, n != 6, start)
+            if best is None or rank < best[0]:
+                best = (rank, Plate(fixed, raw, changes, "cn"))
+    return best[1] if best else None
+
+
 def parse(raw: str, max_corrections: int = 2) -> Plate | None:
+    if PLATE_FORMAT == "cn":
+        return _parse_cn(raw)
+    return _parse_india(raw, max_corrections)
+
+
+def _parse_india(raw: str, max_corrections: int = 2) -> Plate | None:
     """The most plausible Indian registration number inside an OCR string, or None.
 
     Looks at every substring of plausible length (OCR often adds 'IND', a dealer name or a
@@ -134,10 +167,147 @@ class Read:
     ocr_confidence: float
     detector_confidence: float
     plate: Plate | None = None
+    frame: int | None = None  # the video frame it came from (None: every read counts as its own frame)
+    cut: bool = False  # the plate touched the edge of the image: characters may be missing off the edge
 
     @property
     def weight(self) -> float:
         return self.ocr_confidence * self.detector_confidence / (1 + (self.plate.corrections if self.plate else 2))
+
+
+# ---- combining frames, character by character ---------------------------------------------
+
+# A character is "agreed" when at least this many frames read it, carrying at least this share of the
+# weight of all frames that read a plate of the same layout. These are rules chosen in advance and
+# checked on test data (see VIDEO_INTELLIGENCE.md), not calibrated probabilities.
+AGREE_FRAMES = 2
+AGREE_SHARE = 0.6
+HIGH_FRAMES = 3
+HIGH_SHARE = 0.75
+HIGH_MAX_DISSENT = 0.25
+
+EVIDENCE_LABELS = {
+    "high": "High-confidence candidate",
+    "possible": "Possible match",
+    "uncertain": "Uncertain reading",
+    "insufficient": "Insufficient visual evidence",
+}
+
+
+def layout(text: str) -> str:
+    """DL8CAF1234 -> LLDLLLDDDD: which positions are letters and which are digits."""
+    return "".join("D" if c.isdigit() else "L" for c in text)
+
+
+@dataclass
+class Position:
+    """One character position of the plate, over all frames that read the same layout."""
+
+    char: str  # the character most of the weight went to
+    share: float  # its share of the weight (0-1)
+    frames: int  # frames that read this character here
+    votes: dict[str, int] = field(default_factory=dict)  # character -> frames that read it
+
+    @property
+    def agreed(self) -> bool:
+        return self.frames >= AGREE_FRAMES and self.share >= AGREE_SHARE
+
+    def as_dict(self) -> dict:
+        return {"char": self.char, "share": round(self.share, 3), "frames": self.frames, "votes": self.votes, "agreed": self.agreed}
+
+
+@dataclass
+class Fusion:
+    """Character-level evidence from several frames of one vehicle.
+
+    Only frames whose reading fits a registration format, and only those with the most common layout
+    (e.g. LLDDLLDDDD), are aligned position by position. One vote per frame (its best read). A missing
+    or contradictory character is left as '?' in `masked`: it is never filled in.
+    """
+
+    layout: str | None
+    positions: list[Position]
+    frames: int  # frames whose reading was aligned (contributed)
+    frames_with_plate: int  # frames in which a plate was read at all
+    dissent: float  # share of formatted-read weight that had another layout (e.g. a character missed or added)
+    exact_support: int  # frames whose whole reading equals the fused text
+    single_clean: bool  # one frame only, read without corrections and with OCR score >= 0.9
+    all_cut: bool = False  # every combined frame showed the plate touching the image edge
+
+    @property
+    def complete(self) -> bool:
+        return bool(self.positions) and all(p.agreed for p in self.positions)
+
+    @property
+    def text(self) -> str | None:
+        return "".join(p.char for p in self.positions) if self.complete else None
+
+    @property
+    def masked(self) -> str | None:
+        return "".join(p.char if p.agreed else "?" for p in self.positions) if self.positions else None
+
+    @property
+    def agreement(self) -> float:
+        """The weakest position's share: how contested the most contested character was."""
+        return round(min((p.share for p in self.positions), default=0.0), 3)
+
+    @property
+    def evidence(self) -> str:
+        if not self.positions:
+            return "insufficient"
+        if self.all_cut:
+            # Frames that all lose the same characters off the edge agree with each other and still
+            # give a shorter, wrong number that fits a format. Never more than uncertain.
+            return "uncertain"
+        if (self.complete and self.frames >= HIGH_FRAMES and self.agreement >= HIGH_SHARE
+                and self.dissent <= HIGH_MAX_DISSENT and self.exact_support >= 2):
+            return "high"
+        if self.complete or self.single_clean:
+            return "possible"
+        return "uncertain"
+
+
+def fuse(reads: list[Read]) -> Fusion:
+    """Align the formatted readings of one vehicle's plate across frames and vote per character."""
+    for r in reads:
+        if r.plate is None:
+            r.plate = parse(r.raw)
+    framed = [r for r in reads if r.plate]
+    frames_with_plate = len({r.frame if r.frame is not None else -i - 1 for i, r in enumerate(reads) if clean(r.raw)})
+    if not framed:
+        return Fusion(None, [], 0, frames_with_plate, 0.0, 0, False)
+    # One vote per frame: within a frame, its strongest formatted read.
+    per_frame: dict[object, Read] = {}
+    for i, r in enumerate(framed):
+        key = r.frame if r.frame is not None else ("read", i)
+        if key not in per_frame or r.weight > per_frame[key].weight:
+            per_frame[key] = r
+    votes = list(per_frame.values())
+    by_layout: dict[str, float] = defaultdict(float)
+    for r in votes:
+        by_layout[layout(r.plate.text)] += r.weight
+    total = sum(by_layout.values()) or 1.0
+    main = max(by_layout, key=lambda k: (by_layout[k], k))
+    group = [r for r in votes if layout(r.plate.text) == main]
+    positions = []
+    for i in range(len(main)):
+        weight: dict[str, float] = defaultdict(float)
+        count: dict[str, int] = defaultdict(int)
+        for r in group:
+            weight[r.plate.text[i]] += r.weight
+            count[r.plate.text[i]] += 1
+        char = max(weight, key=lambda c: (weight[c], count[c], c))
+        share = weight[char] / (sum(weight.values()) or 1.0)
+        positions.append(Position(char, share, count[char], dict(sorted(count.items(), key=lambda kv: -kv[1]))))
+    fused = "".join(p.char for p in positions)
+    only = group[0] if len(group) == 1 else None
+    return Fusion(
+        layout=main, positions=positions, frames=len(group), frames_with_plate=frames_with_plate,
+        dissent=round(1 - by_layout[main] / total, 3),
+        exact_support=sum(1 for r in group if r.plate.text == fused),
+        single_clean=bool(only and len(votes) == 1 and only.plate.corrections == 0 and only.ocr_confidence >= 0.9),
+        all_cut=all(r.cut for r in group),
+    )
 
 
 @dataclass
@@ -145,19 +315,26 @@ class Consensus:
     """What a vehicle's plate reads add up to."""
 
     text: str | None  # the best formatted reading, if any read fitted a format
-    support: int  # how many reads gave exactly that text
+    support: int  # how many frames read exactly that text
     reads: int  # how many plate reads there were in total
-    confidence: float  # mean OCR confidence of the supporting reads
-    corrections: int  # fewest corrections among the supporting reads
+    confidence: float  # mean OCR confidence of the reads that agree with the text (not a probability)
+    corrections: int  # fewest corrections among those reads
     alternatives: list[str] = field(default_factory=list)  # other formatted readings, most supported first
     partial: str | None = None  # longest unformatted reading, when nothing fitted a format
+    fusion: Fusion | None = None  # the character-by-character evidence
+    recovered: bool = False  # the text was assembled from characters agreed across frames; no single frame read it all
+
+    @property
+    def evidence(self) -> str:
+        """high | possible | uncertain | insufficient (see EVIDENCE_LABELS)."""
+        return self.fusion.evidence if self.fusion else "insufficient"
 
     @property
     def status(self) -> str:
-        """read: a formatted reading supported by at least two frames, or one clean read;
-        uncertain: a formatted reading on weaker evidence; partial: only fragments; none."""
+        """read: every character agreed across frames (or one clean read); uncertain: a formatted reading
+        on weaker or contradictory evidence; partial: only fragments; none."""
         if self.text:
-            return "read" if self.support >= 2 or (self.corrections == 0 and self.confidence >= 0.9) else "uncertain"
+            return "read" if self.evidence in ("high", "possible") else "uncertain"
         return "partial" if self.partial else "none"
 
 
@@ -167,6 +344,7 @@ def consensus(reads: list[Read]) -> Consensus:
     for r in reads:
         if r.plate is None:
             r.plate = parse(r.raw)
+    fusion = fuse(reads)
     weights: dict[str, float] = defaultdict(float)
     groups: dict[str, list[Read]] = defaultdict(list)
     for r in reads:
@@ -176,16 +354,23 @@ def consensus(reads: list[Read]) -> Consensus:
     if not weights:
         fragments = sorted((clean(r.raw) for r in reads), key=len, reverse=True)
         partial = fragments[0] if fragments and len(fragments[0]) >= 3 else None
-        return Consensus(None, 0, len(reads), 0.0, 0, partial=partial)
+        return Consensus(None, 0, len(reads), 0.0, 0, partial=partial, fusion=fusion)
     ordered = sorted(weights, key=lambda t: (-weights[t], t))
-    best = groups[ordered[0]]
+    # Every character agreed across frames: that is the reading, even if no single frame got all of it
+    # right (blur hides different characters in different frames). Otherwise the most supported
+    # whole reading is kept, with its status saying the evidence is weak.
+    text = fusion.text or ordered[0]
+    recovered = fusion.text is not None and fusion.text not in weights
+    agreeing = groups.get(text) or [r for r in reads if r.plate and layout(r.plate.text) == fusion.layout]
     return Consensus(
-        text=ordered[0],
-        support=len(best),
+        text=text,
+        support=len({r.frame if r.frame is not None else id(r) for r in groups.get(text, [])}),
         reads=len(reads),
-        confidence=round(sum(r.ocr_confidence for r in best) / len(best), 4),
-        corrections=min(r.plate.corrections for r in best if r.plate),
-        alternatives=ordered[1:4],
+        confidence=round(sum(r.ocr_confidence for r in agreeing) / len(agreeing), 4),
+        corrections=min(r.plate.corrections for r in agreeing if r.plate),
+        alternatives=[t for t in ordered if t != text][:3],
+        fusion=fusion,
+        recovered=recovered,
     )
 
 
@@ -245,10 +430,12 @@ def match(target: str, read: str | None, partial: str | None = None, *, uncertai
         return None
     if read:
         d = distance(target, read)
-        if d == 0 and "?" not in target and not uncertain:
+        unknown = "?" in target or "?" in read
+        if d == 0 and not unknown and not uncertain:
             return PlateMatch("exact", read, 0.0, f"Read as {display(read)}: the same registration number.")
         if d == 0:
-            why = "the plate was read on weak evidence" if uncertain else "the search has unknown characters"
+            why = ("some characters could not be read in enough frames" if "?" in read
+                   else "the plate was read on weak evidence" if uncertain else "the search has unknown characters")
             return PlateMatch("close", read, 0.0, f"Read as {display(read)}; it agrees, but {why}.")
         if d <= 1.5:
             diffs = sum(1 for x, y in zip(target, read, strict=False) if x != y) + abs(len(target) - len(read))

@@ -120,6 +120,16 @@ class AppearanceOut(ORMModel):
     plate_alternatives: list[str] | None = None
     plate_seconds: float | None = None
     has_plate_crop: bool = False
+    # Multi-frame plate evidence (None for analyses made before it existed).
+    plate_evidence: str | None = None  # high | possible | uncertain | insufficient
+    plate_evidence_label: str | None = None  # the same, in words
+    plate_masked: str | None = None  # '?' where frames did not agree
+    plate_frames: int | None = None  # frames combined into the reading
+    plate_frames_with_plate: int | None = None
+    plate_agreement: float | None = None  # weakest character's share of the vote (not a probability)
+    plate_characters: list[dict] | None = None
+    plate_detector_confidence: float | None = None
+    plate_recovered: bool | None = None
     colour: str | None = None
     colour_share: float | None = None
 
@@ -223,6 +233,9 @@ class TargetMatch(BaseModel):
     plate_match: str | None = None  # exact | close | partial
     plate_detail: str | None = None
     plate_distance: float | None = None
+    # The registration match as a whole: High-confidence candidate | Possible match | Uncertain reading.
+    # A rule over the evidence (see app.services.video_targets.match_label), not a calibrated probability.
+    match_label: str | None = None
     similarity: float | None = None  # cosine similarity of appearance fingerprints, -1..1 (not a probability)
     similarity_band: str | None = None  # high | medium | low
     colour_agrees: bool | None = None  # None when either colour is unknown
@@ -251,6 +264,27 @@ class PlateSearchResults(BaseModel):
     matches: list[TargetMatch]
     vehicles_compared: int
     plates_read: int
+    # Vehicles on which no plate could be read well enough: they can neither be matched nor ruled out.
+    insufficient_evidence: int = 0
+
+
+class PlateReadOut(ORMModel):
+    """One frame's OCR observation of a vehicle's plate."""
+
+    id: int
+    frame_number: int
+    seconds: float
+    raw: str
+    text: str | None
+    corrections: int | None
+    ocr_confidence: float
+    detector_confidence: float
+    sharpness: float | None = None
+    contrast: float | None = None
+    quality: float | None = None
+    variant: str | None = None
+    used: bool | None = None
+    has_crop: bool = False
 
 
 class TargetReviewRequest(BaseModel):

@@ -16,6 +16,7 @@ ROLES = ["viewer", "analyst", "editor", "owner"]
 # test_every_endpoint_is_listed fails if an endpoint is added without deciding this.
 ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/department/catalogue"): None,
+    ("GET", "/api/clothing/options"): None,
     ("POST", "/api/department/posting"): None,
     ("GET", "/api/department/staff"): None,
     ("POST", "/api/department/staff/{staff_id}"): None,
@@ -60,6 +61,8 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/video/appearances/{appearance_id}"): "viewer",
     ("GET", "/api/video/appearances/{appearance_id}/image"): "viewer",
     ("GET", "/api/video/appearances/{appearance_id}/reviews"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/plate-reads"): "viewer",
+    ("GET", "/api/video/plate-reads/{read_id}/image"): "viewer",
     ("POST", "/api/video/videos/{item_id}/analyse"): "analyst",
     ("POST", "/api/video/jobs/{job_id}/cancel"): "analyst",
     ("POST", "/api/video/jobs/{job_id}/faces"): "analyst",
@@ -125,6 +128,12 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/statements/{statement_id}/transcribe"): "editor",
     ("POST", "/api/statements/{statement_id}/translate"): "editor",
     ("PATCH", "/api/statements/{statement_id}/translation"): "editor",
+    ("GET", "/api/cases/{case_id}/clothing"): "viewer",
+    ("GET", "/api/clothing/{description_id}/matches"): "viewer",
+    ("GET", "/api/statements/{statement_id}/clothing-suggestions"): "viewer",
+    ("POST", "/api/cases/{case_id}/clothing"): "editor",
+    ("PATCH", "/api/clothing/{description_id}"): "editor",
+    ("DELETE", "/api/clothing/{description_id}"): "editor",
     ("PATCH", "/api/claims/{claim_id}"): "editor",
     ("POST", "/api/claims/{claim_id}/review"): "editor",
     ("POST", "/api/statements/{statement_id}/extract-claims"): "editor",
@@ -162,6 +171,8 @@ BODIES: dict[tuple[str, str], dict] = {
     ("PATCH", "/api/statements/{statement_id}"): {"json": {"title": "Renamed"}},
     ("POST", "/api/statements/{statement_id}/translate"): {"json": {}},
     ("PATCH", "/api/statements/{statement_id}/translation"): {"json": {"text": "Reviewed English text.", "reviewed": True}},
+    ("POST", "/api/cases/{case_id}/clothing"): {"json": {"person_name": "Arjun", "top_colour": "black"}},
+    ("PATCH", "/api/clothing/{description_id}"): {"json": {"top_colour": "black"}},
     ("PATCH", "/api/claims/{claim_id}"): {"json": {"action": "x"}},
     ("POST", "/api/claims/{claim_id}/review"): {"json": {"decision": "accept"}},
     ("POST", "/api/cases/{case_id}/members"): {"json": {"identifier": "NOBODY-1", "role": "viewer"}},
@@ -268,6 +279,7 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
         "person_id": person,
         "location_id": owner.post(f"/api/cases/{cid}/locations", json={"name": "House"}).json()["id"],
         "statement_id": st,
+        "description_id": owner.post(f"/api/cases/{cid}/clothing", json={"person_name": "Arjun", "top_colour": "black", "statement_id": st}).json()["id"],
         "claim_id": claim,
         "item_id": ev,
         "video_id": video.json()["id"],
@@ -282,7 +294,7 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
 def _video_results(case_id: str, video_id: str) -> dict[str, str]:
     """A finished analysis with one appearance, a queued clip and a finished clip, as the video-worker leaves them,
     and a search target with a reference photograph."""
-    from app.models import VideoAppearance, VideoFace, VideoJob, VideoTarget
+    from app.models import VideoAppearance, VideoFace, VideoJob, VideoPlateRead, VideoTarget
     from app.services import storage
 
     with _session() as db:
@@ -310,8 +322,12 @@ def _video_results(case_id: str, video_id: str) -> dict[str, str]:
                          crop_path=f"cases/{case_id}/video/{done.id}/faces/00001_1.jpg")
         storage.save_bytes(b"jpeg", face.crop_path)
         db.add(face)
+        read = VideoPlateRead(job_id=done.id, appearance_id=a.id, frame_number=50, seconds=2, raw="DL8CAF1234", text="DL8CAF1234",
+                              corrections=0, ocr_confidence=0.9, detector_confidence=0.8, crop_path=f"cases/{case_id}/video/{done.id}/00001_plate_00.jpg")
+        storage.save_bytes(b"jpeg", read.crop_path)
+        db.add(read)
         db.commit()
-        return {"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id, "target_id": target.id,
+        return {"read_id": str(read.id),"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id, "target_id": target.id,
                 "face_id": str(face.id)}
 
 

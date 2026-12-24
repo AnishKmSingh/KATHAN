@@ -12,11 +12,13 @@ Error messages from Sarvam are not passed on verbatim: only the HTTP status and 
 Nothing here invents a transcript or a translation: an empty or failed answer is an error.
 """
 
+import hashlib
 import json
 import logging
 import re
+import shutil
+import subprocess
 import time
-import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,7 +147,18 @@ def _raise_for(response: httpx.Response, what: str) -> None:
         raise RecordingTooLong("The recording is longer than 30 seconds.", status=status, code=code)
     base = _HTTP_ERRORS.get(status, f"Sarvam {what} failed")
     detail = f" (HTTP {status}{', ' + code if code else ''})"
-    raise SarvamError(base.rstrip(".") + detail + ("" if base.endswith(".") else "."), status=status, code=code, retryable=status in {429, 500, 502, 503, 504})
+    said = _safe_message(message)
+    text = base.rstrip(".") + detail + "." + (f" Sarvam said: \"{said}\"" if said else "")
+    raise SarvamError(text, status=status, code=code, retryable=status in {429, 500, 502, 503, 504})
+
+
+def _safe_message(message: str) -> str:
+    """Sarvam's own error text, at most 200 characters, with the API key removed should it ever appear in it."""
+    text = " ".join((message or "").split())
+    key = get_settings().sarvam_api_key.get_secret_value().strip()
+    if key:
+        text = text.replace(key, "[key removed]")
+    return text[:200]
 
 
 def _request(method: str, path: str, what: str, *, attempts: int = 3, **kwargs: Any) -> dict[str, Any]:
@@ -182,13 +195,56 @@ def _request(method: str, path: str, what: str, *, attempts: int = 3, **kwargs: 
 # ---- speech-to-text --------------------------------------------------------------------------------
 
 
-def wav_seconds(path: Path) -> float | None:
-    """Length of a WAV file, read from its header; None for other formats or unreadable files."""
+# The audio track of any upload (audio or video) is turned into 16 kHz mono 16-bit PCM WAV before it is sent,
+# labelled audio/wav: what Sarvam's own SDK uploads, at the sample rate Sarvam recommends. The video track is dropped.
+# (FLAC uploaded to the Batch API came back as an empty transcript on a real 42 s recording, 23 Dec 2026.)
+# The original file is only read; the FLAC is a temporary working copy, recorded in the audit log by its hash.
+AUDIO_SETTINGS = ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav"]
+
+
+_MIME = {"wav": "audio/wav", "flac": "audio/flac", "mp3": "audio/mpeg", "m4a": "audio/mp4", "ogg": "audio/ogg"}
+
+
+def _mime(path: Path) -> str:
+    return _MIME.get(path.suffix.lower().lstrip("."), "application/octet-stream")
+
+
+@dataclass
+class PreparedAudio:
+    path: Path
+    seconds: float
+    sha256: str
+    settings: str
+
+
+def prepare_audio(source: Path, workdir: Path) -> PreparedAudio:
+    """Extract the first audio track of `source` into `workdir` as FLAC and measure its length."""
+    ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise SarvamError("ffmpeg is not installed in the backend, so the audio track cannot be prepared for transcription.")
+    out = workdir / "statement_audio.wav"
     try:
-        with wave.open(str(path), "rb") as w:
-            return w.getnframes() / float(w.getframerate())
-    except (wave.Error, EOFError, OSError, ZeroDivisionError):
-        return None
+        run = subprocess.run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(source), *AUDIO_SETTINGS, str(out)],
+                             capture_output=True, text=True, timeout=900, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise SarvamError("Extracting the audio track took too long (over 15 minutes).") from exc
+    if run.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+        if "matches no streams" in (run.stderr or ""):
+            raise SarvamError("This file has no audio track, so there is nothing to transcribe.")
+        last = (run.stderr or "").strip().splitlines()
+        reason = last[-1].replace(str(source), source.name)[:150] if last else "unknown ffmpeg error"
+        raise SarvamError(f"The audio track could not be read from this file ({reason}).")
+    probe = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(out)],
+                           capture_output=True, text=True, timeout=120, check=False)
+    try:
+        seconds = float(probe.stdout.strip())
+    except ValueError as exc:
+        raise SarvamError("The length of the extracted audio could not be measured.") from exc
+    digest = hashlib.sha256()
+    with out.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return PreparedAudio(path=out, seconds=round(seconds, 2), sha256=digest.hexdigest(), settings="ffmpeg " + " ".join(AUDIO_SETTINGS))
 
 
 def check_format(path: Path) -> str:
@@ -215,7 +271,9 @@ def _segments(body: dict[str, Any]) -> list[dict[str, Any]]:
 def _result(body: dict[str, Any], model: str, how: str) -> TranscriptionResult:
     text = (body.get("transcript") or "").strip()
     if not text:
-        raise SarvamError("Sarvam found no speech in this recording.")
+        if not normalise_language(body.get("language_code")):
+            raise SarvamError("Sarvam returned no text and detected no language. If the recording contains speech, set its language and try again.")
+        raise SarvamError(f"Sarvam returned no text for this recording (language {body.get('language_code')}). If it contains speech, check its language and try again.")
     prob = body.get("language_probability")
     return TranscriptionResult(
         text=text,
@@ -232,7 +290,7 @@ def transcribe_short(path: Path, language: str | None) -> TranscriptionResult:
     model = get_settings().sarvam_stt_model
     data = {"model": model, "mode": "transcribe", "language_code": normalise_language(language) or "unknown"}
     with path.open("rb") as fh:
-        body = _request("POST", "/speech-to-text", "speech-to-text", data=data, files={"file": (path.name, fh)})
+        body = _request("POST", "/speech-to-text", "speech-to-text", data=data, files={"file": (path.name, fh, _mime(path))})
     return _result(body, model, "")
 
 
@@ -261,7 +319,7 @@ def start_batch(path: Path, language: str | None) -> BatchJob:
     # The link is a pre-signed storage URL: it carries its own authorisation, so the API key is not sent there.
     try:
         with path.open("rb") as fh:
-            put = httpx.put(url, content=fh, headers={"Content-Type": "application/octet-stream"}, timeout=max(300, get_settings().sarvam_timeout_seconds))
+            put = httpx.put(url, content=fh, headers={"Content-Type": _mime(path)}, timeout=max(300, get_settings().sarvam_timeout_seconds))
     except httpx.HTTPError as exc:
         raise SarvamError(f"Uploading the recording to Sarvam failed ({type(exc).__name__}).", retryable=True) from exc
     if not put.is_success:

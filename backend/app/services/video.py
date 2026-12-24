@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.db.base import utcnow
-from app.models import EvidenceItem, User, VideoAppearance, VideoDetection, VideoJob, VideoWorkerStatus
+from app.models import EvidenceItem, User, VideoAppearance, VideoDetection, VideoJob, VideoPlateRead, VideoWorkerStatus
 from app.schemas.video import (
+    PlateReadOut,
     AppearanceOut,
     AppearancePage,
     ClipRequest,
@@ -28,6 +29,7 @@ from app.schemas.video import (
 )
 from app.services import access, audit, storage
 from app.services import evidence as evidence_svc
+from app.video import plates
 from app.video.labels import CATEGORIES, LABELS
 
 JOB_NOT_FOUND = "Video analysis not found."
@@ -160,7 +162,9 @@ def start_analysis(db: Session, user: User, item_id: str, data: StartAnalysis) -
             "device": settings.video_device,
             "categories": list(CATEGORIES),
             # Stage 2: number plates and appearance fingerprints of vehicles, for target search.
-            "recognition": {"plates": True, "samples_per_track": settings.video_samples_per_track, "categories": ["vehicle"]}
+            "recognition": {"plates": True, "samples_per_track": settings.video_samples_per_track, "categories": ["vehicle"],
+                            "plate_extra_frames": settings.video_plate_extra_frames, "plate_ocr_frames": settings.video_plate_ocr_frames,
+                            "sample_max_side": settings.video_sample_max_side}
             if settings.video_recognition else None,
         },
     )
@@ -194,6 +198,8 @@ def cancel(db: Session, user: User, job_id: str) -> VideoJob:
 def _appearance_out(db: Session, a: VideoAppearance, item: EvidenceItem) -> AppearanceOut:
     out = AppearanceOut.model_validate(a)
     out.has_crop, out.has_frame, out.has_plate_crop = bool(a.crop_path), bool(a.frame_path), bool(a.plate_crop_path)
+    if a.plate_evidence:
+        out.plate_evidence_label = plates.EVIDENCE_LABELS.get(a.plate_evidence)
     out.reviewed_by_name = _name(db, a.reviewed_by_id)
     if item.recording_started_at:
         out.recorded_start = item.recording_started_at + timedelta(seconds=a.start_seconds)
@@ -269,6 +275,29 @@ def detections(db: Session, user: User, job_id: str, start: float, end: float, a
                      label=d.label, confidence=d.confidence, box=[d.x1, d.y1, d.x2, d.y2])
         for d in rows
     ]
+
+
+def plate_reads(db: Session, user: User, appearance_id: str) -> list[PlateReadOut]:
+    """Every frame's OCR observation of this vehicle's plate, in video order."""
+    a = get_appearance(db, user, appearance_id)
+    rows = db.scalars(select(VideoPlateRead).where(VideoPlateRead.appearance_id == a.id).order_by(VideoPlateRead.seconds, VideoPlateRead.id))
+    out = []
+    for r in rows:
+        o = PlateReadOut.model_validate(r)
+        o.has_crop = bool(r.crop_path)
+        out.append(o)
+    return out
+
+
+def plate_read_image(db: Session, user: User, read_id: str) -> Path:
+    """One frame's plate image. Missing, image-less and not-yours all get the same answer."""
+    missing = "Plate image not found."
+    r = db.get(VideoPlateRead, int(read_id)) if read_id.isdigit() and len(read_id) < 19 else None
+    a = db.get(VideoAppearance, r.appearance_id) if r else None
+    if not r or not a or not r.crop_path:
+        raise NotFoundError(missing)
+    access.require(db, user, a.case_id, "viewer", not_found=missing)
+    return storage.absolute_path(r.crop_path)
 
 
 def image_path(db: Session, user: User, appearance_id: str, kind: str) -> Path:

@@ -1,5 +1,5 @@
 import { Bike, Box, Bus, Car, CarFront, RectangleHorizontal, ScanFace, Shapes, Truck, UserRound, type LucideIcon } from 'lucide-react'
-import type { PlateStatus, TargetKind, TargetMatch, TargetReviewStatus, VideoDetection, VideoJob, VideoReviewStatus } from '@/types/api'
+import type { PlateEvidence, PlateStatus, TargetKind, TargetMatch, TargetReviewStatus, VideoDetection, VideoJob, VideoReviewStatus } from '@/types/api'
 
 /** Ways to search one analysed video. Face and object search are later stages and say so honestly. */
 export const SEARCH_MODES: { id: string; label: string; icon: LucideIcon; available: boolean; note?: string; onPersonCard?: boolean }[] = [
@@ -133,8 +133,8 @@ export function normalisePlate(text: string): string {
 }
 
 export const PLATE_STATUS: Record<PlateStatus, { label: string; tone: string; hint: string }> = {
-  read: { label: 'Plate read', tone: 'bg-ok-soft text-ok', hint: 'The same reading in at least two frames, or one clean read.' },
-  uncertain: { label: 'Uncertain reading', tone: 'bg-warn-soft text-warn', hint: 'Read in one frame only, or characters had to be corrected. Check the plate image.' },
+  read: { label: 'Plate read', tone: 'bg-ok-soft text-ok', hint: 'Every character agreed across at least two frames, or one clean read.' },
+  uncertain: { label: 'Uncertain reading', tone: 'bg-warn-soft text-warn', hint: 'Frames disagreed on some characters, or only one weak read. Check the plate image.' },
   partial: { label: 'Partly legible', tone: 'bg-warn-soft text-warn', hint: 'Only some characters could be read.' },
   none: { label: 'Plate not legible', tone: 'bg-subtle text-muted', hint: 'No plate found, or too small or blurred to read.' },
 }
@@ -143,6 +143,32 @@ export const PLATE_MATCH: Record<'exact' | 'close' | 'partial', { label: string;
   exact: { label: 'Exact registration match', tone: 'bg-ok-soft text-ok', hint: 'Every character agrees and the plate was read clearly.' },
   close: { label: 'Close reading', tone: 'bg-warn-soft text-warn', hint: 'Differs by a character or two, often an OCR mix-up such as O/0 or B/8. Check the plate image.' },
   partial: { label: 'Partial plate', tone: 'bg-info-soft text-info', hint: 'Only part of the plate was legible, and that part occurs in the registration.' },
+}
+
+/** Multi-frame plate evidence. Rules over the frames' readings, not calibrated probabilities. */
+export const PLATE_EVIDENCE: Record<PlateEvidence, { label: string; tone: string; hint: string }> = {
+  high: {
+    label: 'High-confidence candidate',
+    tone: 'bg-ok-soft text-ok',
+    hint: 'Every character agreed in at least three frames, and at least two frames read the whole number. Still needs an investigator to confirm.',
+  },
+  possible: { label: 'Possible match', tone: 'bg-brand-soft text-brand-strong', hint: 'Every character agreed in at least two frames, or one clean read. Check the plate images.' },
+  uncertain: { label: 'Uncertain reading', tone: 'bg-warn-soft text-warn', hint: 'Frames disagreed on some characters. Unknown characters are shown as ?.' },
+  insufficient: { label: 'Insufficient visual evidence', tone: 'bg-subtle text-muted', hint: 'No frame gave a valid registration. The vehicle can neither be matched nor ruled out by its plate.' },
+}
+
+export const MATCH_LABEL_TONE: Record<string, string> = {
+  'High-confidence candidate': 'bg-ok-soft text-ok',
+  'Possible match': 'bg-brand-soft text-brand-strong',
+  'Uncertain reading': 'bg-warn-soft text-warn',
+  'Insufficient visual evidence': 'bg-subtle text-muted',
+}
+
+export const OCR_VARIANT: Record<string, string> = {
+  plain: 'as recorded',
+  rec_only: 'single-line read',
+  enhanced: 'contrast enhanced',
+  enhanced_rec_only: 'contrast enhanced, single-line read',
 }
 
 export const SIMILARITY_BAND: Record<'high' | 'medium' | 'low', { label: string; tone: string }> = {
