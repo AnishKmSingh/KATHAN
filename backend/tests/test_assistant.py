@@ -157,3 +157,74 @@ def test_chats_are_saved_like_chatgpt_and_private_to_the_person_who_asked(client
 
     with _session() as db:  # deleting a chat does not delete the record of what was asked
         assert db.query(AuditLog).filter_by(action="assistant.asked", case_id=cid).count() == 3
+
+
+def _meeting_case(client: TestClient, number: str) -> dict:
+    """Samriddh's and Ananaya's faces on tracks 1 and 2, which meet at 4-6 s; tracks 4 and 5 meet at 40 s, faces unknown."""
+    import numpy as np
+
+    from app.db.base import utcnow
+    from app.models import PersonFaceReference, VideoAppearance, VideoFace, VideoJob
+
+    def unit(*v: float) -> np.ndarray:
+        x = np.zeros(128, np.float32)
+        x[: len(v)] = v
+        return x / np.linalg.norm(x)
+
+    case = client.post("/api/cases", json={
+        "case_number": number, "title": "Laptop missing", "category": "Theft", "incident_date": "2026-12-22",
+        "persons": [{"name": "Samriddh", "role": "person_of_interest"}, {"name": "Ananaya", "role": "witness"}],
+    }).json()
+    people = {p["name"]: p["id"] for p in case["persons"]}
+    video = client.post(f"/api/cases/{case['id']}/evidence", data={"category": "video"},
+                        files={"file": ("audi.mp4", MP4 + number.encode(), "video/mp4")}).json()
+    job = client.post(f"/api/video/videos/{video['id']}/analyse").json()
+    _finish(job["id"], [(1, "person", 4.0, 6.0, 0.9), (2, "person", 4.0, 6.0, 0.9), (3, "person", 20.0, 30.0, 0.9),
+                        (4, "person", 40.0, 42.0, 0.8), (5, "person", 40.0, 42.0, 0.8)])
+    with _session() as db:
+        tracks = {a.track_id: a for a in db.query(VideoAppearance).filter_by(job_id=job["id"])}
+        faces = VideoJob(case_id=case["id"], evidence_item_id=video["id"], kind="faces", status="completed", stage="completed",
+                         source_sha256=video["sha256"], settings={}, params={"analysis_job_id": job["id"]}, stats={})
+        db.add(faces)
+        db.flush()
+        for track, vec in ((1, unit(1, 0.2)), (2, unit(0, 1, 0.2))):
+            db.add(VideoFace(job_id=faces.id, appearance_id=tracks[track].id, frame_number=100, seconds=4.0, box=[0, 0, 40, 40], width_px=40,
+                             detector_score=0.9, frontal=0.9, sharpness=100, quality=0.8, model="sface_2021dec", vector=vec.tobytes(), crop_path=None))
+        for name, vec in (("Samriddh", unit(1, 0.1)), ("Ananaya", unit(0, 1, 0.1))):
+            db.add(PersonFaceReference(case_id=case["id"], person_id=people[name], photo_sha256="x" * 64, status="ready", vector=vec.tobytes(),
+                                       model="sface_2021dec", face_width_px=42, faces_in_photo=1, processed_at=utcnow()))
+        db.commit()
+        return {"case_id": case["id"], "video": video, "tracks": {t: a.id for t, a in tracks.items()}}
+
+
+def test_a_collision_question_gets_the_cctv_moment_with_both_people_outlined(client: TestClient, rules_only: None) -> None:
+    s = _meeting_case(client, "ASK-M1")
+    out = _ask(client, s["case_id"], "When did Samriidh collide with Ananya?")  # misspelt, as people type
+    first = out["answer"].splitlines()[1]
+    assert first.startswith("• EV-001 at 0:04") and "face similar to Samriddh" in first and "face similar to Ananaya" in first
+    assert "possible match" in first and "not identified" not in first
+    src = out["sources"][0]
+    assert {src["appearance_id"], src["other_appearance_id"]} == {s["tracks"][1], s["tracks"][2]} and src["seconds"] == 4.0
+    # The unknown pair is still listed, after the people asked about, and never named.
+    assert "0:40" in out["answer"] and "person 4 (not identified)" in out["answer"]
+    assert "0:20" not in out["answer"]  # someone alone is no meeting
+    assert "Watch each moment" in out["answer"]
+
+
+def test_meetings_are_found_without_a_recording_start_and_ranked_by_the_people_asked_about(client: TestClient) -> None:
+    from app.models import User
+    from app.services.assistant import Context, tool_people_meeting
+
+    s = _meeting_case(client, "ASK-M2")
+    with _session() as db:
+        from app.models import Case
+
+        ctx = Context(db=db, user=db.query(User).first(), case=db.get(Case, s["case_id"]))
+        r = tool_people_meeting(ctx, "Samrit", "Ananya")
+        assert r["people_asked_about"] == ["Samriddh", "Ananaya"]
+        best = r["events"][0]
+        assert best["matches_the_people_asked_about"] == "both" and best["closest_at_video_time"] == "0:04"
+        assert best["recorded_time"] is None and best["video_time"] == "0:04–0:06"  # the video time is known without a recording start
+        assert [e["matches_the_people_asked_about"] for e in r["events"]] == ["both", "none"]
+        assert "one person standing behind" not in r["how_found"] and "one behind the other" in r["how_found"]
+        db.rollback()

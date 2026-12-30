@@ -33,6 +33,7 @@ function boxAt(boxes: TrackBox[], t: number, tolerance: number): TrackBox | null
 export function MatchPlayer({
   evidenceId,
   appearanceId,
+  otherAppearanceId,
   faceId,
   startAt,
   title,
@@ -46,11 +47,13 @@ export function MatchPlayer({
 }: {
   evidenceId: string
   appearanceId: string
+  /** A second tracked person to outline too, e.g. the other person in a meeting or collision. */
+  otherAppearanceId?: string
   faceId?: number
   startAt: number
   title: string
   description?: string
-  /** Written above the box, e.g. "Possible match: Samriddh · 0.71". */
+  /** Written above the box, e.g. "Possible match: Samriddh · 0.71". Two people: each box is named by its track number. */
   label: string
   tone: keyof typeof MATCH_TONE
   notice: string
@@ -62,6 +65,10 @@ export function MatchPlayer({
   const track = useApi(
     () => api.get<AppearanceTrack>(`/video/appearances/${appearanceId}/track`, { params: { face_id: faceId } }).then((r) => r.data),
     [appearanceId, faceId],
+  )
+  const other = useApi(
+    () => (otherAppearanceId ? api.get<AppearanceTrack>(`/video/appearances/${otherAppearanceId}/track`).then((r) => r.data) : Promise.resolve(null)),
+    [otherAppearanceId],
   )
   const src = link.data ? `${api.defaults.baseURL}/evidence/${evidenceId}/media?token=${encodeURIComponent(link.data.token)}` : null
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -88,40 +95,46 @@ export function MatchPlayer({
     if (!ctx) return
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, w, h)
+    const o = other.data
     const b = t ? boxAt(t.boxes, v.currentTime, t.tolerance) : null
-    setVisible((prev) => (prev === !!b ? prev : !!b))
-    if (!show || !t || !b) return
+    const ob = o ? boxAt(o.boxes, v.currentTime, o.tolerance) : null
+    setVisible((prev) => (prev === !!(b || ob) ? prev : !!(b || ob)))
+    if (!show || !t) return
     const rect = pictureRect(w, h, t.width || v.videoWidth, t.height || v.videoHeight)
     const place = ([x1, y1, x2, y2]: number[]) => [rect.x + x1 * rect.scale, rect.y + y1 * rect.scale, (x2 - x1) * rect.scale, (y2 - y1) * rect.scale]
-    const [x, y, bw, bh] = place(b.box)
-    // A soft glow behind the box so it stands out on light and dark footage.
-    ctx.save()
-    ctx.shadowColor = color
-    ctx.shadowBlur = 12
-    ctx.lineWidth = 3
-    ctx.strokeStyle = color
-    ctx.strokeRect(x, y, bw, bh)
-    ctx.restore()
-    // Corner brackets.
-    const k = Math.min(18, bw / 3, bh / 3)
-    ctx.lineWidth = 5
-    ctx.strokeStyle = color
-    for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) {
-      ctx.beginPath()
-      ctx.moveTo(cx, cy + dy * k)
-      ctx.lineTo(cx, cy)
-      ctx.lineTo(cx + dx * k, cy)
-      ctx.stroke()
+    const outline = (box: number[], text: string) => {
+      const [x, y, bw, bh] = place(box)
+      // A soft glow behind the box so it stands out on light and dark footage.
+      ctx.save()
+      ctx.shadowColor = color
+      ctx.shadowBlur = 12
+      ctx.lineWidth = 3
+      ctx.strokeStyle = color
+      ctx.strokeRect(x, y, bw, bh)
+      ctx.restore()
+      // Corner brackets.
+      const k = Math.min(18, bw / 3, bh / 3)
+      ctx.lineWidth = 5
+      ctx.strokeStyle = color
+      for (const [cx, cy, dx, dy] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) {
+        ctx.beginPath()
+        ctx.moveTo(cx, cy + dy * k)
+        ctx.lineTo(cx, cy)
+        ctx.lineTo(cx + dx * k, cy)
+        ctx.stroke()
+      }
+      ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif'
+      const tw = ctx.measureText(text).width + 10
+      const ly = y >= 20 ? y - 20 : y + bh
+      ctx.fillStyle = color
+      ctx.fillRect(x - 1.5, ly, tw, 20)
+      ctx.fillStyle = '#fff'
+      ctx.fillText(text, x + 3.5, ly + 14)
     }
-    ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif'
-    const tw = ctx.measureText(label).width + 10
-    const ly = y >= 20 ? y - 20 : y + bh
-    ctx.fillStyle = color
-    ctx.fillRect(x - 1.5, ly, tw, 20)
-    ctx.fillStyle = '#fff'
-    ctx.fillText(label, x + 3.5, ly + 14)
+    if (b) outline(b.box, o ? `Person ${t.number}` : label)
+    if (o && ob) outline(ob.box, `Person ${o.number}`)
     // The face that was compared, at the moment it was taken from.
-    if (t.face && Math.abs(t.face.seconds - v.currentTime) <= Math.max(t.tolerance, 0.5)) {
+    if (b && t.face && Math.abs(t.face.seconds - v.currentTime) <= Math.max(t.tolerance, 0.5)) {
       const [fx, fy, fw, fh] = place(t.face.box)
       ctx.setLineDash([5, 3])
       ctx.lineWidth = 2
@@ -129,7 +142,7 @@ export function MatchPlayer({
       ctx.strokeRect(fx, fy, fw, fh)
       ctx.setLineDash([])
     }
-  }, [color, label, show, track.data])
+  }, [color, label, other.data, show, track.data])
 
   useEffect(() => {
     let raf = 0
@@ -186,7 +199,7 @@ export function MatchPlayer({
           </Button>
           <span className="flex items-center gap-1.5 text-xs text-ink-2">
             <span className="size-2.5 rounded-sm border-2" style={{ borderColor: color }} />
-            {visible ? 'Outlined: the person this result is about' : t ? `Not in view now (in view ${clock(t.start_seconds)} – ${clock(t.end_seconds)})` : 'Loading boxes…'}
+            {visible ? (otherAppearanceId ? 'Outlined: the two tracked people this result is about' : 'Outlined: the person this result is about') : t ? `Not in view now (in view ${clock(t.start_seconds)} – ${clock(t.end_seconds)})` : 'Loading boxes…'}
           </span>
           <span className="ml-auto text-right font-mono text-xs text-ink-2 tabular">
             {clock(now)} <span className="text-faint">video time</span>

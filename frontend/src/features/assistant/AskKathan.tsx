@@ -250,12 +250,17 @@ export function AskKathanTab() {
         <MatchPlayer
           evidenceId={video.evidence_id}
           appearanceId={video.appearance_id}
+          otherAppearanceId={video.other_appearance_id ?? undefined}
           faceId={video.face_id ?? undefined}
           startAt={Math.max(0, (video.seconds ?? 0) - 2)}
           title={video.label}
           label={video.label}
           tone="match"
-          notice="Opened from an Ask KATHAN answer."
+          notice={
+            video.other_appearance_id
+              ? 'Opened from an Ask KATHAN answer. Starts 2 s before the two people are closest. Boxes that overlap can also mean one person standing behind the other: watch the moment to decide.'
+              : 'Opened from an Ask KATHAN answer.'
+          }
           tz={c.timezone}
           onClose={() => setVideo(null)}
         />

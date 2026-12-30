@@ -356,6 +356,145 @@ def tool_cctv_face_matches(ctx: Context, person: str) -> dict:
                     "investigator; the others are possible matches that need confirmation."}
 
 
+# ---- people meeting: collisions, handovers, talking close together ----------------------------------------------
+
+CONTACT_IOU = 0.05  # boxes overlap at least this much (intersection over union)...
+CONTACT_GAP = 0.6  # ...or their centres are closer than this many box heights
+EVENT_GAP_SECONDS = 1.5  # contact frames closer than this belong to one meeting
+
+
+def _who(ctx: Context, item: EvidenceItem, job: VideoJob, appearance_ids: set[str]) -> dict[str, dict]:
+    """Who each tracked person may be: investigator-confirmed names, and the closest face match among the case's people.
+
+    A face match is a similarity score for an investigator to check, never an identification."""
+    import numpy as np
+
+    from app.models import PersonFaceReference, VideoFace
+    from app.services.video_faces import latest_face_job
+
+    db = ctx.db
+    threshold = get_settings().video_face_threshold
+    out: dict[str, dict] = {aid: {"confirmed_as": [], "rejected_as": [], "possible_face_match": None} for aid in appearance_ids}
+    for aid, name, status in db.execute(
+        select(VideoFaceReview.appearance_id, Person.name, VideoFaceReview.status).join(Person, Person.id == VideoFaceReview.person_id)
+        .where(VideoFaceReview.appearance_id.in_(appearance_ids), VideoFaceReview.status.in_(("confirmed", "rejected")))
+    ):
+        out[aid]["confirmed_as" if status == "confirmed" else "rejected_as"].append(name)
+    faces_job = latest_face_job(db, job.id, ("completed",))
+    refs = [(p.name, np.frombuffer(r.vector, np.float32)) for r, p in db.execute(
+        select(PersonFaceReference, Person).join(Person, Person.id == PersonFaceReference.person_id)
+        .where(Person.case_id == ctx.case.id, PersonFaceReference.status == "ready")) if r.vector]
+    if faces_job and refs:
+        best: dict[str, tuple[float, str]] = {}
+        for f in db.scalars(select(VideoFace).where(VideoFace.job_id == faces_job.id, VideoFace.appearance_id.in_(appearance_ids))):
+            v = np.frombuffer(f.vector, np.float32)
+            for name, ref in refs:
+                if name in out[f.appearance_id]["rejected_as"]:
+                    continue
+                score = float(np.dot(ref, v))
+                if f.appearance_id not in best or score > best[f.appearance_id][0]:
+                    best[f.appearance_id] = (score, name)
+        for aid, (score, name) in best.items():
+            out[aid]["possible_face_match"] = {"person": name, "face_similarity": round(score, 3),
+                                               "strength": "possible" if score >= threshold else "weak"}
+    for aid, w in out.items():
+        if not w["confirmed_as"] and w["possible_face_match"] is None:
+            w["note"] = "no usable face seen" if faces_job else "faces not indexed for this video"
+    return out
+
+
+def _names(w: dict, threshold_only: bool = True) -> set[str]:
+    names = set(w["confirmed_as"])
+    m = w.get("possible_face_match")
+    if m and (m["strength"] == "possible" or not threshold_only):
+        names.add(m["person"])
+    return names
+
+
+def tool_people_meeting(ctx: Context, person_a: str | None = None, person_b: str | None = None, evidence_code: str | None = None) -> dict:
+    """Moments in the videos when two tracked people come into contact or very close: a collision, a handover, a meeting."""
+    db = ctx.db
+    people = {p.name for p in db.scalars(select(Person).where(Person.case_id == ctx.case.id))}
+
+    def resolve(q: str | None) -> str | None:
+        if not q:
+            return None
+        q = q.strip().lower()
+        return next((n for n in people if q in n.lower() or n.lower() in q or _similar(q, n.lower())), None)
+
+    wanted = [n for n in (resolve(person_a), resolve(person_b)) if n]
+    events, notes = [], []
+    for item, job in _pick_videos(ctx, evidence_code):
+        if job is None:
+            notes.append(f"{item.evidence_code} has not been analysed by AI Video Intelligence yet.")
+            continue
+        numbers = dict(db.execute(select(VideoAppearance.id, VideoAppearance.number).where(VideoAppearance.job_id == job.id,
+                                                                                         VideoAppearance.category == "person")).all())
+        frames: dict[int, list] = {}
+        for aid, frame, sec, x1, y1, x2, y2 in db.execute(
+            select(VideoDetection.appearance_id, VideoDetection.frame_number, VideoDetection.seconds,
+                   VideoDetection.x1, VideoDetection.y1, VideoDetection.x2, VideoDetection.y2)
+            .where(VideoDetection.job_id == job.id, VideoDetection.label == "person")
+        ):
+            frames.setdefault(frame, []).append((aid, sec, x1, y1, x2, y2))
+        contacts: dict[tuple[str, str], list[tuple[float, float, float]]] = {}
+        for boxes in frames.values():
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    a, b = sorted((boxes[i], boxes[j]), key=lambda x: x[0])
+                    ix = max(0.0, min(a[4], b[4]) - max(a[2], b[2]))
+                    iy = max(0.0, min(a[5], b[5]) - max(a[3], b[3]))
+                    inter = ix * iy
+                    union = (a[4] - a[2]) * (a[5] - a[3]) + (b[4] - b[2]) * (b[5] - b[3]) - inter
+                    iou = inter / union if union > 0 else 0.0
+                    height = ((a[5] - a[3]) + (b[5] - b[3])) / 2 or 1.0
+                    gap = (((a[2] + a[4]) / 2 - (b[2] + b[4]) / 2) ** 2 + ((a[3] + a[5]) / 2 - (b[3] + b[5]) / 2) ** 2) ** 0.5 / height
+                    if iou >= CONTACT_IOU or gap <= CONTACT_GAP:
+                        contacts.setdefault((a[0], b[0]), []).append((a[1], iou, gap))
+        found = []
+        for (a, b), hits in contacts.items():
+            hits.sort()
+            run = [hits[0]]
+            for h in hits[1:] + [None]:
+                if h is not None and h[0] - run[-1][0] <= EVENT_GAP_SECONDS:
+                    run.append(h)
+                    continue
+                closest = max(run, key=lambda r: (r[1], -r[2]))
+                found.append((a, b, run[0][0], run[-1][0], closest[0], closest[1], closest[2], len(run)))
+                if h is not None:
+                    run = [h]
+        if not found:
+            continue
+        who = _who(ctx, item, job, {x for f in found for x in f[:2]})
+        for a, b, start, end, at, iou, gap, n in found:
+            names_a, names_b = _names(who[a]), _names(who[b])
+            match = "none"
+            if len(wanted) == 2 and ((wanted[0] in names_a and wanted[1] in names_b) or (wanted[1] in names_a and wanted[0] in names_b)):
+                match = "both"
+            elif wanted and any(w in names_a | names_b for w in wanted):
+                match = "one"
+            events.append({
+                "video": item.evidence_code, "camera": item.camera_id, "location": item.camera_location,
+                "video_time": _clock(start) if end - start < 0.5 else f"{_clock(start)}–{_clock(end)}",
+                "closest_at_video_time": _clock(at), "closest_seconds": round(at, 2), "recorded_time": _recorded(ctx, item, at),
+                "contact": "boxes overlap" if iou >= CONTACT_IOU else "very close", "overlap": round(iou, 2), "frames_in_contact": n,
+                "person_1": {"tracked_person": numbers.get(a), **who[a]}, "person_2": {"tracked_person": numbers.get(b), **who[b]},
+                "matches_the_people_asked_about": match if wanted else None,
+                "_rank": ({"both": 0, "one": 1, "none": 2}[match], -iou, gap),
+                "source": ctx.source(kind="video", evidence_id=item.id, evidence_code=item.evidence_code, appearance_id=a, other_appearance_id=b,
+                                     seconds=at, label=f"People {numbers.get(a)} and {numbers.get(b)} meet in {item.evidence_code} at {_clock(at)}"),
+            })
+    events.sort(key=lambda e: e.pop("_rank"))
+    return {
+        "people_asked_about": wanted or None, "events": events[:12], "more_events": max(0, len(events) - 12), "not_searched": notes,
+        "how_found": ("KATHAN compares the boxes of every two tracked people in each analysed frame (about 5 per second). 'boxes overlap' or "
+                      "'very close' can be a collision, a handover or a conversation, but also two people one behind the other as seen by the "
+                      "camera: the investigator must watch the moment. video_time is the time in the video file and is always known; "
+                      "recorded_time needs the video's recording start. Who each tracked person is comes only from investigator confirmations "
+                      "or face similarity (a possible match, not an identification); 'weak' face matches must not be treated as matches."),
+    }
+
+
 TOOLS: dict[str, tuple[Any, str, dict]] = {
     "case_overview": (tool_case_overview, "The case: people, statements, evidence items and what was detected in each video.", {}),
     "count_objects": (tool_count_objects, "Count an object type (or people/vehicles) in the analysed videos.", {
@@ -367,6 +506,11 @@ TOOLS: dict[str, tuple[Any, str, dict]] = {
     "search_claims": (tool_search_claims, "Claims from the statements. Filter by person name and/or keywords (null for all).", {
         "person": {"type": ["string", "null"]}, "keywords": {"type": ["string", "null"]}}),
     "timeline": (tool_timeline, "Events with a clock time, in order. Optionally one person's.", {"person": {"type": ["string", "null"]}}),
+    "people_meeting": (tool_people_meeting, "Moments in the CCTV when two tracked people collide, touch or come very close (meeting, handover), "
+                       "with the video timestamp and who each person may be. Use for any question about people meeting, colliding or passing "
+                       "something.", {
+        "person_a": {"type": ["string", "null"]}, "person_b": {"type": ["string", "null"]},
+        "evidence_code": {"type": ["string", "null"], "description": "One video, e.g. EV-001; null for all videos."}}),
     "findings": (tool_findings, "Results of the case analysis: supported claims and potential contradictions.", {}),
     "cctv_face_matches": (tool_cctv_face_matches, "Find in CCTV: moments a tracked person's face is similar to a case person's photograph.", {
         "person": {"type": "string"}}),
@@ -401,6 +545,9 @@ Rules:
 - The video cannot show whose an object is, or its brand or model. If asked, say so plainly and point to what the statements say instead.
 - Statements and claims are what people said, not facts. Say "X says ..." for them.
 - If the lookups do not contain the answer, say what is missing and how the investigator can get it (e.g. analyse a video again, set a recording start time, add a photo).
+- Video moments: the time inside the video (e.g. "EV-002 at 0:05") is always known, even when the recording start is not set. Always give it, and add the clock time only when the lookup has one. Never say a CCTV moment cannot be found just because the recording start is missing.
+- For people meeting, colliding, bumping into each other or handing something over, use people_meeting (not the timeline: the timeline holds statement times, not CCTV moments). Give the best moment first, say who each tracked person may be and how sure that is, and ask the investigator to watch the moment.
+- When a question is about something a person said happened, also check the CCTV lookups if the event could be visible in the videos, and say whether the video shows it.
 - Be short and clear: a direct answer first, then the key details. Plain language; no markdown headings. Answer in the language of the question."""
 
 
@@ -469,6 +616,30 @@ def find_label(question: str) -> str | None:
 
 def _ask_rules(ctx: Context, question: str) -> str:
     q = question.lower()
+    if re.search(r"collid|collision|bump|crash|clash|meet|met\b|hand(?:ed|s)? over|handover|together|touch|takra", q):
+        names = [p.name for p in ctx.db.scalars(select(Person).where(Person.case_id == ctx.case.id))]
+        words = re.findall(r"\w+", q)
+        asked = [n for n in names if any(w == n.lower() or _similar(w, n.lower()) for w in words)]
+        code = m[0].upper() if (m := re.search(r"ev-\d+", q)) else None
+        r = run_tool(ctx, "people_meeting", {"person_a": asked[0] if asked else None, "person_b": asked[1] if len(asked) > 1 else None,
+                                             "evidence_code": code})
+        if not r["events"]:
+            return "\n".join(r["not_searched"] or ["No two tracked people come into contact in the analysed videos."])
+
+        def who(p: dict) -> str:
+            if p["confirmed_as"]:
+                return f"person {p['tracked_person']} (confirmed by an investigator as {', '.join(p['confirmed_as'])})"
+            m = p.get("possible_face_match")
+            if m and m["strength"] == "possible":
+                return f"person {p['tracked_person']} (face similar to {m['person']}, {m['face_similarity']}: possible match)"
+            return f"person {p['tracked_person']} (not identified)"
+
+        lines = ["Moments when two tracked people come into contact, best first:"]
+        for e in r["events"][:5]:
+            lines.append(f"• {e['video']} at {e['closest_at_video_time']}" + (f" ({e['recorded_time']})" if e.get("recorded_time") else "")
+                         + f": {who(e['person_1'])} and {who(e['person_2'])}, {e['contact']} [{e['source']}].")
+        return "\n".join(lines) + ("\n\nWatch each moment: overlapping boxes can also be one person standing behind the other. "
+                                   "Face matches are possible matches for an investigator to confirm, not identifications.")
     label = find_label(question)
     code = m[0].upper() if (m := re.search(r"ev-\d+", q)) else None
     if label and re.search(r"how many|count|number of|kitne|kitni", q):

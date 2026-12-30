@@ -1238,6 +1238,8 @@ export interface AssistantSource {
   evidence_id?: string
   evidence_code?: string
   appearance_id?: string
+  /** A second tracked person, for a meeting or collision: both are outlined in the player. */
+  other_appearance_id?: string
   face_id?: number | null
   seconds?: number
   claim_id?: string
