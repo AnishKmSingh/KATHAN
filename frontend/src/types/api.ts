@@ -1252,4 +1252,32 @@ export interface AssistantAnswer {
   lookups: string[]
   warnings: string[]
   sent_to_ai: boolean
+  conversation_id: string
+  message_id: string
+}
+
+export interface AssistantMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  sources: AssistantSource[]
+  method: string | null
+  lookups: string[]
+  warnings: string[]
+  sent_to_ai: boolean
+  created_at: string
+}
+
+/** A saved Ask KATHAN chat. Only the person who started it sees it. */
+export interface AssistantConversation {
+  id: string
+  case_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  messages: number | null
+}
+
+export interface AssistantConversationDetail extends AssistantConversation {
+  items: AssistantMessage[]
 }

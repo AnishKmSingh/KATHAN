@@ -1,5 +1,6 @@
 """ORM models. Importing this package registers every table on Base.metadata."""
 
+from app.models.assistant import AssistantConversation, AssistantMessage
 from app.models.analysis import CorrelationRun, Finding, FindingEvidence, ReviewAction
 from app.models.audit import AuditLog, Report
 from app.models.case import Case, CaseMember, Location, Person
@@ -23,6 +24,8 @@ from app.models.video import (
 )
 
 __all__ = [
+    "AssistantConversation",
+    "AssistantMessage",
     "AuditLog",
     "Case",
     "CaseMember",

@@ -37,8 +37,8 @@ def rules_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "assistant_use_llm", False)
 
 
-def _ask(c: TestClient, case_id: str, question: str, history: list | None = None) -> dict:
-    r = c.post(f"/api/cases/{case_id}/assistant", json={"question": question, "history": history or []})
+def _ask(c: TestClient, case_id: str, question: str, conversation_id: str | None = None) -> dict:
+    r = c.post(f"/api/cases/{case_id}/assistant", json={"question": question, "conversation_id": conversation_id})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -91,12 +91,16 @@ def test_the_ai_gets_only_lookup_text_and_its_citations_become_links(client: Tes
 
     monkeypatch.setattr(assistant, "chat_completion", fake)
     s = _case(client, "ASK-4")
-    out = _ask(client, s["case_id"], "How many chairs?", [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}])
+    out = _ask(client, s["case_id"], "How many chairs?")
     assert out["answer"].startswith("Up to 3 chairs") and out["sent_to_ai"] and out["method"].startswith("llm:openai")
     assert [src["ref"] for src in out["sources"]] == ["S1"]  # an invented reference (S99) links to nothing
     text = json.dumps(sent)
     assert "stored_path" not in text and "crop_path" not in text and "jpeg" not in text.lower()
-    assert [m["role"] for m in sent[0]][:4] == ["system", "system", "user", "assistant"]
+    # The follow-up in the same chat brings the earlier turns, without their old source numbers.
+    sent.clear()
+    _ask(client, s["case_id"], "And in EV-001?", out["conversation_id"])
+    assert [m["role"] for m in sent[0]][:5] == ["system", "system", "user", "assistant", "user"]
+    assert sent[0][2]["content"] == "How many chairs?" and "[S" not in sent[0][3]["content"]
 
 
 def test_viewers_can_ask_and_outsiders_cannot_see_the_case(client: TestClient, rules_only: None) -> None:
@@ -116,3 +120,40 @@ def test_question_words_map_to_detector_labels() -> None:
     assert find_label("When does the bag appear") == "backpack"
     assert find_label("How many people entered") == "person"
     assert find_label("What did Ananya say?") is None
+
+
+def test_chats_are_saved_like_chatgpt_and_private_to_the_person_who_asked(client: TestClient, rules_only: None) -> None:
+    s = _case(client, "ASK-6")
+    cid = s["case_id"]
+    first = _ask(client, cid, "How many chairs are there?")
+    second = _ask(client, cid, "When does a laptop appear?", first["conversation_id"])
+    assert second["conversation_id"] == first["conversation_id"]
+    other = _ask(client, cid, "How many people?")  # no conversation: a new chat
+    assert other["conversation_id"] != first["conversation_id"]
+
+    chats = client.get(f"/api/cases/{cid}/assistant/conversations").json()
+    assert [c["title"] for c in chats] == ["How many people?", "How many chairs are there?"]  # newest first
+    assert [c["messages"] for c in chats] == [2, 4]
+    chat = client.get(f"/api/cases/{cid}/assistant/conversations/{first['conversation_id']}").json()
+    assert [(m["role"], m["content"][:20]) for m in chat["items"]] == [
+        ("user", "How many chairs are t"[:20]), ("assistant", first["answer"][:20]),
+        ("user", "When does a laptop a"), ("assistant", second["answer"][:20])]
+    assert chat["items"][1]["sources"] == first["sources"] and chat["items"][1]["method"] == "rules"
+
+    # Another member of the case sees only their own chats, and cannot open, continue or delete this one.
+    viewer = _member(client, cid, "AK-P", "viewer")
+    assert viewer.get(f"/api/cases/{cid}/assistant/conversations").json() == []
+    url = f"/api/cases/{cid}/assistant/conversations/{first['conversation_id']}"
+    assert viewer.get(url).status_code == 404 and viewer.delete(url).status_code == 404
+    assert viewer.post(f"/api/cases/{cid}/assistant", json={"question": "Hi", "conversation_id": first["conversation_id"]}).status_code == 404
+    # Nor through another case's address.
+    elsewhere = _case(client, "ASK-7")["case_id"]
+    assert client.get(f"/api/cases/{elsewhere}/assistant/conversations/{first['conversation_id']}").status_code == 404
+
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
+    assert [c["title"] for c in client.get(f"/api/cases/{cid}/assistant/conversations").json()] == ["How many people?"]
+    from app.models import AuditLog
+
+    with _session() as db:  # deleting a chat does not delete the record of what was asked
+        assert db.query(AuditLog).filter_by(action="assistant.asked", case_id=cid).count() == 3

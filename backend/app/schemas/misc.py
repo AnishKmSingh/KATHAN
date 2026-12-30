@@ -130,14 +130,9 @@ class NetworkOut(BaseModel):
     analysed: bool = False  # False = no analysis has run, so no claim is compared with records yet
 
 
-class AssistantTurn(BaseModel):
-    role: str  # user | assistant
-    content: str
-
-
 class AssistantQuestion(BaseModel):
     question: str
-    history: list[AssistantTurn] = []
+    conversation_id: str | None = None  # continue this saved chat; none starts a new one
 
 
 class AssistantAnswer(BaseModel):
@@ -148,3 +143,30 @@ class AssistantAnswer(BaseModel):
     lookups: list[str]
     warnings: list[str] = []
     sent_to_ai: bool  # True when the lookups' text results were sent to the AI provider
+    conversation_id: str
+    message_id: str
+
+
+class AssistantMessageOut(BaseModel):
+    id: str
+    role: str
+    content: str
+    sources: list[dict[str, Any]]
+    method: str | None
+    lookups: list[str]
+    warnings: list[str]
+    sent_to_ai: bool
+    created_at: datetime
+
+
+class AssistantConversationOut(BaseModel):
+    id: str
+    case_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    messages: int | None = None
+
+
+class AssistantConversationDetail(AssistantConversationOut):
+    items: list[AssistantMessageOut]

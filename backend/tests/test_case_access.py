@@ -91,6 +91,10 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/cases/{case_id}/analysis/runs"): "viewer",
     ("GET", "/api/cases/{case_id}/timeline"): "viewer",
     ("POST", "/api/cases/{case_id}/assistant"): "viewer",
+    ("GET", "/api/cases/{case_id}/assistant/conversations"): "viewer",
+    # A saved chat belongs to the person who started it, not to a case role: tested in test_assistant.py.
+    ("GET", "/api/cases/{case_id}/assistant/conversations/{conversation_id}"): None,
+    ("DELETE", "/api/cases/{case_id}/assistant/conversations/{conversation_id}"): None,
     ("GET", "/api/cases/{case_id}/network"): "viewer",
     ("GET", "/api/cases/{case_id}/reports"): "viewer",
     ("GET", "/api/statements/{statement_id}"): "viewer",

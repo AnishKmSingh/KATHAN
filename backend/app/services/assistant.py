@@ -26,8 +26,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.errors import ServiceUnavailable, ValidationFailed
+from app.core.errors import NotFoundError, ServiceUnavailable, ValidationFailed
 from app.models import (
+    AssistantConversation,
+    AssistantMessage,
     Case,
     Claim,
     EvidenceItem,
@@ -504,14 +506,70 @@ def _ask_rules(ctx: Context, question: str) -> str:
 # ---- entry point ---------------------------------------------------------------------------------------------------
 
 
-def ask(db: Session, user: User, case: Case, question: str, history: list[dict] | None = None) -> dict:
+CONVERSATION_NOT_FOUND = "Conversation not found."
+
+
+def _conversation(db: Session, user: User, conversation_id: str, case_id: str | None = None) -> AssistantConversation:
+    """A chat is private to the person who started it, and only while they can still see its case."""
+    from app.services import access
+
+    c = db.get(AssistantConversation, conversation_id)
+    if not c or c.user_id != user.id or (case_id and c.case_id != case_id):
+        raise NotFoundError(CONVERSATION_NOT_FOUND)
+    access.require(db, user, c.case_id, "viewer", not_found=CONVERSATION_NOT_FOUND)
+    return c
+
+
+def _message_out(m: AssistantMessage) -> dict:
+    return {"id": m.id, "role": m.role, "content": m.content, "sources": m.sources or [], "method": m.method,
+            "lookups": m.lookups or [], "warnings": m.warnings or [], "sent_to_ai": m.sent_to_ai, "created_at": m.created_at}
+
+
+def _conversation_out(c: AssistantConversation, messages: int | None = None) -> dict:
+    return {"id": c.id, "case_id": c.case_id, "title": c.title, "created_at": c.created_at, "updated_at": c.updated_at, "messages": messages}
+
+
+def list_conversations(db: Session, user: User, case: Case) -> list[dict]:
+    rows = db.execute(
+        select(AssistantConversation, func.count(AssistantMessage.id))
+        .outerjoin(AssistantMessage, AssistantMessage.conversation_id == AssistantConversation.id)
+        .where(AssistantConversation.case_id == case.id, AssistantConversation.user_id == user.id)
+        .group_by(AssistantConversation.id).order_by(AssistantConversation.updated_at.desc()).limit(100)
+    ).all()
+    return [_conversation_out(c, n) for c, n in rows]
+
+
+def get_conversation(db: Session, user: User, case: Case, conversation_id: str) -> dict:
+    c = _conversation(db, user, conversation_id, case.id)
+    messages = db.scalars(select(AssistantMessage).where(AssistantMessage.conversation_id == c.id)
+                          .order_by(AssistantMessage.created_at, AssistantMessage.role.desc()))
+    return _conversation_out(c) | {"items": [_message_out(m) for m in messages]}
+
+
+def delete_conversation(db: Session, user: User, case: Case, conversation_id: str) -> None:
+    """Removes the chat from the list. The questions and answers stay in the case's audit log."""
+    c = _conversation(db, user, conversation_id, case.id)
+    audit.record(db, action="assistant.conversation_deleted", summary=f"Deleted the Ask KATHAN chat “{c.title}”", user=user,
+                 case_id=case.id, entity_type="case", entity_id=case.id, details={"conversation_id": c.id, "title": c.title})
+    db.delete(c)
+    db.commit()
+
+
+def ask(db: Session, user: User, case: Case, question: str, conversation_id: str | None = None) -> dict:
+    from app.db.base import utcnow
+
     question = (question or "").strip()
     if not question:
         raise ValidationFailed("Type a question.")
     if len(question) > MAX_QUESTION:
         raise ValidationFailed(f"Keep the question under {MAX_QUESTION} characters.")
-    history = [{"role": h["role"], "content": str(h["content"])[:4000]} for h in (history or [])
-               if h.get("role") in ("user", "assistant") and h.get("content")][-MAX_HISTORY:]
+    convo = _conversation(db, user, conversation_id, case.id) if conversation_id else None
+    history: list[dict] = []
+    if convo:
+        earlier = list(db.scalars(select(AssistantMessage).where(AssistantMessage.conversation_id == convo.id)
+                                  .order_by(AssistantMessage.created_at.desc(), AssistantMessage.role).limit(MAX_HISTORY)))
+        # Source numbers start again at S1 for every answer, so old ones are taken out: the AI must not cite them again.
+        history = [{"role": m.role, "content": re.sub(r"\s*\[S\d+(?:\s*,\s*S\d+)*\]", "", m.content)[:4000]} for m in reversed(earlier)]
     s = get_settings()
     ctx = Context(db=db, user=user, case=case)
     use_llm = s.assistant_use_llm and s.llm_configured and s.llm_provider == "openai"
@@ -524,12 +582,22 @@ def ask(db: Session, user: User, case: Case, question: str, history: list[dict] 
         answer, method = _ask_rules(ctx, question), "rules"
     cited = set(re.findall(r"\[(S\d+)\]", answer)) | set(re.findall(r"\b(S\d+)\b", " ".join(re.findall(r"\[([S\d,\s]+)\]", answer))))
     sources = [src for src in ctx.sources if src["ref"] in cited]
+    now = utcnow()
+    if convo is None:
+        convo = AssistantConversation(case_id=case.id, user_id=user.id, title=question[:117] + ("…" if len(question) > 117 else ""), updated_at=now)
+        db.add(convo)
+        db.flush()
+    convo.updated_at = now
+    db.add(AssistantMessage(conversation_id=convo.id, role="user", content=question, created_at=now))
+    reply = AssistantMessage(conversation_id=convo.id, role="assistant", content=answer, sources=sources, method=method,
+                             lookups=ctx.tools_used, warnings=warnings, sent_to_ai=method != "rules", created_at=now)
+    db.add(reply)
     audit.record(
         db, action="assistant.asked", summary=f"Asked KATHAN: {question[:200]}", user=user, case_id=case.id,
         entity_type="case", entity_id=case.id,
-        details={"question": question, "answer": answer[:4000], "method": method, "lookups": ctx.tools_used,
+        details={"question": question, "answer": answer[:4000], "method": method, "lookups": ctx.tools_used, "conversation_id": convo.id,
                  "sources": [{k: v for k, v in src.items() if k in ("ref", "kind", "label")} for src in sources]},
     )
     db.commit()
     return {"answer": answer, "sources": sources, "method": method, "lookups": ctx.tools_used, "warnings": warnings,
-            "sent_to_ai": method != "rules"}
+            "sent_to_ai": method != "rules", "conversation_id": convo.id, "message_id": reply.id}

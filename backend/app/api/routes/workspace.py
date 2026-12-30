@@ -8,7 +8,13 @@ from app.api.deps import DB, AnalystCase, CurrentUser, ViewCase
 from app.core.config import get_settings
 from app.correlation import ENGINE_VERSION
 from app.models import AuditLog, Case, Report, User
-from app.schemas.misc import AssistantAnswer, AssistantQuestion, AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
+from app.schemas.misc import (
+    AssistantAnswer,
+    AssistantConversationDetail,
+    AssistantConversationOut,
+    AssistantQuestion,
+)
+from app.schemas.misc import AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
 from app.services import reports as report_service
 from app.services import access, storage
 from app.services.dashboard import build_dashboard
@@ -28,7 +34,29 @@ def ask_kathan(case: ViewCase, data: AssistantQuestion, db: DB, user: CurrentUse
     """Ask KATHAN: answers from the case's records, each fact linked to its source."""
     from app.services.assistant import ask
 
-    return ask(db, user, case, data.question, [h.model_dump() for h in data.history])
+    return ask(db, user, case, data.question, data.conversation_id)
+
+
+@router.get("/cases/{case_id}/assistant/conversations", response_model=list[AssistantConversationOut])
+def assistant_conversations(case: ViewCase, db: DB, user: CurrentUser) -> list[dict]:
+    """Your saved Ask KATHAN chats in this case, newest first. Other people's chats are never listed."""
+    from app.services.assistant import list_conversations
+
+    return list_conversations(db, user, case)
+
+
+@router.get("/cases/{case_id}/assistant/conversations/{conversation_id}", response_model=AssistantConversationDetail)
+def assistant_conversation(case: ViewCase, conversation_id: str, db: DB, user: CurrentUser) -> dict:
+    from app.services.assistant import get_conversation
+
+    return get_conversation(db, user, case, conversation_id)
+
+
+@router.delete("/cases/{case_id}/assistant/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_assistant_conversation(case: ViewCase, conversation_id: str, db: DB, user: CurrentUser) -> None:
+    from app.services.assistant import delete_conversation
+
+    delete_conversation(db, user, case, conversation_id)
 
 
 @router.get("/cases/{case_id}/timeline", response_model=TimelineOut)
