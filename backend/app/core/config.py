@@ -107,7 +107,7 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr = SecretStr("")
     openai_model: str = "gpt-4.1-mini"
     gemini_api_key: SecretStr = SecretStr("")
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     llm_timeout_seconds: int = 240  # a long statement with many claims can take over a minute
     # Ask KATHAN (case chatbot). The AI model receives text results of KATHAN's own lookups, never video, photos or faces.
     # False: only the built-in rules answer (counts and "when does X appear"), and nothing is sent to an AI provider.

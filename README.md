@@ -101,7 +101,7 @@ KATHAN works fully without any API key: claim extraction uses the labelled demon
 | Feature | `.env` entries |
 |---|---|
 | Claim extraction with OpenAI | `LLM_PROVIDER=openai`, `OPENAI_API_KEY=...`, optionally `OPENAI_MODEL` (default `gpt-4.1-mini`) |
-| Claim extraction with Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, optionally `GEMINI_MODEL` (default `gemini-2.5-flash`) |
+| Claim extraction with Gemini | `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=...`, optionally `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) |
 | Audio/video transcription | `STT_PROVIDER=openai`, `OPENAI_API_KEY=...`, optionally `OPENAI_STT_MODEL` (default `whisper-1`) |
 
 Speech-to-text accepts MP3, WAV, M4A, OGG, FLAC, MP4 and WEBM up to 25 MB. Other recordings (AAC, MOV, MKV) are stored, but need converting first or a typed transcript. A recording that already has text is never transcribed again, so corrections cannot be lost.

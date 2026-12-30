@@ -6,6 +6,7 @@ from app.models.audit import AuditLog, Report
 from app.models.case import Case, CaseMember, Location, Person
 from app.models.clothing import ClothingDescription
 from app.models.evidence import EvidenceItem, EvidenceNotification, EvidenceRecord
+from app.models.gaps import EvidenceGap, FollowUpTask, GapAnalysisRun, GapEvent, GapLink, PolicyRequirement, PolicyScan, TaskClaim
 from app.models.statement import Claim, Statement, StatementVersion
 from app.models.user import OtpChallenge, RevokedSession, User
 from app.models.video import (
@@ -35,6 +36,14 @@ __all__ = [
     "EvidenceItem",
     "EvidenceNotification",
     "EvidenceRecord",
+    "EvidenceGap",
+    "FollowUpTask",
+    "TaskClaim",
+    "GapAnalysisRun",
+    "GapEvent",
+    "GapLink",
+    "PolicyRequirement",
+    "PolicyScan",
     "Finding",
     "FindingEvidence",
     "Location",

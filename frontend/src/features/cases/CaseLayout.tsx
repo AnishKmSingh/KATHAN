@@ -44,6 +44,7 @@ export function CaseLayout() {
     { to: 'evidence', label: 'Evidence', count: s.evidence_items },
     { to: 'claims', label: 'Claims', count: s.claims },
     { to: 'analysis', label: 'Analysis', count: s.potential_contradictions || undefined, warn: s.potential_contradictions > 0 },
+    { to: 'gaps', label: 'Gaps & Tasks', count: s.gaps_active || undefined },
     { to: 'timeline', label: 'Timeline' },
     { to: 'ask', label: 'Ask KATHAN' },
     { to: 'network', label: 'Evidence Map' },
