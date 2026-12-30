@@ -11,8 +11,8 @@ export const SEARCH_MODES: { id: string; label: string; icon: LucideIcon; availa
     note: 'Face search by reference photo is on each person\'s card: Case → Overview → People → Find in CCTV',
   },
   {
-    id: 'object', label: 'Object', icon: Shapes, available: false,
-    note: 'Bags, backpacks, suitcases and phones are a later stage: they need to be added to the detector first. Arbitrary objects cannot be recognised without a suitable model.',
+    id: 'object', label: 'Object', icon: Shapes, available: true,
+    note: 'Chairs, laptops, bags, phones and a few other everyday objects. Videos analysed before objects were added must be analysed again.',
   },
 ]
 
@@ -24,8 +24,23 @@ export const VEHICLE_TYPES: { id: string; label: string; icon: LucideIcon }[] = 
   { id: 'truck', label: 'Truck', icon: Truck },
 ]
 
+/** Everyday objects the detector looks for. It cannot tell an object's brand or owner. */
+export const OBJECT_TYPES: { id: string; label: string }[] = [
+  { id: 'laptop', label: 'Laptop' },
+  { id: 'backpack', label: 'Backpack' },
+  { id: 'handbag', label: 'Handbag' },
+  { id: 'suitcase', label: 'Suitcase' },
+  { id: 'cell phone', label: 'Phone' },
+  { id: 'chair', label: 'Chair' },
+  { id: 'keyboard', label: 'Keyboard' },
+  { id: 'mouse', label: 'Mouse' },
+  { id: 'bottle', label: 'Bottle' },
+  { id: 'book', label: 'Book' },
+]
+
 export const LABEL_NAME: Record<string, string> = {
   person: 'Person', car: 'Car', motorcycle: 'Motorcycle', bicycle: 'Bicycle', bus: 'Bus', truck: 'Truck',
+  ...Object.fromEntries(OBJECT_TYPES.map((o) => [o.id, o.label])),
 }
 
 /** The worker's real stages, in order. Detection and tracking happen together, frame by frame. */

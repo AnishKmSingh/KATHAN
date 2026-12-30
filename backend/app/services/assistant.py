@@ -1,0 +1,535 @@
+"""Ask KATHAN: a case chatbot that answers from the case's own records.
+
+How an answer is made:
+- KATHAN's own code does every lookup and count ("tools" below): objects and people in the analysed videos,
+  statements and claims, the timeline, analysis findings and Find in CCTV results.
+- An AI model (the configured OpenAI or Gemini provider) chooses which lookups to run and words the answer.
+  It receives only the text results of those lookups: never a video, frame, photo or face.
+- Every fact in an answer carries a source ([S1], [S2]...) that the page turns into a link: a video moment
+  (played with the green box), a claim or an evidence item.
+- Without an AI provider (or with assistant_use_llm off) simple questions are answered by fixed rules:
+  "how many chairs", "when does a laptop appear", and nothing is sent anywhere.
+
+Detection results are what the detector found, not certainties; possible face matches are not identifications.
+"""
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.errors import ServiceUnavailable, ValidationFailed
+from app.models import (
+    Case,
+    Claim,
+    EvidenceItem,
+    Finding,
+    Person,
+    Statement,
+    User,
+    VideoAppearance,
+    VideoDetection,
+    VideoFaceReview,
+    VideoJob,
+)
+from app.services import audit
+from app.video.labels import LABELS, OBJECT_LABELS
+
+MAX_QUESTION = 1000
+MAX_HISTORY = 8
+MAX_LIST = 25
+
+# Words people use -> detector labels. Plurals are handled by stripping a final "s".
+SYNONYMS = {
+    "people": "person", "persons": "person", "man": "person", "men": "person", "woman": "person", "women": "person",
+    "phone": "cell phone", "phones": "cell phone", "mobile": "cell phone", "mobiles": "cell phone", "cellphone": "cell phone",
+    "bag": "backpack", "bags": "backpack", "purse": "handbag", "luggage": "suitcase", "notebook": "laptop", "macbook": "laptop",
+    "bike": "motorcycle", "scooter": "motorcycle", "cycle": "bicycle", "seat": "chair", "seats": "chair",
+}
+LABEL_NAME = {"cell phone": "phone"}
+
+
+def _clock(seconds: float) -> str:
+    s = int(round(seconds))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+@dataclass
+class Context:
+    db: Session
+    user: User
+    case: Case
+    sources: list[dict] = field(default_factory=list)
+    tools_used: list[str] = field(default_factory=list)
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.case.timezone or "UTC")
+
+    def when(self, t: datetime | None) -> str | None:
+        return t.astimezone(self.tz).strftime("%d %b %Y %H:%M:%S") if t else None
+
+    def source(self, **s: Any) -> str:
+        ref = f"S{len(self.sources) + 1}"
+        self.sources.append({"ref": ref, **s})
+        return ref
+
+
+# ---- lookups --------------------------------------------------------------------------------------------------
+
+
+def _videos(ctx: Context) -> list[tuple[EvidenceItem, VideoJob | None]]:
+    """The case's current, approved videos and the newest completed analysis of each."""
+    out = []
+    items = ctx.db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == ctx.case.id, EvidenceItem.category == "video",
+                                                      EvidenceItem.is_current, EvidenceItem.approval_status == "approved")
+                           .order_by(EvidenceItem.evidence_code))
+    for item in items:
+        job = ctx.db.scalar(select(VideoJob).where(VideoJob.evidence_item_id == item.id, VideoJob.kind == "analysis",
+                                                   VideoJob.status == "completed").order_by(VideoJob.created_at.desc()).limit(1))
+        out.append((item, job))
+    return out
+
+
+def _searched(job: VideoJob) -> list[str]:
+    """The object types this analysis looked for (older analyses looked only for people and vehicles)."""
+    classes = ((job.stats or {}).get("model") or {}).get("classes")
+    return list(classes) if classes else ["person", "bicycle", "car", "motorcycle", "bus", "truck"]
+
+
+def _pick_videos(ctx: Context, evidence_code: str | None) -> list[tuple[EvidenceItem, VideoJob | None]]:
+    videos = _videos(ctx)
+    if evidence_code:
+        videos = [v for v in videos if v[0].evidence_code.lower() == evidence_code.strip().lower()]
+    return videos
+
+
+def _video_note(item: EvidenceItem, job: VideoJob | None, label: str) -> str | None:
+    if job is None:
+        return f"{item.evidence_code} has not been analysed by AI Video Intelligence yet."
+    if label not in _searched(job):
+        return (f"{item.evidence_code} was analysed before KATHAN looked for {label}s: analyse it again "
+                f"(AI Video Intelligence) to search it for {label}s.")
+    return None
+
+
+def tool_case_overview(ctx: Context) -> dict:
+    db, case = ctx.db, ctx.case
+    persons = list(db.scalars(select(Person).where(Person.case_id == case.id).order_by(Person.created_at)))
+    names = {p.id: p.name for p in persons}
+    statements = list(db.scalars(select(Statement).where(Statement.case_id == case.id).order_by(Statement.created_at)))
+    claims = Counter(db.scalars(select(Claim.statement_id).where(Claim.case_id == case.id, Claim.review_status != "rejected")))
+    evidence = list(db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case.id, EvidenceItem.is_current)
+                               .order_by(EvidenceItem.evidence_code)))
+    videos = {item.id: job for item, job in _videos(ctx)}
+    out_evidence = []
+    for e in evidence:
+        row: dict[str, Any] = {"code": e.evidence_code, "category": e.category, "title": e.title, "approval": e.approval_status,
+                               "source": ctx.source(kind="evidence", evidence_id=e.id, evidence_code=e.evidence_code, label=e.title)}
+        if e.category == "video":
+            job = videos.get(e.id)
+            row |= {"camera": " · ".join(x for x in (e.camera_id, e.camera_location) if x) or None,
+                    "recording_start": ctx.when(e.recording_started_at) or "not set",
+                    "analysed": bool(job), "duration_seconds": ((job.video_info or {}).get("duration_seconds") if job else None),
+                    "detected_counts": (dict(db.execute(select(VideoAppearance.label, func.count()).where(VideoAppearance.job_id == job.id)
+                                                        .group_by(VideoAppearance.label)).all()) if job else {}),
+                    "object_types_searched": _searched(job) if job else []}
+        elif e.record_count:
+            row["records"] = e.record_count
+        out_evidence.append(row)
+    return {
+        "case": {"title": case.title, "case_number": case.case_number, "category": case.category,
+                 "incident_date": str(case.incident_date) if case.incident_date else None, "timezone": case.timezone},
+        "people": [{"name": p.name, "role": p.role, "phones": p.phone_numbers, "devices": p.device_ids} for p in persons],
+        "statements": [{"title": s.title, "person": names.get(s.person_id), "language": s.language, "claims": claims.get(s.id, 0),
+                        "source": ctx.source(kind="statement", statement_id=s.id, label=s.title)} for s in statements],
+        "evidence": out_evidence,
+    }
+
+
+def tool_count_objects(ctx: Context, label: str, evidence_code: str | None = None) -> dict:
+    """How many of an object type the detector found in each analysed video."""
+    db = ctx.db
+    results, notes = [], []
+    for item, job in _pick_videos(ctx, evidence_code):
+        if note := _video_note(item, job, label):
+            notes.append(note)
+            continue
+        tracks = db.scalar(select(func.count()).select_from(VideoAppearance).where(VideoAppearance.job_id == job.id,
+                                                                                    VideoAppearance.label == label)) or 0
+        row: dict[str, Any] = {"video": item.evidence_code, "camera": item.camera_id, "location": item.camera_location,
+                               "tracked_separately": tracks, "most_visible_at_once": 0}
+        if tracks:
+            per_frame = db.execute(
+                select(VideoDetection.frame_number, func.min(VideoDetection.seconds), func.count(func.distinct(VideoDetection.track_id)))
+                .where(VideoDetection.job_id == job.id, VideoDetection.label == label)
+                .group_by(VideoDetection.frame_number).order_by(func.count(func.distinct(VideoDetection.track_id)).desc(),
+                                                                VideoDetection.frame_number).limit(1)
+            ).first()
+            if per_frame:
+                _, seconds, n = per_frame
+                row |= {"most_visible_at_once": n, "at_video_time": _clock(seconds), "at_recorded_time": _recorded(ctx, item, seconds)}
+                best = db.scalar(select(VideoAppearance).where(VideoAppearance.job_id == job.id, VideoAppearance.label == label,
+                                                               VideoAppearance.start_seconds <= seconds + 0.5,
+                                                               VideoAppearance.end_seconds >= seconds - 0.5)
+                                 .order_by(VideoAppearance.max_confidence.desc()).limit(1))
+                if best:
+                    row["source"] = ctx.source(kind="video", evidence_id=item.id, evidence_code=item.evidence_code, appearance_id=best.id,
+                                               seconds=seconds, label=f"{_name(label)} in {item.evidence_code} at {_clock(seconds)}")
+        results.append(row)
+    return {
+        "object": label, "videos": results, "not_searched": notes,
+        "how_counted": ("most_visible_at_once = the most seen in one analysed frame: the best estimate of how many there are. "
+                        "tracked_separately can count the same object more than once if it was hidden and seen again. "
+                        "Objects hidden behind others, out of shot or very small are missed; the detector can also be wrong."),
+    }
+
+
+def _recorded(ctx: Context, item: EvidenceItem, seconds: float) -> str | None:
+    if not item.recording_started_at:
+        return None
+    from datetime import timedelta
+
+    return ctx.when(item.recording_started_at + timedelta(seconds=seconds))
+
+
+def _name(label: str) -> str:
+    return LABEL_NAME.get(label, label)
+
+
+def _holders(ctx: Context, job: VideoJob, a: VideoAppearance) -> list[dict]:
+    """Tracked people whose box contains this object's centre in the same frame: who it was with, never whose it is."""
+    db = ctx.db
+    obj = list(db.scalars(select(VideoDetection).where(VideoDetection.appearance_id == a.id).limit(2000)))
+    frames = {d.frame_number: d for d in obj}
+    if not frames:
+        return []
+    people = db.execute(
+        select(VideoDetection.frame_number, VideoDetection.appearance_id, VideoDetection.x1, VideoDetection.y1, VideoDetection.x2, VideoDetection.y2)
+        .where(VideoDetection.job_id == job.id, VideoDetection.label == "person", VideoDetection.frame_number.in_(list(frames)))
+    ).all()
+    together: Counter[str] = Counter()
+    for frame, pid, x1, y1, x2, y2 in people:
+        d = frames[frame]
+        cx, cy = (d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2
+        if x1 <= cx <= x2 and y1 <= cy <= y2:
+            together[pid] += 1
+    out = []
+    for pid, n in together.most_common(3):
+        if n < max(2, len(frames) // 5):
+            continue
+        p = db.get(VideoAppearance, pid)
+        confirmed = db.scalars(select(Person.name).join(VideoFaceReview, VideoFaceReview.person_id == Person.id)
+                               .where(VideoFaceReview.appearance_id == pid, VideoFaceReview.status == "confirmed")).all()
+        out.append({"tracked_person": p.number if p else None, "frames_together": n, "frames_of_object": len(frames),
+                    "identified_by_investigator_as": list(confirmed) or None})
+    return out
+
+
+def tool_find_objects(ctx: Context, label: str, evidence_code: str | None = None) -> dict:
+    """When and where an object type (or people) appears in the analysed videos."""
+    db = ctx.db
+    found, notes = [], []
+    for item, job in _pick_videos(ctx, evidence_code):
+        if note := _video_note(item, job, label):
+            notes.append(note)
+            continue
+        rows = list(db.scalars(select(VideoAppearance).where(VideoAppearance.job_id == job.id, VideoAppearance.label == label)
+                               .order_by(VideoAppearance.start_seconds).limit(MAX_LIST)))
+        for a in rows:
+            row = {"video": item.evidence_code, "camera": item.camera_id, "location": item.camera_location,
+                   "track": a.number, "video_time": f"{_clock(a.start_seconds)}–{_clock(a.end_seconds)}",
+                   "recorded_time": _recorded(ctx, item, a.start_seconds), "detector_confidence": round(a.max_confidence, 2),
+                   "source": ctx.source(kind="video", evidence_id=item.id, evidence_code=item.evidence_code, appearance_id=a.id,
+                                        seconds=a.best_seconds, label=f"{_name(label).capitalize()} {a.number} in {item.evidence_code} at {_clock(a.start_seconds)}")}
+            if label != "person":
+                row["seen_with_tracked_people"] = _holders(ctx, job, a)
+            found.append(row)
+    return {"object": label, "appearances": found, "not_searched": notes,
+            "note": "detector_confidence is the detector's score, not a probability. 'seen_with_tracked_people' means the object was "
+                    "inside a person's box in those frames (carried, held or just in front of them): it does not show whose it is. "
+                    "The video cannot show an object's brand or owner."}
+
+
+def tool_search_claims(ctx: Context, person: str | None = None, keywords: str | None = None) -> dict:
+    """Claims from the case's statements, optionally for one person and/or containing words."""
+    db = ctx.db
+    persons = {p.id: p.name for p in db.scalars(select(Person).where(Person.case_id == ctx.case.id))}
+    statements = {s.id: s for s in db.scalars(select(Statement).where(Statement.case_id == ctx.case.id))}
+    wanted = None
+    if person:
+        q = person.strip().lower()
+        wanted = {pid for pid, n in persons.items() if q in n.lower() or n.lower() in q or _similar(q, n.lower())}
+        if not wanted:
+            return {"claims": [], "note": f"No person called '{person}' in this case. People: {', '.join(persons.values())}."}
+    words = [w for w in re.findall(r"\w+", (keywords or "").lower()) if len(w) > 2]
+    out = []
+    for c in db.scalars(select(Claim).where(Claim.case_id == ctx.case.id, Claim.review_status != "rejected").order_by(Claim.claim_code)):
+        st = statements.get(c.statement_id)
+        speaker_id = st.person_id if st else None
+        if wanted and not ({speaker_id, c.counterpart_person_id} & wanted):
+            continue
+        text = f"{c.normalized_claim} {c.original_sentence}".lower()
+        if words and not any(w in text or w.rstrip("s") in text for w in words):
+            continue
+        out.append({"code": c.claim_code, "speaker": persons.get(speaker_id) or c.speaker, "claim": c.normalized_claim,
+                    "original_sentence": c.original_sentence, "event_type": c.event_type,
+                    "stated_time": ctx.when(c.time_start) or "no time stated", "time_precision": c.time_precision,
+                    "place": c.location_text, "review_status": c.review_status,
+                    "source": ctx.source(kind="claim", claim_id=c.id, claim_code=c.claim_code, statement_id=c.statement_id,
+                                         label=f"{c.claim_code}: {c.normalized_claim[:80]}")})
+        if len(out) >= 60:
+            break
+    return {"claims": out, "note": "Claims are what people said in their statements, not established facts."}
+
+
+def _similar(a: str, b: str) -> bool:
+    """Spelling variants of a name (Samrit / Samriddh, Ananya / Ananaya): same first three letters."""
+    return len(a) >= 3 and len(b) >= 3 and a[:3] == b[:3]
+
+
+def tool_timeline(ctx: Context, person: str | None = None) -> dict:
+    from app.services.timeline import build_timeline
+
+    tl = build_timeline(ctx.db, ctx.case)
+    names = {p.id: p.name for p in tl.persons}
+    wanted = {pid for pid, n in names.items() if person and (person.lower() in n.lower() or _similar(person.lower(), n.lower()))}
+    events = [e for e in tl.events if not person or set(e.person_ids) & wanted]
+    out = []
+    for e in events[:60]:
+        src = (ctx.source(kind="claim", claim_id=e.source_ref.get("claim_id"), claim_code=e.source_ref.get("claim_code"),
+                          statement_id=e.source_ref.get("statement_id"), label=e.label[:90]) if e.kind == "claim"
+               else ctx.source(kind="evidence", evidence_id=e.source_ref.get("evidence_item_id"), label=e.label[:90]))
+        out.append({"time": ctx.when(e.start), "kind": e.lane, "event": e.label, "people": [names.get(p) for p in e.person_ids],
+                    "source": src})
+    return {"events": out, "claims_without_time": len(tl.excluded_without_time),
+            "videos_without_recording_start": [v["evidence_code"] for v in tl.videos_without_time]}
+
+
+def tool_findings(ctx: Context) -> dict:
+    from app.correlation.engine import latest_run
+
+    run = latest_run(ctx.db, ctx.case.id)
+    if not run:
+        return {"findings": [], "note": "The analysis (Analysis tab) has not been run for this case yet."}
+    claims = {c.id: c for c in ctx.db.scalars(select(Claim).where(Claim.case_id == ctx.case.id))}
+    out = []
+    for f in ctx.db.scalars(select(Finding).where(Finding.run_id == run.id).order_by(Finding.finding_code).limit(60)):
+        c = claims.get(f.claim_id)
+        out.append({"code": f.finding_code, "status": f.status.replace("_", " "), "title": f.title, "explanation": f.explanation,
+                    "claim": c.claim_code if c else None, "confidence": f.confidence, "review_status": f.review_status,
+                    "source": ctx.source(kind="claim", claim_id=f.claim_id, claim_code=c.claim_code if c else None,
+                                         statement_id=c.statement_id if c else None, label=f"{f.finding_code}: {f.title[:80]}")})
+    return {"findings": out, "note": "Findings are rule-based comparisons for an investigator to review, not conclusions."}
+
+
+def tool_cctv_face_matches(ctx: Context, person: str) -> dict:
+    from app.services.video_faces import search_person
+
+    people = list(ctx.db.scalars(select(Person).where(Person.case_id == ctx.case.id)))
+    q = person.strip().lower()
+    match = next((p for p in people if q in p.name.lower() or p.name.lower() in q or _similar(q, p.name.lower())), None)
+    if not match:
+        return {"note": f"No person called '{person}' in this case. People: {', '.join(p.name for p in people)}."}
+    r = search_person(ctx.db, ctx.user, match.id)
+    moments = []
+    for m in r["moments"][:10]:
+        moments.append({"video": m["evidence_code"], "video_time": f"{_clock(m['start_seconds'])}–{_clock(m['end_seconds'])}",
+                        "recorded_time": ctx.when(m["recorded_start"]), "face_similarity": m["score"], "strength": m["strength"],
+                        "investigator_review": (m["review"] or {}).get("status") or "not reviewed",
+                        "source": ctx.source(kind="video", evidence_id=m["evidence_id"], evidence_code=m["evidence_code"],
+                                             appearance_id=m["appearance_id"], seconds=m["face_seconds"], face_id=m["face_id"],
+                                             label=f"Possible match: {match.name} in {m['evidence_code']} at {_clock(m['face_seconds'])}")})
+    return {"person": match.name, "photo": (r["reference"] or {}).get("status") or "no photograph added",
+            "moments": moments, "videos": [{"video": v["evidence_code"], "status": v["status"], "message": v["message"]} for v in r["videos"]],
+            "note": "face_similarity is a similarity score (not a probability). Only moments marked 'confirmed' were checked by an "
+                    "investigator; the others are possible matches that need confirmation."}
+
+
+TOOLS: dict[str, tuple[Any, str, dict]] = {
+    "case_overview": (tool_case_overview, "The case: people, statements, evidence items and what was detected in each video.", {}),
+    "count_objects": (tool_count_objects, "Count an object type (or people/vehicles) in the analysed videos.", {
+        "label": {"type": "string", "enum": list(LABELS)},
+        "evidence_code": {"type": ["string", "null"], "description": "One video, e.g. EV-001; null for all videos."}}),
+    "find_objects": (tool_find_objects, "When and where an object type (or people) appears in the videos, and which tracked people it was with.", {
+        "label": {"type": "string", "enum": list(LABELS)},
+        "evidence_code": {"type": ["string", "null"], "description": "One video, e.g. EV-001; null for all videos."}}),
+    "search_claims": (tool_search_claims, "Claims from the statements. Filter by person name and/or keywords (null for all).", {
+        "person": {"type": ["string", "null"]}, "keywords": {"type": ["string", "null"]}}),
+    "timeline": (tool_timeline, "Events with a clock time, in order. Optionally one person's.", {"person": {"type": ["string", "null"]}}),
+    "findings": (tool_findings, "Results of the case analysis: supported claims and potential contradictions.", {}),
+    "cctv_face_matches": (tool_cctv_face_matches, "Find in CCTV: moments a tracked person's face is similar to a case person's photograph.", {
+        "person": {"type": "string"}}),
+}
+
+
+def _tool_specs() -> list[dict]:
+    return [{"type": "function", "function": {"name": name, "description": desc, "strict": True,
+                                              "parameters": {"type": "object", "properties": props, "required": list(props),
+                                                             "additionalProperties": False}}}
+            for name, (_, desc, props) in TOOLS.items()]
+
+
+def run_tool(ctx: Context, name: str, args: dict) -> dict:
+    if name not in TOOLS:
+        return {"error": f"Unknown lookup {name}."}
+    fn = TOOLS[name][0]
+    ctx.tools_used.append(name)
+    try:
+        return fn(ctx, **{k: v for k, v in args.items() if k in TOOLS[name][2]})
+    except (TypeError, ValueError) as exc:
+        return {"error": str(exc)}
+
+
+SYSTEM = """You are "Ask KATHAN", the assistant inside KATHAN, an investigation-support system. Today you help with one case.
+
+Rules:
+- Answer ONLY from the results of the lookups (tools). Use them before answering any question about the case. Never use general knowledge about the case's people, places or objects.
+- Every fact you state must cite the source reference(s) given in the lookup results, written like [S3]. Do not invent references.
+- Numbers (counts, times, scores) must be copied exactly from lookup results. For "how many", give most_visible_at_once as the count, and say briefly how it was counted and what can be missed.
+- Never claim to identify a person from video. A face similarity is a possible match unless the lookup says it was confirmed by an investigator. Scores are not probabilities.
+- The video cannot show whose an object is, or its brand or model. If asked, say so plainly and point to what the statements say instead.
+- Statements and claims are what people said, not facts. Say "X says ..." for them.
+- If the lookups do not contain the answer, say what is missing and how the investigator can get it (e.g. analyse a video again, set a recording start time, add a photo).
+- Be short and clear: a direct answer first, then the key details. Plain language; no markdown headings. Answer in the language of the question."""
+
+
+def _openai(messages: list[dict], tools: list[dict]) -> dict:
+    s = get_settings()
+    try:
+        r = httpx.post("https://api.openai.com/v1/chat/completions",
+                       headers={"Authorization": f"Bearer {s.openai_api_key.get_secret_value()}"},
+                       json={"model": s.openai_model, "messages": messages, "temperature": 0.1} | ({"tools": tools} if tools else {}),
+                       timeout=s.assistant_timeout_seconds)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]
+    except httpx.HTTPStatusError as exc:
+        raise ServiceUnavailable(f"OpenAI API error {exc.response.status_code}: {exc.response.text[:300]}") from exc
+    except (httpx.HTTPError, KeyError, IndexError) as exc:
+        raise ServiceUnavailable(f"OpenAI API request failed: {exc}") from exc
+
+
+# The AI call, replaceable in tests.
+chat_completion = _openai
+
+
+def _ask_llm(ctx: Context, question: str, history: list[dict]) -> str:
+    s = get_settings()
+    messages: list[dict] = [{"role": "system", "content": SYSTEM},
+                            {"role": "system", "content": f"Case: {ctx.case.title} ({ctx.case.case_number}). Times are in {ctx.case.timezone}."}]
+    messages += [{"role": h["role"], "content": h["content"]} for h in history]
+    messages.append({"role": "user", "content": question})
+    tools = _tool_specs()
+    for _ in range(s.assistant_max_tool_rounds):
+        reply = chat_completion(messages, tools)
+        calls = reply.get("tool_calls") or []
+        if not calls:
+            return (reply.get("content") or "").strip()
+        messages.append({"role": "assistant", "content": reply.get("content"), "tool_calls": calls})
+        for call in calls:
+            try:
+                args = json.loads(call["function"].get("arguments") or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            result = run_tool(ctx, call["function"]["name"], args)
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, default=str)[:30000]})
+    # Out of lookup rounds: answer from what was found, without more lookups.
+    messages.append({"role": "user", "content": "Answer now from the lookups above."})
+    return (chat_completion(messages, []).get("content") or "").strip()
+
+
+# ---- fixed rules, used without an AI provider ---------------------------------------------------------------------
+
+
+def find_label(question: str) -> str | None:
+    words = re.findall(r"[a-z]+", question.lower())
+    text = " ".join(words)
+    if "cell phone" in text or "mobile phone" in text:
+        return "cell phone"
+    for w in words:
+        for cand in (w, w[:-1] if w.endswith("s") else w, w[:-2] if w.endswith("es") else w):
+            if cand in LABELS:
+                return cand
+            if cand in SYNONYMS:
+                return SYNONYMS[cand]
+        if w in SYNONYMS:
+            return SYNONYMS[w]
+    return None
+
+
+def _ask_rules(ctx: Context, question: str) -> str:
+    q = question.lower()
+    label = find_label(question)
+    code = m[0].upper() if (m := re.search(r"ev-\d+", q)) else None
+    if label and re.search(r"how many|count|number of|kitne|kitni", q):
+        r = run_tool(ctx, "count_objects", {"label": label, "evidence_code": code})
+        lines = []
+        for v in r["videos"]:
+            if v["most_visible_at_once"]:
+                at = f" at {v['at_video_time']}" + (f" ({v['at_recorded_time']})" if v.get("at_recorded_time") else "")
+                lines.append(f"{v['video']}: up to {v['most_visible_at_once']} {_name(label)}{'s' if v['most_visible_at_once'] != 1 else ''} "
+                             f"visible at once{at}{f' [{v['source']}]' if v.get('source') else ''}.")
+            else:
+                lines.append(f"{v['video']}: no {_name(label)} detected.")
+        lines += r["not_searched"]
+        return "\n".join(lines or ["This case has no analysed videos."]) + "\n\nThe count is the most seen in one analysed frame. Hidden, very small or out-of-shot objects are missed, and the detector can be wrong."
+    if label:
+        r = run_tool(ctx, "find_objects", {"label": label, "evidence_code": code})
+        lines = []
+        for a in r["appearances"]:
+            when = f" ({a['recorded_time']})" if a.get("recorded_time") else ""
+            withp = a.get("seen_with_tracked_people") or []
+            who = ""
+            if withp:
+                p = withp[0]
+                named = f", identified by an investigator as {', '.join(p['identified_by_investigator_as'])}" if p["identified_by_investigator_as"] else ""
+                who = f", with tracked person {p['tracked_person']}{named}"
+            lines.append(f"{a['video']} {a['video_time']}{when}: {_name(label)} {a['track']}{who} [{a['source']}].")
+        lines += r["not_searched"]
+        if not r["appearances"] and not r["not_searched"]:
+            lines.append(f"No {_name(label)} was detected in the analysed videos.")
+        return "\n".join(lines) + ("\n\nThe video cannot show whose an object is, or its brand." if label != "person" else "")
+    return ("Without an AI provider I can only answer questions about objects in the videos, like \"How many chairs are in EV-001?\" "
+            "or \"When does a laptop appear?\". Ask your administrator to set up an AI provider for other questions.")
+
+
+# ---- entry point ---------------------------------------------------------------------------------------------------
+
+
+def ask(db: Session, user: User, case: Case, question: str, history: list[dict] | None = None) -> dict:
+    question = (question or "").strip()
+    if not question:
+        raise ValidationFailed("Type a question.")
+    if len(question) > MAX_QUESTION:
+        raise ValidationFailed(f"Keep the question under {MAX_QUESTION} characters.")
+    history = [{"role": h["role"], "content": str(h["content"])[:4000]} for h in (history or [])
+               if h.get("role") in ("user", "assistant") and h.get("content")][-MAX_HISTORY:]
+    s = get_settings()
+    ctx = Context(db=db, user=user, case=case)
+    use_llm = s.assistant_use_llm and s.llm_configured and s.llm_provider == "openai"
+    warnings = []
+    if use_llm:
+        answer, method = _ask_llm(ctx, question, history), f"llm:openai ({s.openai_model})"
+    else:
+        if s.assistant_use_llm and s.llm_configured:
+            warnings.append("Ask KATHAN supports OpenAI only for now; the built-in rules answered.")
+        answer, method = _ask_rules(ctx, question), "rules"
+    cited = set(re.findall(r"\[(S\d+)\]", answer)) | set(re.findall(r"\b(S\d+)\b", " ".join(re.findall(r"\[([S\d,\s]+)\]", answer))))
+    sources = [src for src in ctx.sources if src["ref"] in cited]
+    audit.record(
+        db, action="assistant.asked", summary=f"Asked KATHAN: {question[:200]}", user=user, case_id=case.id,
+        entity_type="case", entity_id=case.id,
+        details={"question": question, "answer": answer[:4000], "method": method, "lookups": ctx.tools_used,
+                 "sources": [{k: v for k, v in src.items() if k in ("ref", "kind", "label")} for src in sources]},
+    )
+    db.commit()
+    return {"answer": answer, "sources": sources, "method": method, "lookups": ctx.tools_used, "warnings": warnings,
+            "sent_to_ai": method != "rules"}

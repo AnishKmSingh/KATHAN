@@ -128,3 +128,23 @@ class NetworkOut(BaseModel):
     nodes: list[NetworkNode]
     edges: list[NetworkEdge]
     analysed: bool = False  # False = no analysis has run, so no claim is compared with records yet
+
+
+class AssistantTurn(BaseModel):
+    role: str  # user | assistant
+    content: str
+
+
+class AssistantQuestion(BaseModel):
+    question: str
+    history: list[AssistantTurn] = []
+
+
+class AssistantAnswer(BaseModel):
+    answer: str
+    # [S1], [S2]... in the answer: a video moment, claim, statement or evidence item.
+    sources: list[dict[str, Any]]
+    method: str  # llm:openai (...) | rules
+    lookups: list[str]
+    warnings: list[str] = []
+    sent_to_ai: bool  # True when the lookups' text results were sent to the AI provider

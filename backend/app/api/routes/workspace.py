@@ -8,7 +8,7 @@ from app.api.deps import DB, AnalystCase, CurrentUser, ViewCase
 from app.core.config import get_settings
 from app.correlation import ENGINE_VERSION
 from app.models import AuditLog, Case, Report, User
-from app.schemas.misc import AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
+from app.schemas.misc import AssistantAnswer, AssistantQuestion, AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
 from app.services import reports as report_service
 from app.services import access, storage
 from app.services.dashboard import build_dashboard
@@ -21,6 +21,14 @@ router = APIRouter(tags=["workspace"])
 @router.get("/dashboard", response_model=DashboardOut)
 def dashboard(db: DB, user: CurrentUser) -> DashboardOut:
     return build_dashboard(db, user)
+
+
+@router.post("/cases/{case_id}/assistant", response_model=AssistantAnswer)
+def ask_kathan(case: ViewCase, data: AssistantQuestion, db: DB, user: CurrentUser) -> dict:
+    """Ask KATHAN: answers from the case's records, each fact linked to its source."""
+    from app.services.assistant import ask
+
+    return ask(db, user, case, data.question, [h.model_dump() for h in data.history])
 
 
 @router.get("/cases/{case_id}/timeline", response_model=TimelineOut)

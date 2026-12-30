@@ -8,9 +8,21 @@ DETECTED_CLASSES: dict[int, tuple[str, str]] = {
     3: ("vehicle", "motorcycle"),
     5: ("vehicle", "bus"),
     7: ("vehicle", "truck"),
+    # Objects that matter in thefts and in rooms: what was carried, and what is in the scene.
+    24: ("object", "backpack"),
+    26: ("object", "handbag"),
+    28: ("object", "suitcase"),
+    39: ("object", "bottle"),
+    56: ("object", "chair"),
+    63: ("object", "laptop"),
+    64: ("object", "mouse"),
+    66: ("object", "keyboard"),
+    67: ("object", "cell phone"),
+    73: ("object", "book"),
 }
-CATEGORIES = ("person", "vehicle")
+CATEGORIES = ("person", "vehicle", "object")
 VEHICLE_LABELS = tuple(label for category, label in DETECTED_CLASSES.values() if category == "vehicle")
+OBJECT_LABELS = tuple(label for category, label in DETECTED_CLASSES.values() if category == "object")
 LABELS = tuple(label for _, label in DETECTED_CLASSES.values())
 
 # Containers and codecs that browsers play directly. Anything else gets a playable copy.

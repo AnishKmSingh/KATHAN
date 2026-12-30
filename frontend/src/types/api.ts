@@ -811,7 +811,7 @@ export interface VideoJobStats {
   plates_read?: number
   plates_seen?: number
   recognition?: { plate_detector?: string; ocr?: string; embedder?: string }
-  model?: { weights?: string; tracker?: string; image_size?: number; device?: string; torch_threads?: number; ultralytics?: string }
+  model?: { weights?: string; tracker?: string; image_size?: number; device?: string; torch_threads?: number; ultralytics?: string; classes?: string[] }
 }
 
 export interface VideoJob {
@@ -1228,4 +1228,28 @@ export interface ClothingSuggestions {
   statement_id: string
   source: 'original' | 'english_translation'
   suggestions: ClothingSuggestion[]
+}
+
+/** A source an Ask KATHAN answer cites as [S1], [S2]... */
+export interface AssistantSource {
+  ref: string
+  kind: 'video' | 'claim' | 'statement' | 'evidence'
+  label: string
+  evidence_id?: string
+  evidence_code?: string
+  appearance_id?: string
+  face_id?: number | null
+  seconds?: number
+  claim_id?: string
+  claim_code?: string
+  statement_id?: string
+}
+
+export interface AssistantAnswer {
+  answer: string
+  sources: AssistantSource[]
+  method: string
+  lookups: string[]
+  warnings: string[]
+  sent_to_ai: boolean
 }

@@ -12,7 +12,7 @@ import { atLeast } from '@/lib/access'
 import { api, errorMessage } from '@/lib/api'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { LABEL_NAME, parseClock, SEARCH_MODES, VEHICLE_TYPES } from '@/lib/videoIntel'
+import { LABEL_NAME, OBJECT_TYPES, parseClock, SEARCH_MODES, VEHICLE_TYPES } from '@/lib/videoIntel'
 import type { CaseSummary, VideoAppearance, VideoAppearancePage, VideoItem, VideoJob, VideoWorker } from '@/types/api'
 import { FootagePlayer } from './Player'
 import { AnalysisSummary, JobProgress, ResultCard, StatusBadge, VideoLibrary, WorkerChip } from './parts'
@@ -296,6 +296,7 @@ function SearchPanel({
       return p
     })
   const [vehicleType, setVehicleType] = useState('')
+  const [objectType, setObjectType] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [minConf, setMinConf] = useState('0')
@@ -313,11 +314,13 @@ function SearchPanel({
     if (mode === 'person') q.category = 'person'
     if (mode === 'vehicle') q.category = 'vehicle'
     if (mode === 'vehicle' && vehicleType) q.label = vehicleType
+    if (mode === 'object') q.category = 'object'
+    if (mode === 'object' && objectType) q.label = objectType
     if (start !== null) q.start = start
     if (end !== null) q.end = end
     if (review) q.review_status = review
     return q
-  }, [end, limit, minConf, mode, review, sort, start, vehicleType])
+  }, [end, limit, minConf, mode, objectType, review, sort, start, vehicleType])
   const results = useApi(
     () => (modeInfo.available && mode !== 'plate' && !badTime ? api.get<VideoAppearancePage>(`/video/jobs/${job.id}/appearances`, { params: query }).then((r) => r.data) : Promise.resolve(null)),
     [job.id, JSON.stringify(query), modeInfo.available, badTime],
@@ -325,7 +328,12 @@ function SearchPanel({
   const counts = job.counts
   const people = counts.person ?? 0
   const vehicles = VEHICLE_TYPES.reduce((n, v) => n + (counts[v.id] ?? 0), 0)
-  const noun = mode === 'person' ? 'person' : vehicleType ? (LABEL_NAME[vehicleType] ?? vehicleType).toLowerCase() : 'vehicle'
+  const objects = OBJECT_TYPES.reduce((n, o) => n + (counts[o.id] ?? 0), 0)
+  const searchedObjects = job.stats.model?.classes?.includes('laptop') ?? false
+  const noun =
+    mode === 'person' ? 'person'
+    : mode === 'object' ? (objectType ? (LABEL_NAME[objectType] ?? objectType).toLowerCase() : 'object')
+    : vehicleType ? (LABEL_NAME[vehicleType] ?? vehicleType).toLowerCase() : 'vehicle'
 
   return (
     <Card className="p-5">
@@ -333,7 +341,7 @@ function SearchPanel({
         <div>
           <h2 className="text-base font-semibold text-ink">Search this video</h2>
           <p className="text-xs text-muted">
-            {people} person and {vehicles} vehicle appearance{people + vehicles === 1 ? '' : 's'} were found by the analysis.
+            {people} person, {vehicles} vehicle and {objects} object appearance{people + vehicles + objects === 1 ? '' : 's'} were found by the analysis.
           </p>
         </div>
       </div>
@@ -370,6 +378,29 @@ function SearchPanel({
         </div>
       ) : (
         <>
+          {mode === 'object' && !searchedObjects && (
+            <div className="mb-3 flex gap-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] text-warn">
+              <Info className="mt-0.5 size-4 shrink-0" />
+              This video was analysed before KATHAN looked for objects. Analyse it again to find laptops, bags, chairs and phones.
+            </div>
+          )}
+          {mode === 'object' && (
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              {[{ id: '', label: 'All objects' }, ...OBJECT_TYPES].map((o) => (
+                <button
+                  key={o.id || 'all'}
+                  type="button"
+                  onClick={() => { setObjectType(o.id); setLimit(PAGE) }}
+                  className={cn(
+                    'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium',
+                    objectType === o.id ? 'border-brand bg-brand-soft text-brand-strong' : 'border-line text-ink-2 hover:bg-subtle',
+                  )}
+                >
+                  {o.label} <span className="text-faint">{o.id ? (counts[o.id] ?? 0) : objects}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {mode === 'vehicle' && (
             <div className="mb-3 flex flex-wrap gap-1.5">
               {[{ id: '', label: 'All vehicles', icon: null as null | (typeof VEHICLE_TYPES)[number]['icon'] }, ...VEHICLE_TYPES].map((v) => {

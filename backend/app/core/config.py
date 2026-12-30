@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-2.5-flash"
     llm_timeout_seconds: int = 240  # a long statement with many claims can take over a minute
+    # Ask KATHAN (case chatbot). The AI model receives text results of KATHAN's own lookups, never video, photos or faces.
+    # False: only the built-in rules answer (counts and "when does X appear"), and nothing is sent to an AI provider.
+    assistant_use_llm: bool = True
+    assistant_timeout_seconds: int = 60
+    assistant_max_tool_rounds: int = 5
 
     # ---- Speech-to-text (audio / video statements) ----
     stt_provider: Literal["none", "openai"] = "none"
