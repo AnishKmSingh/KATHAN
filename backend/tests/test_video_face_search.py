@@ -280,3 +280,24 @@ def test_find_in_cctv_keeps_using_the_completed_analysis_during_a_rerun(client: 
     assert client.post(f"/api/video/jobs/{rerun.json()['id']}/cancel").status_code == 200  # cancelled: still the same results
     again = client.get(f"/api/video/persons/{vivek}/faces").json()
     assert again["videos"][0]["status"] == "ready" and again["videos"][0]["message"] is None and len(again["moments"]) == 2
+
+
+def test_the_player_gets_the_matched_persons_boxes_to_outline_them(client: TestClient) -> None:
+    from app.models import VideoFace
+    from tests.test_case_access import _investigator
+
+    s = _setup(client, "FACE-BOX")
+    vivek = s["people"]["Vivek Rana"]
+    best = client.get(f"/api/video/persons/{vivek}/faces").json()["moments"][0]
+    track = client.get(f"/api/video/appearances/{best['appearance_id']}/track", params={"face_id": best["face_id"]}).json()
+    assert track["appearance_id"] == best["appearance_id"] and track["width"] == 1920 and track["height"] == 1072
+    seconds = [b["seconds"] for b in track["boxes"]]
+    assert seconds and seconds == sorted(seconds) and all(len(b["box"]) == 4 for b in track["boxes"])
+    assert track["start_seconds"] <= seconds[0] and seconds[-1] <= track["end_seconds"] and track["tolerance"] > 0
+    assert track["face"] and track["face"]["box"] == [0, 0, 40, 40]
+    # A face of another tracked person is never drawn on this one.
+    with _session() as db:
+        other_face = db.scalar(select(VideoFace.id).where(VideoFace.appearance_id != best["appearance_id"], VideoFace.job_id.is_not(None)))
+    assert client.get(f"/api/video/appearances/{best['appearance_id']}/track", params={"face_id": other_face}).json()["face"] is None
+    assert _member(client, s["case_id"], "FB-V", "viewer").get(f"/api/video/appearances/{best['appearance_id']}/track").status_code == 200
+    assert _investigator("FB-O").get(f"/api/video/appearances/{best['appearance_id']}/track").status_code == 404

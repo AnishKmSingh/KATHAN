@@ -16,6 +16,8 @@ from app.core.errors import ConflictError, NotFoundError, ValidationFailed
 from app.db.base import utcnow
 from app.models import EvidenceItem, User, VideoAppearance, VideoDetection, VideoJob, VideoPlateRead, VideoWorkerStatus
 from app.schemas.video import (
+    AppearanceTrackOut,
+    TrackBox,
     PlateReadOut,
     AppearanceOut,
     AppearancePage,
@@ -275,6 +277,31 @@ def detections(db: Session, user: User, job_id: str, start: float, end: float, a
                      label=d.label, confidence=d.confidence, box=[d.x1, d.y1, d.x2, d.y2])
         for d in rows
     ]
+
+
+TRACK_BOX_LIMIT = 20000
+
+
+def appearance_track(db: Session, user: User, appearance_id: str, face_id: int | None = None) -> AppearanceTrackOut:
+    """Every analysed box of one appearance, read-only. A face is included only if it belongs to this appearance."""
+    from app.models import VideoFace
+
+    a = get_appearance(db, user, appearance_id)
+    job = db.get(VideoJob, a.job_id)
+    info, stats = (job.video_info or {}) if job else {}, (job.stats or {}) if job else {}
+    fps = float(stats.get("source_fps") or info.get("fps") or 25)
+    step = int(stats.get("sample_every_n_frames") or 1)
+    rows = db.scalars(select(VideoDetection).where(VideoDetection.appearance_id == a.id).order_by(VideoDetection.seconds).limit(TRACK_BOX_LIMIT))
+    face = None
+    if face_id is not None:
+        f = db.get(VideoFace, face_id)
+        if f and f.appearance_id == a.id:
+            face = TrackBox(seconds=f.seconds, box=list(f.box))
+    return AppearanceTrackOut(
+        appearance_id=a.id, number=a.number, label=a.label, start_seconds=a.start_seconds, end_seconds=a.end_seconds,
+        width=info.get("width"), height=info.get("height"), tolerance=round(step / fps * 0.6 + 0.01, 4),
+        boxes=[TrackBox(seconds=d.seconds, box=[d.x1, d.y1, d.x2, d.y2]) for d in rows], face=face,
+    )
 
 
 def plate_reads(db: Session, user: User, appearance_id: str) -> list[PlateReadOut]:

@@ -150,6 +150,27 @@ class DetectionOut(BaseModel):
     box: list[float]
 
 
+class TrackBox(BaseModel):
+    seconds: float
+    box: list[float]  # x1, y1, x2, y2 in pixels of the original frame
+
+
+class AppearanceTrackOut(BaseModel):
+    """Where one tracked person or vehicle is in each analysed frame, so a match can be outlined in the player."""
+
+    appearance_id: str
+    number: int
+    label: str
+    start_seconds: float
+    end_seconds: float
+    width: int | None
+    height: int | None
+    # Seconds either side of an analysed frame in which its box is still drawn (half the sampling interval).
+    tolerance: float
+    boxes: list[TrackBox]
+    face: TrackBox | None = None  # the face used for a face-match score
+
+
 class ReviewRequest(BaseModel):
     status: Literal["confirmed", "rejected", "needs_review", "unreviewed"]
     note: str = Field(default="", max_length=1000)

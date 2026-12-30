@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, CircleHelp, Play, ScanFace, X } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { ErrorState, LoadingBlock } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -11,6 +11,7 @@ import { formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { clock } from '@/lib/videoIntel'
 import type { FaceMoment, FaceReviewStatus, FaceSearch, Person } from '@/types/api'
+import { MatchPlayer } from './MatchPlayer'
 import { useAuthImage } from './useAuthImage'
 
 const REVIEW: Record<FaceReviewStatus, { label: string; tone: string }> = {
@@ -80,7 +81,7 @@ export function FindInCctv({ person, tz, canReview, onClose }: { person: Person;
             )}
           </div>
         )}
-        {playing && <MomentPlayer m={playing} tz={tz} onClose={() => setPlaying(null)} />}
+        {playing && <MomentPlayer m={playing} name={person.name} tz={tz} onClose={() => setPlaying(null)} />}
       </DialogContent>
     </Dialog>
   )
@@ -169,31 +170,23 @@ function MomentRow({ rank, m, d, tz, canReview, onPlay, onReviewed }: { rank: nu
   )
 }
 
-function MomentPlayer({ m, tz, onClose }: { m: FaceMoment; tz: string; onClose: () => void }) {
-  const link = useApi(() => api.post<{ token: string }>(`/evidence/${m.evidence_id}/media-link`).then((r) => r.data), [m.evidence_id])
-  const src = link.data ? `${api.defaults.baseURL}/evidence/${m.evidence_id}/media?token=${encodeURIComponent(link.data.token)}` : null
-  const ref = useRef<HTMLVideoElement>(null)
-  const [failed, setFailed] = useState(false)
-  const start = Math.max(0, m.face_seconds - 2)
+function MomentPlayer({ m, name, tz, onClose }: { m: FaceMoment; name: string; tz: string; onClose: () => void }) {
+  const confirmed = m.review?.status === 'confirmed'
+  const label = confirmed ? `Confirmed: ${name}` : `${m.strength === 'possible' ? 'Possible match' : 'Weak match'}: ${name}? · ${m.score.toFixed(2)}`
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent wide title={`${m.evidence_code} at ${clock(m.face_seconds)}`} description={m.recorded_start ? `Track ${clock(m.start_seconds)} – ${clock(m.end_seconds)} · recorded ${formatDateTime(m.recorded_start, tz, { seconds: true })}` : undefined}>
-        {link.error && <ErrorState message={link.error} />}
-        {failed && <p className="mb-2 text-[13px] text-danger">This video could not be played in the browser.</p>}
-        {src && (
-          <video
-            ref={ref}
-            src={src}
-            controls
-            autoPlay
-            muted
-            className="w-full rounded bg-ink"
-            onLoadedMetadata={() => { if (ref.current) ref.current.currentTime = start }}
-            onError={() => setFailed(true)}
-          />
-        )}
-        <p className="mt-2 text-xs text-muted">Starts 2 s before the face used for the score. The original video is played unchanged. Possible match only. Requires investigator confirmation.</p>
-      </DialogContent>
-    </Dialog>
+    <MatchPlayer
+      evidenceId={m.evidence_id}
+      appearanceId={m.appearance_id}
+      faceId={m.face_id}
+      startAt={Math.max(0, m.face_seconds - 2)}
+      title={`${m.evidence_code} at ${clock(m.face_seconds)}`}
+      description={m.recorded_start ? `Track ${clock(m.start_seconds)} – ${clock(m.end_seconds)} · recorded ${formatDateTime(m.recorded_start, tz, { seconds: true })}` : undefined}
+      label={label}
+      tone={m.strength === 'possible' || confirmed ? 'match' : 'weak'}
+      notice={confirmed ? 'Confirmed by an investigator after checking the video.' : 'Starts 2 s before the face used for the score. Possible match only. Requires investigator confirmation.'}
+      recordingStart={m.recorded_start ? new Date(new Date(m.recorded_start).getTime() - m.start_seconds * 1000).toISOString() : null}
+      tz={tz}
+      onClose={onClose}
+    />
   )
 }

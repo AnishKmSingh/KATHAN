@@ -62,6 +62,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/video/appearances/{appearance_id}/image"): "viewer",
     ("GET", "/api/video/appearances/{appearance_id}/reviews"): "viewer",
     ("GET", "/api/video/appearances/{appearance_id}/plate-reads"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/track"): "viewer",
     ("GET", "/api/video/plate-reads/{read_id}/image"): "viewer",
     ("POST", "/api/video/videos/{item_id}/analyse"): "analyst",
     ("POST", "/api/video/jobs/{job_id}/cancel"): "analyst",

@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import DB, CurrentUser
 from app.schemas.video import (
+    AppearanceTrackOut,
     PlateReadOut,
     FaceReviewRequest,
     FaceReviewResult,
@@ -107,6 +108,11 @@ def download_clip(job_id: str, db: DB, user: CurrentUser) -> FileResponse:
 @router.get("/appearances/{appearance_id}", response_model=AppearanceOut)
 def appearance(appearance_id: str, db: DB, user: CurrentUser) -> AppearanceOut:
     return svc.appearance_out(db, svc.get_appearance(db, user, appearance_id))
+
+
+@router.get("/appearances/{appearance_id}/track", response_model=AppearanceTrackOut)
+def appearance_track(appearance_id: str, db: DB, user: CurrentUser, face_id: int | None = None) -> AppearanceTrackOut:
+    return svc.appearance_track(db, user, appearance_id, face_id)
 
 
 @router.get("/appearances/{appearance_id}/image")

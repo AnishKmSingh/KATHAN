@@ -1055,6 +1055,25 @@ export interface FaceMomentBase {
   recorded_end: string | null
 }
 
+export interface TrackBox {
+  seconds: number
+  box: number[]
+}
+
+/** Where one tracked person or vehicle is in each analysed frame. */
+export interface AppearanceTrack {
+  appearance_id: string
+  number: number
+  label: string
+  start_seconds: number
+  end_seconds: number
+  width: number | null
+  height: number | null
+  tolerance: number
+  boxes: TrackBox[]
+  face: TrackBox | null
+}
+
 export interface FaceMoment extends FaceMomentBase {
   face_id: number
   face_seconds: number

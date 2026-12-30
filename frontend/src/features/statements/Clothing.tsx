@@ -1,10 +1,11 @@
 import { AlertTriangle, Pencil, Play, Plus, Shirt, Sparkles, Trash2, UserRound } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { ErrorState, LoadingBlock, Spinner } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Badge, Card, CardHeader, Field, Input, NativeSelect, Textarea } from '@/components/ui/primitives'
+import { MatchPlayer } from '@/features/videoIntel/MatchPlayer'
 import { useAuthImage } from '@/features/videoIntel/useAuthImage'
 import { useAction, useApi } from '@/hooks/useApi'
 import { api, errorMessage } from '@/lib/api'
@@ -304,7 +305,7 @@ function MatchesDialog({ d, tz, onClose }: { d: ClothingDescription; tz: string;
             </>
           )}
         </div>
-        {playing && <ClothingPlayer p={playing} tz={tz} onClose={() => setPlaying(null)} />}
+        {playing && <ClothingPlayer p={playing} name={d.person_name} tz={tz} onClose={() => setPlaying(null)} />}
       </DialogContent>
     </Dialog>
   )
@@ -348,23 +349,21 @@ function PersonRow({ rank, p, tz, onPlay }: { rank?: number; p: ClothingPerson; 
   )
 }
 
-function ClothingPlayer({ p, tz, onClose }: { p: ClothingPerson; tz: string; onClose: () => void }) {
-  const link = useApi(() => api.post<{ token: string }>(`/evidence/${p.evidence_id}/media-link`).then((r) => r.data), [p.evidence_id])
-  const src = link.data ? `${api.defaults.baseURL}/evidence/${p.evidence_id}/media?token=${encodeURIComponent(link.data.token)}` : null
-  const ref = useRef<HTMLVideoElement>(null)
-  const [failed, setFailed] = useState(false)
-  const start = Math.max(0, p.start_seconds - 1)
+function ClothingPlayer({ p, name, tz, onClose }: { p: ClothingPerson; name: string; tz: string; onClose: () => void }) {
+  const fits = p.matched + p.partial > 0
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent wide title={`${p.evidence_code} · person ${p.number} at ${clock(p.start_seconds)}`} description={p.recorded_start ? `Recorded ${formatDateTime(p.recorded_start, tz, { seconds: true })}` : undefined}>
-        {link.error && <ErrorState message={link.error} />}
-        {failed && <p className="mb-2 text-[13px] text-danger">This video could not be played in the browser.</p>}
-        {src && (
-          <video ref={ref} src={src} controls autoPlay muted className="w-full rounded bg-ink"
-            onLoadedMetadata={() => { if (ref.current) ref.current.currentTime = start }} onError={() => setFailed(true)} />
-        )}
-        <p className="mt-2 text-xs text-muted">Starts 1 s before this person first appears. The original video is played unchanged. {CLOTHING_NOTICE}</p>
-      </DialogContent>
-    </Dialog>
+    <MatchPlayer
+      evidenceId={p.evidence_id}
+      appearanceId={p.appearance_id}
+      startAt={Math.max(0, p.start_seconds - 1)}
+      title={`${p.evidence_code} · person ${p.number} at ${clock(p.start_seconds)}`}
+      description={p.recorded_start ? `Recorded ${formatDateTime(p.recorded_start, tz, { seconds: true })}` : undefined}
+      label={fits ? `Clothing fits ${name}'s description: ${itemsSeen(p)}` : `Clothing does not fit: ${itemsSeen(p)}`}
+      tone={fits ? 'match' : 'weak'}
+      notice={`Starts 1 s before this person first appears. ${CLOTHING_NOTICE}`}
+      recordingStart={p.recorded_start ? new Date(new Date(p.recorded_start).getTime() - p.start_seconds * 1000).toISOString() : null}
+      tz={tz}
+      onClose={onClose}
+    />
   )
 }
