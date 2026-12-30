@@ -16,6 +16,7 @@ ROLES = ["viewer", "analyst", "editor", "owner"]
 # test_every_endpoint_is_listed fails if an endpoint is added without deciding this.
 ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/department/catalogue"): None,
+    ("GET", "/api/clothing/options"): None,
     ("POST", "/api/department/posting"): None,
     ("GET", "/api/department/staff"): None,
     ("POST", "/api/department/staff/{staff_id}"): None,
@@ -30,6 +31,7 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/auth/logout"): None,
     ("GET", "/api/health"): None,
     ("GET", "/api/system/config"): None,
+    ("GET", "/api/statements/languages"): None,
     ("GET", "/api/analysis/defaults"): None,
     ("GET", "/api/cases/categories"): None,
     ("GET", "/api/cases/same-title"): None,  # only names the user's own cases: tested below
@@ -50,6 +52,36 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/cross-case/activity"): None,
     ("GET", "/api/cross-case/photos"): None,
     ("POST", "/api/cross-case/verifications"): None,
+    ("GET", "/api/video/worker"): None,  # whether a video-worker is running; no case data
+    ("GET", "/api/video/cases/{case_id}/videos"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}/appearances"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}/detections"): "viewer",
+    ("GET", "/api/video/jobs/{job_id}/clip"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/image"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/reviews"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/plate-reads"): "viewer",
+    ("GET", "/api/video/appearances/{appearance_id}/track"): "viewer",
+    ("GET", "/api/video/plate-reads/{read_id}/image"): "viewer",
+    ("POST", "/api/video/videos/{item_id}/analyse"): "analyst",
+    ("POST", "/api/video/jobs/{job_id}/cancel"): "analyst",
+    ("POST", "/api/video/jobs/{job_id}/faces"): "analyst",
+    ("GET", "/api/video/persons/{person_id}/faces"): "viewer",
+    ("POST", "/api/video/persons/{person_id}/faces/review"): "analyst",
+    ("GET", "/api/video/faces/{face_id}/image"): "viewer",
+    ("POST", "/api/video/appearances/{appearance_id}/review"): "analyst",
+    ("POST", "/api/video/appearances/{appearance_id}/clip"): "analyst",
+    ("GET", "/api/video/cases/{case_id}/targets"): "viewer",
+    ("POST", "/api/video/cases/{case_id}/targets"): "analyst",
+    ("POST", "/api/video/cases/{case_id}/plate-search"): "viewer",
+    ("GET", "/api/video/targets/{target_id}"): "viewer",
+    ("GET", "/api/video/targets/{target_id}/image"): "viewer",
+    ("POST", "/api/video/targets/{target_id}/search"): "viewer",
+    ("PATCH", "/api/video/targets/{target_id}"): "analyst",
+    ("POST", "/api/video/targets/{target_id}/photo"): "analyst",
+    ("POST", "/api/video/targets/{target_id}/reviews"): "analyst",
+    ("DELETE", "/api/video/targets/{target_id}"): "analyst",
     ("GET", "/api/cases/{case_id}"): "viewer",
     ("GET", "/api/cases/{case_id}/members"): "viewer",
     ("GET", "/api/cases/{case_id}/statements"): "viewer",
@@ -59,10 +91,17 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("GET", "/api/cases/{case_id}/analysis/runs"): "viewer",
     ("GET", "/api/cases/{case_id}/gaps"): "viewer",
     ("GET", "/api/cases/{case_id}/timeline"): "viewer",
+    ("POST", "/api/cases/{case_id}/assistant"): "viewer",
+    ("GET", "/api/cases/{case_id}/assistant/conversations"): "viewer",
+    # A saved chat belongs to the person who started it, not to a case role: tested in test_assistant.py.
+    ("GET", "/api/cases/{case_id}/assistant/conversations/{conversation_id}"): None,
+    ("DELETE", "/api/cases/{case_id}/assistant/conversations/{conversation_id}"): None,
     ("GET", "/api/cases/{case_id}/network"): "viewer",
     ("GET", "/api/cases/{case_id}/reports"): "viewer",
     ("GET", "/api/statements/{statement_id}"): "viewer",
     ("GET", "/api/statements/{statement_id}/file"): "viewer",
+    ("GET", "/api/statements/{statement_id}/versions"): "viewer",
+    ("POST", "/api/statements/{statement_id}/verify-original"): "viewer",
     ("GET", "/api/evidence/{item_id}"): "viewer",
     ("GET", "/api/evidence/{item_id}/records"): "viewer",
     ("GET", "/api/evidence/{item_id}/file"): "viewer",
@@ -102,6 +141,14 @@ ENDPOINTS: dict[tuple[str, str], str | None] = {
     ("POST", "/api/cases/{case_id}/statements"): "editor",
     ("PATCH", "/api/statements/{statement_id}"): "editor",
     ("POST", "/api/statements/{statement_id}/transcribe"): "editor",
+    ("POST", "/api/statements/{statement_id}/translate"): "editor",
+    ("PATCH", "/api/statements/{statement_id}/translation"): "editor",
+    ("GET", "/api/cases/{case_id}/clothing"): "viewer",
+    ("GET", "/api/clothing/{description_id}/matches"): "viewer",
+    ("GET", "/api/statements/{statement_id}/clothing-suggestions"): "viewer",
+    ("POST", "/api/cases/{case_id}/clothing"): "editor",
+    ("PATCH", "/api/clothing/{description_id}"): "editor",
+    ("DELETE", "/api/clothing/{description_id}"): "editor",
     ("PATCH", "/api/claims/{claim_id}"): "editor",
     ("POST", "/api/claims/{claim_id}/review"): "editor",
     ("POST", "/api/statements/{statement_id}/extract-claims"): "editor",
@@ -142,9 +189,14 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/cases/{case_id}/locations"): {"json": {"name": "Gate"}},
     ("POST", "/api/cases/{case_id}/statements"): {"data": {"title": "T", "text": "I was at home at 9 PM."}},
     ("PATCH", "/api/statements/{statement_id}"): {"json": {"title": "Renamed"}},
+    ("POST", "/api/statements/{statement_id}/translate"): {"json": {}},
+    ("PATCH", "/api/statements/{statement_id}/translation"): {"json": {"text": "Reviewed English text.", "reviewed": True}},
+    ("POST", "/api/cases/{case_id}/clothing"): {"json": {"person_name": "Arjun", "top_colour": "black"}},
+    ("PATCH", "/api/clothing/{description_id}"): {"json": {"top_colour": "black"}},
     ("PATCH", "/api/claims/{claim_id}"): {"json": {"action": "x"}},
     ("POST", "/api/claims/{claim_id}/review"): {"json": {"decision": "accept"}},
     ("POST", "/api/cases/{case_id}/members"): {"json": {"identifier": "NOBODY-1", "role": "viewer"}},
+    ("POST", "/api/cases/{case_id}/assistant"): {"json": {"question": "How many chairs are there?"}},
     ("PATCH", "/api/cases/{case_id}/members/{member_id}"): {"json": {"role": "viewer"}},
     ("POST", "/api/cases/{case_id}/archive"): {"json": {"confirm": True}},
     ("POST", "/api/cases/{case_id}/hold"): {"json": {"type": "legal", "reason": "Court order"}},
@@ -152,6 +204,11 @@ BODIES: dict[tuple[str, str], dict] = {
     ("POST", "/api/cases/{case_id}/case-number"): {"json": {"case_number": "SECRET-2", "password": "x"}},
     ("POST", "/api/cases/{case_id}/owner"): {"json": {"member_id": "x", "password": "x"}},
     ("POST", "/api/cases/{case_id}/deletion/verify"): {"json": {"password": "x"}},
+    ("GET", "/api/video/jobs/{job_id}/detections"): {"params": {"start": 0, "end": 30}},
+    ("POST", "/api/video/appearances/{appearance_id}/review"): {"json": {"status": "confirmed"}},
+    ("POST", "/api/video/cases/{case_id}/targets"): {"data": {"title": "Stolen car", "registration": "DL8CAF1234"}},
+    ("POST", "/api/video/cases/{case_id}/plate-search"): {"json": {"registration": "DL8CAF1234"}},
+    ("PATCH", "/api/video/targets/{target_id}"): {"json": {"notes": "x"}},
     ("POST", "/api/cases/{case_id}/deletion/confirm"): {"json": {"verification_token": "x", "case_number": "SECRET-1", "confirm": True}},
 }
 CASE_ENDPOINTS = {k: v for k, v in ENDPOINTS.items() if v}
@@ -182,14 +239,14 @@ def _csv() -> dict:
     return {"data": {"category": "call"}, "files": {"file": ("cdr.csv", (SAMPLE / "calls/arjun_cdr.csv").read_bytes(), "text/csv")}}
 
 
-def _photo() -> dict:
+def _photo(field: str = "file") -> dict:
     import io
 
     from PIL import Image
 
     buf = io.BytesIO()
     Image.new("RGB", (40, 50), "teal").save(buf, format="PNG")
-    return {"data": {"permission_confirmed": "true"}, "files": {"file": ("face.png", buf.getvalue(), "image/png")}}
+    return {"data": {"permission_confirmed": "true"}, "files": {field: ("face.png", buf.getvalue(), "image/png")}}
 
 
 # The smallest thing that passes the MP4 check: a file starting with an 'ftyp' box.
@@ -200,10 +257,17 @@ def _send(c: TestClient, method: str, path: str, ids: dict[str, str]):  # noqa: 
     kwargs = (
         _csv() if (method, path) == ("POST", "/api/cases/{case_id}/evidence")
         else _photo() if (method, path) == ("POST", "/api/persons/{person_id}/photo")
+        else _photo("photo") if (method, path) == ("POST", "/api/video/targets/{target_id}/photo")
+        else {"json": {"appearance_id": ids["appearance_id"], "status": "confirmed"}} if path.endswith("/reviews") and method == "POST"
+        else {"json": {"appearance_id": ids["appearance_id"], "status": "needs_review"}} if path.endswith("/faces/review")
         else BODIES.get((method, path), {})
     )
-    if path.endswith(("/media-link", "/video-events")):  # video routes address the case's video
+    if path.endswith(("/media-link", "/video-events", "/analyse")):  # video routes address the case's video
         ids = ids | {"item_id": ids["video_id"]}
+    if path.endswith("/cancel"):  # a queued clip job (cancelling it does not stop anything else)
+        ids = ids | {"job_id": ids["clip_job_id"]}
+    if path.endswith("/clip") and method == "GET":
+        ids = ids | {"job_id": ids["done_clip_id"]}
     if path == "/api/gaps/{gap_id}/review":  # reviews the AI-suggested gap; the others use the open one
         ids = ids | {"gap_id": ids["suggested_gap_id"]}
     return c.request(method, path.format(**ids), **kwargs)
@@ -258,6 +322,7 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
         "person_id": person,
         "location_id": owner.post(f"/api/cases/{cid}/locations", json={"name": "House"}).json()["id"],
         "statement_id": st,
+        "description_id": owner.post(f"/api/cases/{cid}/clothing", json={"person_name": "Arjun", "top_colour": "black", "statement_id": st}).json()["id"],
         "claim_id": claim,
         "item_id": ev,
         "video_id": video.json()["id"],
@@ -265,7 +330,48 @@ def _filled_case(owner: TestClient, number: str = "SECRET-1") -> dict[str, str]:
         "finding_id": overview.json()["findings"][0]["id"],
         "report_id": owner.post(f"/api/cases/{cid}/reports").json()["id"],
         "member_id": owner.get(f"/api/cases/{cid}/members").json()[0]["id"],
+        **_video_results(cid, video.json()["id"]),
     }
+
+
+def _video_results(case_id: str, video_id: str) -> dict[str, str]:
+    """A finished analysis with one appearance, a queued clip and a finished clip, as the video-worker leaves them,
+    and a search target with a reference photograph."""
+    from app.models import VideoAppearance, VideoFace, VideoJob, VideoPlateRead, VideoTarget
+    from app.services import storage
+
+    with _session() as db:
+        common = {"case_id": case_id, "evidence_item_id": video_id, "source_sha256": "0" * 64, "settings": {}, "stats": {}}
+        done = VideoJob(kind="analysis", status="completed", stage="completed", params={}, **common)
+        queued = VideoJob(kind="clip", status="queued", stage="queued", params={"start": 0, "end": 5}, **common)
+        clip = VideoJob(kind="clip", status="completed", stage="completed", params={"start": 0, "end": 5}, **common)
+        db.add_all([done, queued, clip])
+        db.flush()
+        clip.output_path = f"cases/{case_id}/video/{clip.id}/clip.mp4"
+        storage.save_bytes(b"clip", clip.output_path)
+        a = VideoAppearance(job_id=done.id, case_id=case_id, evidence_item_id=video_id, number=1, track_id=1, category="person",
+                            label="person", start_seconds=1, end_seconds=4, start_frame=25, end_frame=100, detection_count=4,
+                            max_confidence=0.9, mean_confidence=0.8, best_frame=50, best_seconds=2, best_box=[0, 0, 10, 20],
+                            crop_path=f"cases/{case_id}/video/{done.id}/00001_crop.jpg")
+        storage.save_bytes(b"jpeg", a.crop_path)
+        db.add(a)
+        target = VideoTarget(case_id=case_id, kind="vehicle", title="Stolen car", registration="DL8CAF1234", reference_status="none")
+        db.add(target)
+        db.flush()
+        target.reference_path = f"cases/{case_id}/video_targets/{target.id}/reference.jpg"
+        storage.save_bytes(b"jpeg", target.reference_path)
+        face = VideoFace(job_id=done.id, appearance_id=a.id, frame_number=50, seconds=2, box=[0, 0, 10, 10], width_px=30, detector_score=0.9,
+                         frontal=0.9, sharpness=50, quality=0.7, model="sface_2021dec", vector=b"\x00" * 512,
+                         crop_path=f"cases/{case_id}/video/{done.id}/faces/00001_1.jpg")
+        storage.save_bytes(b"jpeg", face.crop_path)
+        db.add(face)
+        read = VideoPlateRead(job_id=done.id, appearance_id=a.id, frame_number=50, seconds=2, raw="DL8CAF1234", text="DL8CAF1234",
+                              corrections=0, ocr_confidence=0.9, detector_confidence=0.8, crop_path=f"cases/{case_id}/video/{done.id}/00001_plate_00.jpg")
+        storage.save_bytes(b"jpeg", read.crop_path)
+        db.add(read)
+        db.commit()
+        return {"read_id": str(read.id),"job_id": done.id, "clip_job_id": queued.id, "done_clip_id": clip.id, "appearance_id": a.id, "target_id": target.id,
+                "face_id": str(face.id)}
 
 
 def _share(owner: TestClient, case_id: str, badge: str, role: str) -> str:
@@ -322,11 +428,12 @@ def test_each_role_can_do_exactly_what_it_should(world: SimpleNamespace, role: s
         if path.endswith(NEEDS_OTHER_STATUS) and ROLES.index(role) >= ROLES.index(needed):
             assert r.status_code == 409, f"{role} {method} {path}: {r.status_code} {r.text}"
         elif ROLES.index(role) >= ROLES.index(needed):
-            # Transcribing a text statement is refused with 422: allowed for the role, not applicable to the file.
+            # Transcribing a text statement, or translating without Sarvam configured, is refused with 422:
+            # allowed for the role, not applicable here.
             # Gap analysis and task generation answer 503: allowed for the role, but tests run without an AI provider.
             assert (
                 r.status_code < 300
-                or (path.endswith("transcribe") and r.status_code == 422)
+                or (path.endswith(("transcribe", "translate")) and r.status_code == 422)
                 or (path.endswith(("gaps/analyze", "tasks/generate")) and r.status_code == 503)
             ), f"{role} {method} {path}: {r.status_code} {r.text}"
         else:

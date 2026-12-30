@@ -23,6 +23,7 @@ const LANES: { id: string; label: string; color: string; icon: LucideIcon }[] = 
   { id: 'call', label: 'Call records', color: '#087d8c', icon: CATEGORY_ICON.call },
   { id: 'transaction', label: 'Transactions', color: '#14532d', icon: Banknote },
   { id: 'cctv', label: 'CCTV metadata', color: '#b42318', icon: CATEGORY_ICON.cctv },
+  { id: 'video', label: 'Video recordings', color: '#9a3412', icon: CATEGORY_ICON.video },
   { id: 'other', label: 'Other records', color: '#64706c', icon: CATEGORY_ICON.other },
 ]
 const ROW_H = 42
@@ -55,9 +56,12 @@ export function TimelineView({ caseId, timezone }: { caseId: string; timezone: s
   if (loading || !data) return <LoadingBlock rows={6} />
   if (data.events.length === 0)
     return (
-      <EmptyState icon={GanttChart} title="No timed records yet">
-        Upload evidence records with timestamps, or extract claims that state a time. They will appear here.
-      </EmptyState>
+      <div className="space-y-3">
+        <EmptyState icon={GanttChart} title="No timed records yet">
+          Upload evidence records with timestamps, extract claims that state a time, or set the recording start time of a video. They will appear here.
+        </EmptyState>
+        <WithoutTime data={data} caseId={caseId} person="" />
+      </div>
     )
   return <Swimlanes key={caseId} data={data} caseId={caseId} tz={timezone} />
 }
@@ -74,7 +78,9 @@ function Swimlanes({ data, caseId, tz }: { data: TimelineData; caseId: string; t
 
   const present = LANES.filter((l) => data.events.some((e) => e.lane === l.id))
   const lanes = present.filter((l) => !hidden.has(l.id))
-  const people = data.persons.filter((p) => data.events.some((e) => e.person_ids.includes(p.id)))
+  // Everyone in the case, also people with nothing on the clock: their untimed claims are listed below the timeline.
+  const people = data.persons
+  const personName = people.find((p) => p.id === person)?.name
   const events = useMemo(() => data.events.filter((e) => !hidden.has(e.lane) && (!person || e.person_ids.includes(person))), [data, hidden, person])
 
   // ---- scale and scrolling. The range is that of the whole case, so filters do not move events. ----
@@ -293,7 +299,11 @@ function Swimlanes({ data, caseId, tz }: { data: TimelineData; caseId: string; t
               })}
               {lanes.map((l, i) => (
                 <div key={l.id} className={cn('absolute inset-x-0', i < lanes.length - 1 && 'border-b border-line')} style={{ top: AXIS_H + i * LANE_H, height: LANE_H }}>
-                  {l.id === 'cctv' && person && <p className="absolute top-1/2 -translate-y-1/2 px-6 text-xs text-muted" style={{ left: view.left }}>CCTV records do not name a person. Choose All people to see them.</p>}
+                  {l.id === 'cctv' && person && !events.some((e) => e.lane === 'cctv') && (
+                    <p className="absolute top-1/2 -translate-y-1/2 px-6 text-xs text-muted" style={{ left: view.left }}>
+                      CCTV records name nobody, unless an investigator confirmed the person in Find in CCTV. Choose All people to see them.
+                    </p>
+                  )}
                   {(placed.get(l.id) ?? [])
                     .filter((p) => p.x > left - SLOT && p.x < right + SLOT)
                     .map((p) => (
@@ -313,7 +323,9 @@ function Swimlanes({ data, caseId, tz }: { data: TimelineData; caseId: string; t
               {replay !== 'idle' && <div ref={line} className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-brand" />}
               {events.length === 0 && (
                 <p className="absolute inset-x-0 px-6 text-center text-[13px] text-muted" style={{ top: AXIS_H + 36, width: view.width }}>
-                  No timed events match. Turn on a lane or choose All people.
+                  {personName && data.events.every((e) => !e.person_ids.includes(person))
+                    ? `Nothing about ${personName} has a clock time yet. Their claims without a time are listed below the timeline.`
+                    : 'No timed events match. Turn on a lane or choose All people.'}
                 </p>
               )}
             </div>
@@ -331,7 +343,8 @@ function Swimlanes({ data, caseId, tz }: { data: TimelineData; caseId: string; t
           </span>
           <span>~ approximate time</span>
           <span>Times in {tz} ({tzAbbrev(tz, new Date(from))})</span>
-          {data.excluded_without_time.length > 0 && <span>{count(data.excluded_without_time.length, 'claim')} without a time not shown</span>}
+          {data.excluded_without_time.length > 0 && <span>{count(data.excluded_without_time.length, 'claim')} without a time listed below</span>}
+          {data.videos_without_time.length > 0 && <span>{count(data.videos_without_time.length, 'video')} without a recording start listed below</span>}
           <div className="ml-auto flex items-center gap-1">
             <Button size="icon-sm" variant="ghost" aria-label="Zoom out" title="Zoom out" disabled={zoom <= 1} onClick={() => zoomBy(1 / 2)}>
               <ZoomOut />
@@ -347,6 +360,8 @@ function Swimlanes({ data, caseId, tz }: { data: TimelineData; caseId: string; t
       </Card>
 
       {claim && <ClaimDetail claim={claim} caseId={caseId} tz={tz} onClose={() => setClaim(null)} />}
+
+      <WithoutTime data={data} caseId={caseId} person={person} />
 
       <Dialog open={!!group} onOpenChange={(o) => !o && setGroup(null)}>
         <DialogContent title={`${count(group?.length ?? 0, 'event')} close together`} description={group ? formatDate(group[0].start, tz) : undefined}>
@@ -452,6 +467,66 @@ function ClaimDetail({ claim, caseId, tz, onClose }: { claim: TimelineEvent; cas
           <ExternalLink className="size-3" /> Open statement
         </Link>
       </div>
+    </Card>
+  )
+}
+
+/** What cannot go on the clock: claims that state no time, and videos with no recording start. Never placed at a guessed time. */
+function WithoutTime({ data, caseId, person }: { data: TimelineData; caseId: string; person: string }) {
+  const mine = <T extends { person_ids: string[] }>(xs: T[]) => (person ? xs.filter((x) => x.person_ids.includes(person)) : xs)
+  const claims = mine(data.excluded_without_time)
+  // A video names nobody until an investigator confirms a person in it, so it stays in the list for every person.
+  const videos = person ? data.videos_without_time.filter((v) => v.person_ids.length === 0 || v.person_ids.includes(person)) : data.videos_without_time
+  if (claims.length === 0 && videos.length === 0) return null
+  const name = (id: string) => data.persons.find((p) => p.id === id)?.name
+  const byPerson = new Map<string, typeof claims>()
+  for (const c of claims) {
+    const key = (person && c.person_ids.includes(person) ? person : c.person_ids[0]) ?? ''
+    byPerson.set(key, [...(byPerson.get(key) ?? []), c])
+  }
+  return (
+    <Card className="p-4">
+      <h3 className="text-[15px] font-semibold text-ink">Not on the timeline: no time known</h3>
+      <p className="mt-0.5 text-[13px] text-muted">KATHAN does not guess times. These are shown here so nothing is hidden.</p>
+      {videos.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[13px] font-medium text-ink-2">Videos without a recording start time</p>
+          <p className="text-xs text-muted">The upload time and the file name are not when a video was filmed. Set the recording start in the Evidence Vault (Edit) and the video appears in the Video recordings lane.</p>
+          <ul className="mt-1.5 divide-y divide-line">
+            {videos.map((v) => (
+              <li key={v.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-[13px]">
+                <span className="font-medium tabular text-ink">{v.evidence_code}</span>
+                <span className="min-w-0 flex-1 break-words text-ink-2">
+                  {v.label}
+                  {v.camera && <span className="text-muted"> · {v.camera}</span>}
+                </span>
+                <Link to={`/cases/${caseId}/evidence?item=${v.id}`} className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline">
+                  <ExternalLink className="size-3" /> Set recording start
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {[...byPerson].map(([pid, list]) => (
+        <div key={pid} className="mt-3">
+          <p className="text-[13px] font-medium text-ink-2">
+            {name(pid) ? `${name(pid)}: ` : ''}
+            {count(list.length, 'claim')} without a stated time
+          </p>
+          <ul className="mt-1.5 divide-y divide-line">
+            {list.map((c) => (
+              <li key={c.id} className="flex items-start gap-3 py-1.5 text-[13px]">
+                <span className="w-14 shrink-0 font-medium tabular text-ai">{c.claim_code}</span>
+                <span className="min-w-0 flex-1 break-words text-ink">{c.label}</span>
+                <Link to={`/cases/${caseId}/statements?id=${c.statement_id}`} className="shrink-0 text-xs font-medium text-brand hover:underline">
+                  Statement
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </Card>
   )
 }

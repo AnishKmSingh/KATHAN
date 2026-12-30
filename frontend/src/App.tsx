@@ -8,6 +8,7 @@ import { AppShell } from '@/layouts/AppShell'
 
 // Each page is downloaded the first time it is opened, so the sign-in page loads quickly.
 const AnalysisPage = lazy(() => import('@/features/analysis/AnalysisPages').then((m) => ({ default: m.AnalysisPage })))
+const AskKathanTab = lazy(() => import('@/features/assistant/AskKathan').then((m) => ({ default: m.AskKathanTab })))
 const AnalysisTab = lazy(() => import('@/features/analysis/AnalysisPages').then((m) => ({ default: m.AnalysisTab })))
 const AccessTab = lazy(() => import('@/features/cases/AccessTab').then((m) => ({ default: m.AccessTab })))
 const ActivityTab = lazy(() => import('@/features/audit/AuditPage').then((m) => ({ default: m.ActivityTab })))
@@ -26,6 +27,7 @@ const EvidenceVaultPage = lazy(() => import('@/features/evidence/EvidencePages')
 const NetworkView = lazy(() => import('@/features/network/NetworkView').then((m) => ({ default: m.NetworkView })))
 const AboutPage = lazy(() => import('@/features/public/AboutPage').then((m) => ({ default: m.AboutPage })))
 const HowItWorksPage = lazy(() => import('@/features/public/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })))
+const VideoIntelligencePage = lazy(() => import('@/features/videoIntel/VideoIntelligencePage').then((m) => ({ default: m.VideoIntelligencePage })))
 const SearchAcrossCasesPage = lazy(() => import('@/features/crossCase/SearchAcrossCasesPage').then((m) => ({ default: m.SearchAcrossCasesPage })))
 const ReportsPage = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsPage })))
 const ReportsTab = lazy(() => import('@/features/reports/ReportPages').then((m) => ({ default: m.ReportsTab })))
@@ -80,6 +82,7 @@ const router = createBrowserRouter([
           { path: 'analysis', element: <AnalysisTab /> },
           { path: 'gaps', element: <GapsTab /> },
           { path: 'timeline', element: <CaseTimelineTab /> },
+          { path: 'ask', element: <AskKathanTab /> },
           { path: 'network', element: <CaseNetworkTab /> },
           { path: 'reports', element: <ReportsTab /> },
           { path: 'activity', element: <ActivityTab /> },
@@ -111,6 +114,7 @@ const router = createBrowserRouter([
         ),
       },
       { path: 'search', element: <SearchAcrossCasesPage /> },
+      { path: 'video', element: <VideoIntelligencePage /> },
       { path: 'reports', element: <ReportsPage /> },
       { path: 'audit', element: <AuditPage /> },
       { path: 'settings', element: <SettingsPage /> },

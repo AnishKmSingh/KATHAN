@@ -71,8 +71,36 @@ class Settings(BaseSettings):
     sample_data_dir: Path = PROJECT_ROOT / "sample_data"
     max_upload_mb: int = 25
     max_photo_mb: int = 5  # person profile photographs
-    max_video_mb: int = 200  # MP4 video evidence (CCTV recordings)
+    max_video_mb: int = 2048  # video evidence (CCTV recordings: MP4, MOV, AVI, MKV)
     media_link_minutes: int = 120  # how long a video playback link works
+
+    # ---- AI Video Intelligence (the video-worker service; everything runs locally) ----
+    video_models_dir: Path = PROJECT_ROOT / "video_models"  # downloaded model weights
+    video_model: str = "yolo26n.pt"  # detector weights; yolo26s.pt is slower and finds more small objects
+    video_device: str = "cpu"  # "cpu"; "mps" only when the worker runs directly on a Mac, not in Docker
+    video_sample_fps: float = Field(default=5.0, gt=0, le=60)  # frames analysed per second of video
+    video_image_size: int = Field(default=960, ge=320, le=1920)  # detector input size; larger finds smaller objects
+    video_confidence: float = Field(default=0.1, ge=0.01, le=0.9)  # lowest score passed to the tracker
+    video_track_seconds: float = Field(default=3.0, gt=0, le=30)  # how long a hidden object keeps its tracking ID
+    video_gap_seconds: float = Field(default=2.0, gt=0, le=60)  # unseen longer than this = a new appearance
+    # Stage 2 recognition on vehicles: number plates (open-image-models + RapidOCR) and appearance
+    # fingerprints (DINOv2) for target search. Off = stage 1 detection and tracking only.
+    video_recognition: bool = True
+    video_samples_per_track: int = Field(default=12, ge=1, le=30)  # best crops of each vehicle kept for recognition
+    # Moving vehicles: frames taken between two analysed frames as extra plate samples (box interpolated).
+    # Off by default: on the drive-by test it cost ~25 % more time and read no more plates (VIDEO_INTELLIGENCE.md 5a).
+    video_plate_extra_frames: int = Field(default=0, ge=0, le=5)
+    video_plate_ocr_frames: int = Field(default=6, ge=1, le=20)  # most frames OCR'd per vehicle (best plates first)
+    video_sample_max_side: int = Field(default=960, ge=320, le=1920)  # vehicle crops kept for recognition, longer side
+    # "Find in CCTV" for people registered in a case: faces inside tracked people (YuNet + SFace,
+    # OpenCV Zoo). Compared only with the photographs of that case's people. Off = no face indexing.
+    video_faces: bool = True
+    video_face_fps: float = Field(default=2.0, gt=0, le=10)  # frames per second checked for faces in each track
+    video_face_min_px: int = Field(default=24, ge=8, le=200)  # narrower faces (original pixels) are counted, not used
+    video_faces_per_track: int = Field(default=5, ge=1, le=20)  # best faces kept per track (size, frontal, sharp)
+    video_face_threshold: float = Field(default=0.363, ge=0, le=1)  # SFace's published cosine threshold; below = "weak"
+    video_max_attempts: int = 3  # restarts of a job interrupted by a crash before it is marked failed
+    video_worker_name: str = ""  # defaults to the host name
 
     # ---- AI claim extraction ----
     llm_provider: Literal["none", "openai", "gemini"] = "none"
@@ -81,10 +109,23 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-3.5-flash-lite"
     llm_timeout_seconds: int = 240  # a long statement with many claims can take over a minute
+    # Ask KATHAN (case chatbot). The AI model receives text results of KATHAN's own lookups, never video, photos or faces.
+    # False: only the built-in rules answer (counts and "when does X appear"), and nothing is sent to an AI provider.
+    assistant_use_llm: bool = True
+    assistant_timeout_seconds: int = 60
+    assistant_max_tool_rounds: int = 5
 
     # ---- Speech-to-text (audio / video statements) ----
     stt_provider: Literal["none", "openai"] = "none"
     openai_stt_model: str = "whisper-1"
+
+    # ---- Sarvam AI: Indian-language statements (speech-to-text in the original script, and translation
+    # into English). When SARVAM_API_KEY is set it is used for audio and video statements instead of OpenAI.
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_stt_model: str = "saaras:v4"
+    sarvam_translate_model: str = "sarvam-translate:v1"  # supports all 22 scheduled languages; formal register
+    sarvam_timeout_seconds: int = Field(default=120, ge=10, le=600)  # one request
+    sarvam_batch_timeout_minutes: int = Field(default=90, ge=5, le=360)  # a long recording in the Batch API
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -157,8 +198,21 @@ class Settings(BaseSettings):
         return self.smtp_from_email or self.smtp_username
 
     @property
-    def stt_configured(self) -> bool:
+    def sarvam_configured(self) -> bool:
+        return bool(self.sarvam_api_key.get_secret_value().strip())
+
+    @property
+    def openai_stt_configured(self) -> bool:
         return self.stt_provider == "openai" and bool(self.openai_api_key.get_secret_value())
+
+    @property
+    def stt_configured(self) -> bool:
+        return self.sarvam_configured or self.openai_stt_configured
+
+    @property
+    def stt_active_provider(self) -> str:
+        """Who transcribes recordings: Sarvam when its key is set, else OpenAI when configured, else nobody."""
+        return "sarvam" if self.sarvam_configured else "openai" if self.openai_stt_configured else "none"
 
 
 @lru_cache

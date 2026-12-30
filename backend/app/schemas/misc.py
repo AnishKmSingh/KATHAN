@@ -72,8 +72,8 @@ class DashboardOut(BaseModel):
 class TimelineEvent(BaseModel):
     id: str
     kind: str  # claim | record
-    lane: str  # statement | gps | call | wifi | device | cctv | transaction | other
-    origin: str  # statement_claim | source_record
+    lane: str  # statement | gps | call | wifi | device | cctv | video | transaction | other
+    origin: str  # statement_claim | source_record | video_recording
     start: datetime
     end: datetime | None
     precision: str
@@ -101,6 +101,8 @@ class TimelineOut(BaseModel):
     persons: list[TimelinePerson]
     events: list[TimelineEvent]
     excluded_without_time: list[dict[str, Any]]
+    # Videos with no recording start time: they cannot be placed on the clock.
+    videos_without_time: list[dict[str, Any]] = []
 
 
 class NetworkNode(BaseModel):
@@ -126,3 +128,45 @@ class NetworkOut(BaseModel):
     nodes: list[NetworkNode]
     edges: list[NetworkEdge]
     analysed: bool = False  # False = no analysis has run, so no claim is compared with records yet
+
+
+class AssistantQuestion(BaseModel):
+    question: str
+    conversation_id: str | None = None  # continue this saved chat; none starts a new one
+
+
+class AssistantAnswer(BaseModel):
+    answer: str
+    # [S1], [S2]... in the answer: a video moment, claim, statement or evidence item.
+    sources: list[dict[str, Any]]
+    method: str  # llm:openai (...) | rules
+    lookups: list[str]
+    warnings: list[str] = []
+    sent_to_ai: bool  # True when the lookups' text results were sent to the AI provider
+    conversation_id: str
+    message_id: str
+
+
+class AssistantMessageOut(BaseModel):
+    id: str
+    role: str
+    content: str
+    sources: list[dict[str, Any]]
+    method: str | None
+    lookups: list[str]
+    warnings: list[str]
+    sent_to_ai: bool
+    created_at: datetime
+
+
+class AssistantConversationOut(BaseModel):
+    id: str
+    case_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    messages: int | None = None
+
+
+class AssistantConversationDetail(AssistantConversationOut):
+    items: list[AssistantMessageOut]

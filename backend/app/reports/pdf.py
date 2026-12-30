@@ -362,12 +362,16 @@ def build_report_pdf(db: Session, case: Case, report_code: str, user: User | Non
     tl = build_timeline(db, case)
     rows = [[Paragraph(h, s["cellb"]) for h in ["Time", "Origin", "Event", "Source"]]]
     for ev in tl.events:
-        origin = "Statement claim" + (" (time inferred)" if ev.time_inferred else "") if ev.kind == "claim" else "Source record"
+        origin = ("Statement claim" + (" (time inferred)" if ev.time_inferred else "") if ev.kind == "claim"
+                  else "Video recording" if ev.origin == "video_recording" else "Source record")
         rows.append([Paragraph(t(x), s["cell"]) for x in [fmt_local(ev.start, tz), origin, ev.label, ev.source_label]])
     story.append(_table(rows, [W * 0.2, W * 0.15, W * 0.4, W * 0.25]))
     if tl.excluded_without_time:
         story.append(Paragraph("Claims without a time reference (not placed on the timeline): "
                                + t("; ".join(f"{x['claim_code']} {x['label']}" for x in tl.excluded_without_time)), s["small"]))
+    if tl.videos_without_time:
+        story.append(Paragraph("Videos without a recording start time (not placed on the timeline): "
+                               + t("; ".join(f"{x['evidence_code']} {x['label']}" for x in tl.videos_without_time)), s["small"]))
 
     # ---- 10. network summary -------------------------------------------------------
     story.append(Paragraph("10. Evidence relationship summary", s["h2"]))

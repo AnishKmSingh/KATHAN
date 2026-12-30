@@ -29,6 +29,7 @@ from app.models.user import StaffNotice
 from app.services import access, analysis, custody
 from app.services import evidence as svc
 from app.services import storage
+from app.services import video as video_svc
 
 router = APIRouter(tags=["evidence"])
 
@@ -216,8 +217,8 @@ def stream_video(item_id: str, token: str, db: DB) -> FileResponse:
 
     return GuardedFileResponse(
         allowed,
-        storage.absolute_path(item.stored_path),
-        media_type="video/mp4",
+        video_svc.playback_source(db, item),  # the original, or the playable copy made from an AVI/MKV original
+        media_type="video/mp4",  # also right for MOV: browsers play H.264 QuickTime files given this type
         content_disposition_type="inline",
         filename=item.original_filename,
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},

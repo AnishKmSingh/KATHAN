@@ -137,7 +137,11 @@ export function SettingsPage() {
                       <ServiceState ok={c.speech_to_text.configured} label={c.speech_to_text.configured ? `${c.speech_to_text.provider} · ${c.speech_to_text.model}` : 'Not configured'} />
                     </div>
                     <p className="mt-0.5 text-muted">
-                      {c.speech_to_text.configured ? 'Hindi and English recordings are transcribed with segment timestamps.' : 'Recordings are preserved; transcripts are entered manually. Set STT_PROVIDER=openai to enable.'}
+                      {c.speech_to_text.provider === 'sarvam'
+                        ? 'Recordings in Indian languages are transcribed in their own script with Sarvam, and statements are translated into English for review.'
+                        : c.speech_to_text.configured
+                          ? 'Hindi and English recordings are transcribed with segment timestamps.'
+                          : 'Recordings are preserved; transcripts are entered manually. Set SARVAM_API_KEY (or STT_PROVIDER=openai) to enable.'}
                     </p>
                   </div>
                 </div>

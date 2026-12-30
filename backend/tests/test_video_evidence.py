@@ -57,7 +57,8 @@ def test_the_real_file_type_and_category_are_checked(client: TestClient) -> None
     assert wrong_category.status_code == 422
     csv_as_video = client.post(f"/api/cases/{case_id}/evidence", data={"category": "video"}, files={"file": ("a.csv", b"a,b\n1,2\n", "text/csv")})
     assert csv_as_video.status_code == 422
-    other_video = client.post(f"/api/cases/{case_id}/evidence", data={"category": "video"}, files={"file": ("a.mov", MP4, "video/quicktime")})
+    # MP4, MOV, AVI and MKV are accepted (tests/test_video_intelligence.py); other video formats are not.
+    other_video = client.post(f"/api/cases/{case_id}/evidence", data={"category": "video"}, files={"file": ("a.webm", MP4, "video/webm")})
     assert other_video.status_code == 422
 
 
@@ -93,7 +94,7 @@ def test_events_link_by_file_name_whichever_is_uploaded_first(client: TestClient
     assert events[0]["description"] == "Person at the gate"
 
     timeline = client.get(f"/api/cases/{case_id}/timeline").json()["events"]
-    linked = {e["source_ref"].get("video_offset_seconds") for e in timeline if e["source_ref"].get("video_item_id") == video["id"]}
+    linked = {e["source_ref"].get("video_offset_seconds") for e in timeline if e["lane"] == "cctv" and e["source_ref"].get("video_item_id") == video["id"]}
     assert linked == {60, 150, 300}
     assert not any(e["source_ref"].get("video_item_id") and "Different video" in e["label"] for e in timeline)
 

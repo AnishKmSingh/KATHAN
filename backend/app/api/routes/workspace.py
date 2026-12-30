@@ -8,6 +8,12 @@ from app.api.deps import DB, AnalystCase, CurrentUser, ViewCase
 from app.core.config import get_settings
 from app.correlation import ENGINE_VERSION
 from app.models import AuditLog, Case, Report, User
+from app.schemas.misc import (
+    AssistantAnswer,
+    AssistantConversationDetail,
+    AssistantConversationOut,
+    AssistantQuestion,
+)
 from app.schemas.misc import AuditLogOut, AuditPage, DashboardOut, NetworkOut, ReportOut, TimelineOut
 from app.services import reports as report_service
 from app.services import access, storage
@@ -21,6 +27,36 @@ router = APIRouter(tags=["workspace"])
 @router.get("/dashboard", response_model=DashboardOut)
 def dashboard(db: DB, user: CurrentUser) -> DashboardOut:
     return build_dashboard(db, user)
+
+
+@router.post("/cases/{case_id}/assistant", response_model=AssistantAnswer)
+def ask_kathan(case: ViewCase, data: AssistantQuestion, db: DB, user: CurrentUser) -> dict:
+    """Ask KATHAN: answers from the case's records, each fact linked to its source."""
+    from app.services.assistant import ask
+
+    return ask(db, user, case, data.question, data.conversation_id)
+
+
+@router.get("/cases/{case_id}/assistant/conversations", response_model=list[AssistantConversationOut])
+def assistant_conversations(case: ViewCase, db: DB, user: CurrentUser) -> list[dict]:
+    """Your saved Ask KATHAN chats in this case, newest first. Other people's chats are never listed."""
+    from app.services.assistant import list_conversations
+
+    return list_conversations(db, user, case)
+
+
+@router.get("/cases/{case_id}/assistant/conversations/{conversation_id}", response_model=AssistantConversationDetail)
+def assistant_conversation(case: ViewCase, conversation_id: str, db: DB, user: CurrentUser) -> dict:
+    from app.services.assistant import get_conversation
+
+    return get_conversation(db, user, case, conversation_id)
+
+
+@router.delete("/cases/{case_id}/assistant/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_assistant_conversation(case: ViewCase, conversation_id: str, db: DB, user: CurrentUser) -> None:
+    from app.services.assistant import delete_conversation
+
+    delete_conversation(db, user, case, conversation_id)
 
 
 @router.get("/cases/{case_id}/timeline", response_model=TimelineOut)
@@ -105,7 +141,13 @@ def system_config(_user: CurrentUser) -> dict:
             "model": s.openai_model if s.llm_provider == "openai" else (s.gemini_model if s.llm_provider == "gemini" else None),
             "fallback": "Deterministic demonstration fallback (rule-based, no AI)",
         },
-        "speech_to_text": {"provider": s.stt_provider, "configured": s.stt_configured, "model": s.openai_stt_model if s.stt_configured else None},
+        "speech_to_text": {
+            "provider": s.stt_active_provider,
+            "configured": s.stt_configured,
+            "model": s.sarvam_stt_model if s.sarvam_configured else s.openai_stt_model if s.stt_configured else None,
+        },
+        "translation": {"provider": "sarvam" if s.sarvam_configured else "none", "configured": s.sarvam_configured,
+                        "model": s.sarvam_translate_model if s.sarvam_configured else None},
         "correlation_engine": ENGINE_VERSION,
         "max_upload_mb": s.max_upload_mb,
         "email_otp": {"configured": s.email_configured, "sender": s.email_sender if s.email_configured else None, "allowed_domains": s.allowed_email_domain_list, "signup_restricted": s.signup_restricted},

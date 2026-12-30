@@ -18,6 +18,7 @@ import {
   Trash2,
   Upload,
   UserSearch,
+  Cctv,
   type LucideIcon,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -47,6 +48,7 @@ const ACTION_ICON: Record<string, LucideIcon> = {
   location: Pencil,
   access: KeyRound,
   cross_case: UserSearch,
+  video: Cctv,
 }
 
 const ACTION_GROUPS = [
@@ -61,6 +63,7 @@ const ACTION_GROUPS = [
   ['report', 'Reports'],
   ['access', 'Access'],
   ['cross_case', 'Search across cases'],
+  ['video', 'AI video intelligence'],
   ['user', 'Sign-in'],
 ]
 

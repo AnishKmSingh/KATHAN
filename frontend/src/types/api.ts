@@ -233,6 +233,10 @@ export interface StatementSummary {
   is_synthetic: boolean
   created_at: string
   claim_count: number
+  language_source: 'manual' | 'detected' | null
+  /** not_applicable | not_needed | needs_language | pending | processing | completed | failed | unavailable */
+  translation_status: string
+  translation_reviewed: boolean
 }
 
 export interface StatementDetail extends StatementSummary {
@@ -242,6 +246,49 @@ export interface StatementDetail extends StatementSummary {
   transcript_segments: { start: number; end: number; text: string }[]
   extraction_error: string | null
   claims: Claim[]
+  language_name: string | null
+  language_confidence: number | null
+  transcribed_at: string | null
+  text_reviewed_at: string | null
+  text_reviewed_by: string | null
+  translation_text: string
+  translation_provider: string | null
+  translation_error: string | null
+  translated_at: string | null
+  translation_label: string | null
+  translation_outdated: boolean
+  translation_reviewed_at: string | null
+  translation_reviewed_by: string | null
+  processing: boolean
+  text_warning: string | null
+}
+
+export interface StatementVersion {
+  id: string
+  kind: 'original' | 'translation'
+  version: number
+  text: string
+  text_sha256: string
+  language: string | null
+  origin: string
+  reviewed: boolean
+  source_sha256: string | null
+  note: string | null
+  created_at: string
+  created_by_id: string | null
+  created_by: string | null
+}
+
+export interface LanguageOption {
+  code: string
+  name: string
+}
+
+export interface IntegrityResult {
+  result: 'intact' | 'changed' | 'missing'
+  recorded_sha256: string | null
+  current_sha256: string | null
+  checked_at: string
 }
 
 export interface ExtractionResult {
@@ -339,6 +386,25 @@ export interface MatchingAttribute {
   evidence_value: string
   result: 'match' | 'mismatch' | 'partial' | 'info' | string
   detail: string
+  /** CCTV sighting findings: where in the video the finding can be seen ("Play from …"). */
+  video_moment?: VideoMoment
+}
+
+export interface VideoMoment {
+  evidence_item_id: string
+  evidence_code: string
+  camera_id: string | null
+  play_from_seconds: number
+  play_from_at: string
+  play_from_label: string
+  seen_from_seconds: number
+  seen_from_at: string
+  seen_from_label: string
+  last_seen_seconds: number
+  last_seen_at: string
+  last_seen_label: string
+  claimed: string
+  summary: string
 }
 
 export type FindingStatus = 'consistent' | 'potential_contradiction' | 'insufficient_evidence' | 'unverifiable'
@@ -413,7 +479,7 @@ export interface TimelineEvent {
   id: string
   kind: 'claim' | 'record'
   lane: string
-  origin: 'statement_claim' | 'source_record'
+  origin: 'statement_claim' | 'source_record' | 'video_recording'
   start: string
   end: string | null
   precision: string
@@ -436,7 +502,9 @@ export interface TimelineData {
   timezone: string
   persons: { id: string; name: string }[]
   events: TimelineEvent[]
-  excluded_without_time: { id: string; claim_code: string; label: string; reason: string }[]
+  excluded_without_time: { id: string; claim_code: string; label: string; reason: string; person_ids: string[]; statement_id: string }[]
+  /** Videos with no recording start time: they cannot be placed on the clock. */
+  videos_without_time: { id: string; evidence_code: string; label: string; camera: string | null; reason: string; person_ids: string[] }[]
 }
 
 export interface NetworkNode {
@@ -571,6 +639,7 @@ export type DashboardCase = Pick<
 export interface SystemConfig {
   llm: { provider: string; configured: boolean; model: string | null; fallback: string }
   speech_to_text: { provider: string; configured: boolean; model: string | null }
+  translation?: { provider: string; configured: boolean; model: string | null }
   correlation_engine: string
   max_upload_mb: number
   email_otp: { configured: boolean; sender: string | null; allowed_domains: string[]; signup_restricted: boolean }
@@ -688,6 +757,532 @@ export interface PhotoChoice {
   case_number: string
   case_title: string
   photo_updated_at: string | null
+}
+
+// ---- AI Video Intelligence ----
+
+export type VideoJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type VideoReviewStatus = 'unreviewed' | 'confirmed' | 'rejected' | 'needs_review'
+
+export interface VideoInfo {
+  container: string | null
+  duration_seconds: number | null
+  width: number | null
+  height: number | null
+  fps: number | null
+  frame_count: number | null
+  codec: string | null
+  has_audio: boolean
+  file_creation_time: string | null
+}
+
+export interface VideoWorker {
+  online: boolean
+  name: string | null
+  last_seen: string | null
+  details: {
+    device?: string
+    model?: string
+    cpus?: number
+    ultralytics?: string
+    torch?: string
+    sample_fps?: number
+    recognition?: false | { plate_detector?: string; ocr?: string; embedder?: string; embedding_dim?: number }
+  }
+  queued_jobs: number
+}
+
+export interface VideoJobStats {
+  frames_read?: number
+  frames_analysed?: number
+  frames_reused_identical?: number
+  sample_every_n_frames?: number
+  source_fps?: number | null
+  processing_seconds?: number
+  frames_analysed_per_second?: number | null
+  frames_read_per_second?: number | null
+  peak_memory_mb?: number
+  tracking_ids?: number
+  appearances?: number
+  appearances_dropped_too_brief?: number
+  timestamps_from_frame_index?: number
+  playable_copy_seconds?: number
+  recognition_seconds?: number
+  appearances_recognised?: number
+  plates_read?: number
+  plates_seen?: number
+  recognition?: { plate_detector?: string; ocr?: string; embedder?: string }
+  model?: { weights?: string; tracker?: string; image_size?: number; device?: string; torch_threads?: number; ultralytics?: string; classes?: string[] }
+}
+
+export interface VideoJob {
+  id: string
+  case_id: string
+  evidence_item_id: string
+  kind: 'analysis' | 'clip'
+  status: VideoJobStatus
+  stage: string
+  settings: {
+    model?: string
+    sample_fps?: number
+    image_size?: number
+    device?: string
+    recognition?: { plates: boolean; samples_per_track: number; categories: string[] } | null
+  }
+  params: { start?: number; end?: number; appearance_id?: string; number?: number }
+  cancel_requested: boolean
+  video_info: VideoInfo | null
+  frames_total: number | null
+  frames_read: number
+  frames_analysed: number
+  attempts: number
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  progress_at: string | null
+  error: string | null
+  source_sha256: string
+  hash_before_ok: boolean | null
+  hash_after_ok: boolean | null
+  stats: VideoJobStats
+  has_playable_copy: boolean
+  has_output: boolean
+  output_sha256: string | null
+  requested_by_name: string | null
+  percent: number | null
+  seconds_remaining: number | null
+  counts: Record<string, number>
+}
+
+export interface VideoItem {
+  id: string
+  evidence_code: string
+  label: string
+  title: string
+  original_filename: string
+  file_type: string
+  file_size: number
+  sha256: string
+  camera_id: string | null
+  camera_location: string | null
+  recording_started_at: string | null
+  created_at: string
+  approval_status: string
+  analysis: VideoJob | null
+  active_job: VideoJob | null
+}
+
+export interface VideoAppearance {
+  id: string
+  job_id: string
+  evidence_item_id: string
+  number: number
+  track_id: number
+  category: 'person' | 'vehicle'
+  label: string
+  start_seconds: number
+  end_seconds: number
+  start_frame: number
+  end_frame: number
+  detection_count: number
+  max_confidence: number
+  mean_confidence: number
+  best_frame: number
+  best_seconds: number
+  best_box: number[]
+  review_status: VideoReviewStatus
+  reviewed_at: string | null
+  review_note: string | null
+  reviewed_by_name: string | null
+  recorded_start: string | null
+  recorded_end: string | null
+  has_crop: boolean
+  has_frame: boolean
+  explanation: string
+  plate_status: PlateStatus | null
+  plate_text: string | null
+  plate_partial: string | null
+  plate_confidence: number | null
+  plate_support: number | null
+  plate_reads: number | null
+  plate_corrections: number | null
+  plate_alternatives: string[] | null
+  plate_seconds: number | null
+  has_plate_crop: boolean
+  // Multi-frame plate evidence; null for analyses made before it existed.
+  plate_evidence?: PlateEvidence | null
+  plate_evidence_label?: string | null
+  plate_masked?: string | null
+  plate_frames?: number | null
+  plate_frames_with_plate?: number | null
+  plate_agreement?: number | null
+  plate_characters?: PlateCharacter[] | null
+  plate_detector_confidence?: number | null
+  plate_recovered?: boolean | null
+  colour: string | null
+  colour_share: number | null
+}
+
+/** read: agreed by 2+ frames or one clean read · uncertain: weaker evidence · partial: fragments only · none: nothing legible */
+export type PlateStatus = 'read' | 'uncertain' | 'partial' | 'none'
+
+export interface VideoAppearancePage {
+  total: number
+  counts: Record<string, number>
+  items: VideoAppearance[]
+}
+
+export interface VideoDetection {
+  appearance_id: string
+  track_id: number
+  frame_number: number
+  seconds: number
+  label: string
+  confidence: number
+  box: number[]
+}
+
+export interface VideoReviewEntry {
+  at: string
+  by: string
+  from: VideoReviewStatus | null
+  to: VideoReviewStatus | null
+  note: string | null
+}
+
+// ---- Target search (stage 2) ----
+
+export type TargetKind = 'vehicle' | 'person' | 'object'
+export type ReferenceStatus = 'none' | 'pending' | 'ready' | 'failed'
+
+export interface VideoTarget {
+  id: string
+  case_id: string
+  kind: TargetKind
+  title: string
+  registration: string | null
+  registration_display: string | null
+  colour: string | null
+  make_model: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string | null
+  created_by_name: string | null
+  reference_status: ReferenceStatus
+  reference_filename: string | null
+  reference_sha256: string | null
+  reference_error: string | null
+  reference_label: string | null
+  reference_box: number[] | null
+  reference_plate: string | null
+  reference_colour: string | null
+  reference_processed_at: string | null
+  has_reference: boolean
+  has_reference_object: boolean
+  confirmed: number
+  rejected: number
+}
+
+export interface TargetVideoRef {
+  id: string
+  evidence_code: string
+  label: string
+  title: string
+  camera_id: string | null
+  camera_location: string | null
+  job_id: string | null
+  analysed: boolean
+  recognition: boolean
+  vehicles: number
+  plates_read: number
+}
+
+export type TargetReviewStatus = 'confirmed' | 'rejected' | 'needs_review'
+
+export interface TargetReview {
+  status: TargetReviewStatus
+  note: string | null
+  reviewed_by_name: string | null
+  reviewed_at: string
+}
+
+export interface TargetMatch {
+  appearance: VideoAppearance
+  video: TargetVideoRef
+  plate_match: 'exact' | 'close' | 'partial' | null
+  plate_detail: string | null
+  plate_distance: number | null
+  match_label?: string | null
+  similarity: number | null
+  similarity_band: 'high' | 'medium' | 'low' | null
+  colour_agrees: boolean | null
+  review: TargetReview | null
+}
+
+export interface TargetResults {
+  target: VideoTarget
+  videos: TargetVideoRef[]
+  registration_searched: string | null
+  registration_matches: TargetMatch[]
+  visual_matches: TargetMatch[]
+  confirmed: TargetMatch[]
+  vehicles_compared: number
+  notes: string[]
+}
+
+export interface PlateSearchResults {
+  registration_searched: string
+  videos: TargetVideoRef[]
+  matches: TargetMatch[]
+  vehicles_compared: number
+  plates_read: number
+  insufficient_evidence?: number
+}
+
+/* ---- Find in CCTV (faces of the case's own people) ---- */
+
+export type FaceReviewStatus = 'confirmed' | 'rejected' | 'needs_review'
+
+export interface FaceMomentBase {
+  appearance_id: string
+  evidence_id: string
+  evidence_code: string
+  video_title: string
+  camera_id: string | null
+  camera_location: string | null
+  start_seconds: number
+  end_seconds: number
+  recorded_start: string | null
+  recorded_end: string | null
+}
+
+export interface TrackBox {
+  seconds: number
+  box: number[]
+}
+
+/** Where one tracked person or vehicle is in each analysed frame. */
+export interface AppearanceTrack {
+  appearance_id: string
+  number: number
+  label: string
+  start_seconds: number
+  end_seconds: number
+  width: number | null
+  height: number | null
+  tolerance: number
+  boxes: TrackBox[]
+  face: TrackBox | null
+}
+
+export interface FaceMoment extends FaceMomentBase {
+  face_id: number
+  face_seconds: number
+  face_width_px: number
+  score: number
+  strength: 'possible' | 'weak'
+  faces_used: number
+  review: { status: FaceReviewStatus; note: string | null; reviewed_by_name: string | null; reviewed_at: string } | null
+}
+
+export interface NoFaceMoment extends FaceMomentBase {
+  frames_checked: number
+  faces_too_small: number
+  largest_face_px: number
+  reason: string
+}
+
+export interface SightingsEvidence {
+  evidence_id: string
+  evidence_code: string
+  version: number
+  records: number
+  sha256: string
+}
+
+export interface FaceSearch {
+  person_id: string
+  person_name: string
+  notice: string
+  threshold: number
+  min_face_px: number
+  reference: { status: 'pending' | 'ready' | 'failed'; error: string | null; face_width_px: number | null; faces_in_photo: number | null } | null
+  videos: {
+    evidence_id: string
+    evidence_code: string
+    title: string
+    camera_id: string | null
+    camera_location: string | null
+    has_recording_start: boolean
+    status: 'ready' | 'not_analysed' | 'not_indexed' | 'indexing' | 'failed'
+    message: string | null
+    tracks: number
+    tracks_without_face: number
+  }[]
+  moments: FaceMoment[]
+  no_usable_face: NoFaceMoment[]
+  sightings_evidence: SightingsEvidence | null
+}
+
+export type PlateEvidence = 'high' | 'possible' | 'uncertain' | 'insufficient'
+
+export interface PlateCharacter {
+  char: string
+  share: number
+  frames: number
+  votes: Record<string, number>
+  agreed: boolean
+}
+
+/** One frame's OCR reading of a vehicle's plate. */
+export interface PlateRead {
+  id: number
+  frame_number: number
+  seconds: number
+  raw: string
+  text: string | null
+  corrections: number | null
+  ocr_confidence: number
+  detector_confidence: number
+  sharpness: number | null
+  contrast: number | null
+  quality: number | null
+  variant: string | null
+  used: boolean | null
+  has_crop: boolean
+}
+
+// ---- clothing descriptions (clothing match only – never an identification) ----
+
+export interface ClothingDescription {
+  id: string
+  case_id: string
+  statement_id: string | null
+  statement_title: string | null
+  person_id: string | null
+  person_name: string
+  top_colour: string | null
+  bottom_colour: string | null
+  headwear_colour: string | null
+  carried: string[]
+  quote: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface ClothingOptions {
+  colours: string[]
+  notice: string
+}
+
+export type ClothingItemStatus = 'match' | 'partial' | 'no_match' | 'unclear' | 'not_measured'
+
+export interface ClothingItemResult {
+  part: 'top' | 'bottom' | 'head' | 'carried'
+  label: string
+  described: string
+  measured: string
+  status: ClothingItemStatus
+  note: string | null
+}
+
+export interface ClothingPerson {
+  appearance_id: string
+  number: number
+  evidence_id: string
+  evidence_code: string
+  video_title: string
+  camera_id: string | null
+  camera_location: string | null
+  start_seconds: number
+  end_seconds: number
+  best_seconds: number
+  recorded_start: string | null
+  recorded_end: string | null
+  items: ClothingItemResult[]
+  matched: number
+  partial: number
+  no_match: number
+  compared: number
+  low_light: boolean
+}
+
+export interface ClothingMatches {
+  description_id: string
+  notice: string
+  method: string
+  videos: { evidence_id: string; evidence_code: string; title: string; people: number; message: string | null }[]
+  people: ClothingPerson[]
+}
+
+export interface ClothingSuggestion {
+  quote: string
+  top_colour: string | null
+  bottom_colour: string | null
+  headwear_colour: string | null
+  carried: string[]
+  people: { person_id: string | null; name: string }[]
+}
+
+export interface ClothingSuggestions {
+  statement_id: string
+  source: 'original' | 'english_translation'
+  suggestions: ClothingSuggestion[]
+}
+
+/** A source an Ask KATHAN answer cites as [S1], [S2]... */
+export interface AssistantSource {
+  ref: string
+  kind: 'video' | 'claim' | 'statement' | 'evidence'
+  label: string
+  evidence_id?: string
+  evidence_code?: string
+  appearance_id?: string
+  /** A second tracked person, for a meeting or collision: both are outlined in the player. */
+  other_appearance_id?: string
+  face_id?: number | null
+  seconds?: number
+  claim_id?: string
+  claim_code?: string
+  statement_id?: string
+}
+
+export interface AssistantAnswer {
+  answer: string
+  sources: AssistantSource[]
+  method: string
+  lookups: string[]
+  warnings: string[]
+  sent_to_ai: boolean
+  conversation_id: string
+  message_id: string
+}
+
+export interface AssistantMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  sources: AssistantSource[]
+  method: string | null
+  lookups: string[]
+  warnings: string[]
+  sent_to_ai: boolean
+  created_at: string
+}
+
+/** A saved Ask KATHAN chat. Only the person who started it sees it. */
+export interface AssistantConversation {
+  id: string
+  case_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  messages: number | null
+}
+
+export interface AssistantConversationDetail extends AssistantConversation {
+  items: AssistantMessage[]
 }
 
 // ---- evidence gaps ----------------------------------------------------------------

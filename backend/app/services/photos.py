@@ -27,7 +27,7 @@ from app.core.config import get_settings
 from app.core.errors import ValidationFailed
 from app.db.base import utcnow
 from app.models import Person, User
-from app.services import audit, storage
+from app.services import audit, storage, video_faces
 
 log = logging.getLogger(__name__)
 
@@ -108,12 +108,14 @@ def set_photo(db, person: Person, user: User, stream: BinaryIO, filename: str, p
         details={"sha256": sha, "permission_confirmed": True, "original_filename": storage.safe_filename(filename)},
     )
     try:
+        old_face = video_faces.photo_changed(db, person)  # the worker makes a new face reference for Find in CCTV
         db.commit()
     except Exception:
         db.rollback()
         _remove_file(relative)
         raise
     _remove_file(old)
+    _remove_file(old_face)
     db.refresh(person)
     return person
 
@@ -135,8 +137,10 @@ def remove_photo(db, person: Person, user: User) -> Person:  # noqa: ANN001
         entity_type="person",
         entity_id=person.id,
     )
+    old_face = video_faces.photo_removed(db, person)
     db.commit()
     _remove_file(old)
+    _remove_file(old_face)
     db.refresh(person)
     return person
 

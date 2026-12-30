@@ -2,7 +2,9 @@
 
 from fastapi.testclient import TestClient
 
+from app.models import Claim
 from app.services.timeline import _claim_title
+from tests.test_case_access import _session
 from tests.test_evidence_integrity import _upload
 
 CALLS = b"timestamp,caller,callee\n2026-03-14 23:50,9000000001,+91-90000-00002\n2026-03-15 00:10,9000000009,9000000008\n"
@@ -61,3 +63,38 @@ def test_claim_titles_leave_out_only_a_leading_date_or_time() -> None:
         ("May, the cook, left at 10:00.", "May, the cook, left at 10:00."),
     ):
         assert _claim_title(text) == title
+
+
+MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + b"\x00" * 4096
+SIGHTINGS = b"timestamp,camera_id,camera_location,event,description,person,person_id\n2026-03-14 23:40,CAM-1,Gate,investigator_confirmed_sighting,Seen,{name},{pid}\n"
+
+
+def test_untimed_claims_and_videos_are_listed_for_every_person_never_placed_at_a_guessed_time(client: TestClient) -> None:
+    tl, people = _timeline(client)
+    case_id = tl["case_id"]
+    a, b = people["Asha"], people["Bala"]
+    bala = client.get(f"/api/cases/{case_id}/statements").json()
+    client.post(f"/api/cases/{case_id}/statements", data={"title": "B", "person_id": b, "text": "I went to the library. I picked up a bag."})
+    sid = next(s["id"] for s in client.get(f"/api/cases/{case_id}/statements").json() if s["id"] not in {x["id"] for x in bala})
+    with _session() as db:  # the test extractor only makes claims that state a time, so add one that does not
+        db.add(Claim(case_id=case_id, statement_id=sid, claim_code="CL-900", speaker="Bala", original_sentence="I went to the library.",
+                     normalized_claim="Bala went to the library.", subject="Bala", action="went", extraction_method="manual"))
+        db.commit()
+    _upload(client, case_id, "no_start.mp4", MP4, "video", camera_id="CAM-9")
+    _upload(client, case_id, "with_start.mp4", MP4, "video", camera_id="CAM-1", recording_started_at="2026-03-14T23:35:00+05:30")
+    _upload(client, case_id, "s.csv", SIGHTINGS.replace(b"{name}", b"Bala").replace(b"{pid}", b.encode()), "cctv")
+
+    tl = client.get(f"/api/cases/{case_id}/timeline").json()
+    # Everyone is in the person list, also Bala whose statement states no time.
+    assert {p["id"] for p in tl["persons"]} == {a, b}
+    untimed = [x for x in tl["excluded_without_time"] if b in x["person_ids"]]
+    assert untimed and all(x["statement_id"] == sid for x in untimed)
+    assert all(e["start"] for e in tl["events"]) and not any(e["id"] in {x["id"] for x in untimed} for e in tl["events"])
+    # A video without a recording start is listed, not placed at its upload time.
+    assert [v["label"] for v in tl["videos_without_time"]] == ["no_start.mp4"]
+    video = [e for e in tl["events"] if e["lane"] == "video"]
+    assert len(video) == 1 and video[0]["origin"] == "video_recording" and video[0]["start"].startswith("2026-03-14T18:05")
+    assert video[0]["source_ref"]["video_item_id"] == video[0]["id"] and video[0]["person_ids"] == []
+    # A sighting an investigator confirmed names its person; other camera rows still name nobody.
+    cctv = {e["title"]: e["person_ids"] for e in tl["events"] if e["lane"] == "cctv"}
+    assert cctv["Seen"] == [b] and cctv["Person walks past"] == []
