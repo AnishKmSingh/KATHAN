@@ -6,13 +6,14 @@ drift out of sync with the claims, evidence and latest analysis run.
 
 import re
 from collections import defaultdict
+from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.correlation.engine import latest_run
 from app.correlation.rules import person_devices, person_phones, phone_key
-from app.models import Case, Claim, EvidenceItem, EvidenceRecord, Finding, FindingEvidence, Person, Statement
+from app.models import Case, Claim, EvidenceItem, EvidenceRecord, Finding, FindingEvidence, Person, Statement, VideoAppearance, VideoFaceReview, VideoJob
 from app.schemas.misc import TimelineEvent, TimelineOut, TimelinePerson
 from app.services.describe import RECORD_TYPE_LABELS, describe_record
 from app.services.evidence import current_records, raw_value, video_links
@@ -85,10 +86,14 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
 
     names: dict[str | None, str] = {n: p.name for p in persons for n in person_phones(p)}
 
+    person_ids = {p.id for p in persons}
+
     def owners(r: EvidenceRecord) -> list[str]:
-        """Both ends of a call count. A camera belongs to nobody, and neither does an unregistered device."""
+        """Both ends of a call count. A camera belongs to nobody, and neither does an unregistered device,
+        except a sighting an investigator confirmed in Find in CCTV, which names the person it shows."""
         if r.record_type == "cctv":
-            return []
+            named = raw_value(r, "person_id")
+            return [named] if named in person_ids else []
         device = (r.device_id or "").strip().lower()
         numbers = {phone_key(r.phone_from), phone_key(r.phone_to)} - {None}
         return [pid for pid, devices, phones in owned if device in devices or numbers & phones]
@@ -99,7 +104,9 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
     for c in db.scalars(select(Claim).where(Claim.case_id == case.id, Claim.review_status != "rejected")):
         st = statements.get(c.statement_id)
         if c.time_start is None:
-            excluded.append({"id": c.id, "claim_code": c.claim_code, "label": c.normalized_claim, "reason": "No time stated"})
+            excluded.append({"id": c.id, "claim_code": c.claim_code, "label": c.normalized_claim, "reason": "No time stated",
+                             "person_ids": [p for p in dict.fromkeys((st.person_id if st else None, c.counterpart_person_id)) if p],
+                             "statement_id": c.statement_id})
             continue
         events.append(
             TimelineEvent(
@@ -153,8 +160,58 @@ def build_timeline(db: Session, case: Case) -> TimelineOut:
                 is_synthetic=item.is_synthetic,
             )
         )
+    videos_without_time = _videos(db, case.id, events)
     events.sort(key=lambda e: e.start)
     return TimelineOut(
         case_id=case.id, timezone=case.timezone, persons=[TimelinePerson(id=p.id, name=p.name) for p in persons],
-        events=events, excluded_without_time=excluded,
+        events=events, excluded_without_time=excluded, videos_without_time=videos_without_time,
     )
+
+
+def _videos(db: Session, case_id: str, events: list[TimelineEvent]) -> list[dict]:
+    """Each current video as a span from its recording start. A video without a recording start has no clock time:
+    it is listed instead, never placed at a guessed time (the upload time is not when it was filmed)."""
+    missing = []
+    items = db.scalars(select(EvidenceItem).where(EvidenceItem.case_id == case_id, EvidenceItem.category == "video", EvidenceItem.is_current)
+                       .order_by(EvidenceItem.evidence_code))
+    for item in items:
+        # The people an investigator confirmed in this video (Find in CCTV). AI suggestions alone do not count.
+        confirmed = list(dict.fromkeys(db.scalars(
+            select(VideoFaceReview.person_id).join(VideoAppearance, VideoAppearance.id == VideoFaceReview.appearance_id)
+            .where(VideoAppearance.evidence_item_id == item.id, VideoFaceReview.status == "confirmed")
+        )))
+        camera = " · ".join(x for x in (item.camera_id, item.camera_location) if x)
+        if item.recording_started_at is None:
+            missing.append({"id": item.id, "evidence_code": item.evidence_code, "label": item.title, "camera": camera or None,
+                            "reason": "No recording start time", "person_ids": confirmed})
+            continue
+        job = db.scalar(select(VideoJob).where(VideoJob.evidence_item_id == item.id, VideoJob.kind == "analysis", VideoJob.status == "completed")
+                        .order_by(VideoJob.created_at.desc()).limit(1))
+        duration = (job.video_info or {}).get("duration_seconds") if job else None
+        people = 0
+        if job:
+            people = len(list(db.scalars(select(VideoAppearance.id).where(VideoAppearance.evidence_item_id == item.id,
+                                                                           VideoAppearance.category == "person"))))
+        found = f" AI Video Intelligence found {people} person track{'s' if people != 1 else ''}." if job else " Not analysed by AI Video Intelligence yet."
+        events.append(
+            TimelineEvent(
+                id=item.id,
+                kind="record",
+                lane="video",
+                origin="video_recording",
+                start=item.recording_started_at,
+                end=item.recording_started_at + timedelta(seconds=float(duration)) if duration else None,
+                precision="exact",
+                time_inferred=False,
+                label=f"{item.evidence_code} · Video recording starts{f' ({camera})' if camera else ''}"
+                      + (f", {round(float(duration))} s long" if duration else "") + ".",
+                title=f"{item.evidence_code}{f' · {item.camera_id}' if item.camera_id else ''}",
+                person_ids=confirmed,
+                detail="Video recording. The start time is the one entered when it was uploaded or edited." + found,
+                source_label=f"{item.evidence_code} · {item.original_filename}",
+                source_ref={"evidence_item_id": item.id, "video_item_id": item.id, "video_offset_seconds": 0},
+                finding_statuses=[],
+                is_synthetic=item.is_synthetic,
+            )
+        )
+    return missing

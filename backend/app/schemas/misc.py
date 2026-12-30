@@ -72,8 +72,8 @@ class DashboardOut(BaseModel):
 class TimelineEvent(BaseModel):
     id: str
     kind: str  # claim | record
-    lane: str  # statement | gps | call | wifi | device | cctv | transaction | other
-    origin: str  # statement_claim | source_record
+    lane: str  # statement | gps | call | wifi | device | cctv | video | transaction | other
+    origin: str  # statement_claim | source_record | video_recording
     start: datetime
     end: datetime | None
     precision: str
@@ -101,6 +101,8 @@ class TimelineOut(BaseModel):
     persons: list[TimelinePerson]
     events: list[TimelineEvent]
     excluded_without_time: list[dict[str, Any]]
+    # Videos with no recording start time: they cannot be placed on the clock.
+    videos_without_time: list[dict[str, Any]] = []
 
 
 class NetworkNode(BaseModel):

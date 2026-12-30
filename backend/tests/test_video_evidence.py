@@ -94,7 +94,7 @@ def test_events_link_by_file_name_whichever_is_uploaded_first(client: TestClient
     assert events[0]["description"] == "Person at the gate"
 
     timeline = client.get(f"/api/cases/{case_id}/timeline").json()["events"]
-    linked = {e["source_ref"].get("video_offset_seconds") for e in timeline if e["source_ref"].get("video_item_id") == video["id"]}
+    linked = {e["source_ref"].get("video_offset_seconds") for e in timeline if e["lane"] == "cctv" and e["source_ref"].get("video_item_id") == video["id"]}
     assert linked == {60, 150, 300}
     assert not any(e["source_ref"].get("video_item_id") and "Different video" in e["label"] for e in timeline)
 

@@ -478,7 +478,7 @@ export interface TimelineEvent {
   id: string
   kind: 'claim' | 'record'
   lane: string
-  origin: 'statement_claim' | 'source_record'
+  origin: 'statement_claim' | 'source_record' | 'video_recording'
   start: string
   end: string | null
   precision: string
@@ -501,7 +501,9 @@ export interface TimelineData {
   timezone: string
   persons: { id: string; name: string }[]
   events: TimelineEvent[]
-  excluded_without_time: { id: string; claim_code: string; label: string; reason: string }[]
+  excluded_without_time: { id: string; claim_code: string; label: string; reason: string; person_ids: string[]; statement_id: string }[]
+  /** Videos with no recording start time: they cannot be placed on the clock. */
+  videos_without_time: { id: string; evidence_code: string; label: string; camera: string | null; reason: string; person_ids: string[] }[]
 }
 
 export interface NetworkNode {
